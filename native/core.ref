@@ -1,0 +1,3 @@
+# gamefa (2026-11-25): no longer used. The core is Gamefa's own, in native/gamefa-core (copied from the PC app's
+# repository by native/sync-core.sh; its commit in native/gamefa-core/FROM). Before: a commit of
+# https://github.com/vi-translator/vi-translator-desktop (last: 79dd7c6f503f9683f38bcce83cdc0cc331988d43).

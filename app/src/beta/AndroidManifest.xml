@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- gamefa: the test app (owner 2026-11-25): a separate app beside Gamefa, never updated (see app/build.gradle.kts) -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- gamefa: the app is not on Google Play; its own update opens Android's installer (owner 2026-11-21) -->
+
+    <application>
+        <receiver android:name="app.vitranslator.phone.UpdateReceiver" tools:node="remove" />
+    </application>
+</manifest>

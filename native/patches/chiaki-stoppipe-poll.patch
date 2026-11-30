@@ -1,0 +1,81 @@
+--- a/lib/src/stoppipe.c	2026-11-28 14:57:04.748253512 +0000
++++ b/lib/src/stoppipe.c	2026-11-28 14:57:04.749253502 +0000
+@@ -11,6 +11,9 @@
+ #include <unistd.h>
+ #include <sys/socket.h>
+ #include <sys/select.h>
++#include <poll.h>
++#include <limits.h>
++#include <errno.h>
+ #endif
+ 
+ CHIAKI_EXPORT ChiakiErrorCode chiaki_stop_pipe_init(ChiakiStopPipe *stop_pipe)
+@@ -117,53 +120,41 @@
+ 			return CHIAKI_ERR_UNKNOWN;
+ 	}
+ #else
+-	fd_set rfds;
+-	FD_ZERO(&rfds);
++	// gamefa (2026-11-28): poll(), not select(): FD_SET aborts the app ("FORTIFY: FD_SET: file descriptor 1692 >=
++	// FD_SETSIZE 1024") once the app has more than 1024 files open
+ #if defined(__SWITCH__)
+ 	// push udp local socket as fd
+ 	int stop_fd = stop_pipe->fd;
+ #else
+ 	int stop_fd = stop_pipe->fds[0];
+ #endif
+-	FD_SET(stop_fd, &rfds);
+-	int nfds = stop_fd;
+-
+-	fd_set wfds;
+-	FD_ZERO(&wfds);
++	struct pollfd pfds[2];
++	nfds_t n = 1;
++	pfds[0].fd = stop_fd;
++	pfds[0].events = POLLIN;
++	pfds[0].revents = 0;
+ 	if(!CHIAKI_SOCKET_IS_INVALID(fd))
+ 	{
+-		FD_SET(fd, write ? &wfds : &rfds);
+-		if(fd > nfds)
+-			nfds = fd;
+-	}
+-	nfds++;
+-
+-	struct timeval timeout_s;
+-	struct timeval *timeout = NULL;
+-	if(timeout_ms != UINT64_MAX)
+-	{
+-		timeout_s.tv_sec = timeout_ms / 1000;
+-		timeout_s.tv_usec = (timeout_ms % 1000) * 1000;
+-		timeout = &timeout_s;
++		pfds[1].fd = fd;
++		pfds[1].events = write ? POLLOUT : POLLIN;
++		pfds[1].revents = 0;
++		n = 2;
+ 	}
+ 
++	int timeout = timeout_ms == UINT64_MAX ? -1 : (timeout_ms > INT_MAX ? INT_MAX : (int)timeout_ms);
+ 	int r;
+ 	do
+ 	{
+-		r = select(nfds, &rfds, write ? &wfds : NULL, NULL, timeout);
+-#ifdef _WIN32
+-	} while(r < 0 && WSAGetLastError() == WSAEINTR)
+-#else
++		r = poll(pfds, n, timeout);
+ 	} while(r < 0 && errno == EINTR);
+-#endif
+ 
+ 	if(r < 0)
+ 		return CHIAKI_ERR_UNKNOWN;
+ 
+-	if(FD_ISSET(stop_fd, &rfds))
++	if(pfds[0].revents & (POLLIN | POLLHUP | POLLERR))
+ 		return CHIAKI_ERR_CANCELED;
+ 
+-	if(!CHIAKI_SOCKET_IS_INVALID(fd) && FD_ISSET(fd, write ? &wfds : &rfds))
++	if(n == 2 && (pfds[1].revents & ((write ? POLLOUT : POLLIN) | POLLHUP | POLLERR)))
+ 		return CHIAKI_ERR_SUCCESS;
+ 
+ 	return CHIAKI_ERR_TIMEOUT;

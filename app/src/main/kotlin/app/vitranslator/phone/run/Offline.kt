@@ -1,0 +1,922 @@
+package app.vitranslator.phone.run
+
+import android.content.Context
+import android.util.Log
+import app.vitranslator.phone.BuildConfig
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+/**
+ * gamefa (owner 2026-11-21: "offline translation, we have a delay"). Every Persian translation gamefa's
+ * server knows for the game is kept on the phone (gtr GET /pack, refreshed every 30 minutes, a 304 when
+ * nothing changed), and the translation core asks this small server on the phone itself
+ * (http://127.0.0.1:8794/translate, the same LibreTranslate shape): a line someone has seen before is
+ * answered at once with no internet; only new lines go on to app.gamefa.com, and their answers are kept.
+ * Lines are found by the same key the server uses (Dub.key: sha1 of game|lang|norm(English)).
+ */
+object Offline {
+    const val PORT = 8794
+    const val URL_LOCAL = "http://127.0.0.1:$PORT"
+    /**
+     * The dub voices (owner 2026-11-21: "use the game server, closer"): play.gamefa.com keeps a copy of
+     * every voice (filled from Amsterdam within a minute of its making); app.gamefa.com when it fails.
+     */
+    // (0.4.79: the second one is gamefa's server as it is now - app.diginoy.com while app.gamefa.com does not answer)
+    val AUDIO get() = listOf("https://play.gamefa.com/gtr/audio/", app.vitranslator.phone.Gtr.url + "/audio/")
+    private const val TAG = "Offline"
+    private val lines = ConcurrentHashMap<String, String>()
+    /**
+     * gtr 0.17.0 (owner 2026-11-22: "no speaker names: no dub, unless the server knows who says the line"): a
+     * sentence's key (no name) -> the voice of the one speaker the server has seen saying it
+     */
+    private val voiced = ConcurrentHashMap<String, String>()
+
+    /**
+     * gtr 0.19.0 (owner 2026-11-22: "the dub and the subtitles clean"): a line whose Persian the server's check
+     * corrected has its voice made again; its revision -> the phone drops the voice it kept, and asks for
+     * <k>.m4a?r=<rev> (a new address, so no cache on the way hands back the old voice)
+     */
+    private val revs = ConcurrentHashMap<String, Int>()
+
+    /** a line's voice at [base] (play.gamefa.com or app.gamefa.com), at its revision */
+    fun audioUrl(base: String, k: String): String = base + k + ".m4a" + (revs[k]?.takeIf { it > 0 }?.let { "?r=$it" }
+        // (0.4.71: gtr 0.30.2 cut the voices' silence, same names: a new address, so no cache on the way hands back the old)
+        ?: voiceRev.takeIf { it >= 4 }?.let { "?v=$it" } ?: "")
+
+    /** the server's voice_rev (the pack's), for [audioUrl] */
+    @Volatile
+    var voiceRev = 0
+
+    /** the voice for a line read without its speaker's name, when the server knows who says it */
+    fun voiceFor(k: String): String? = voiced[k]
+
+    /** the lines whose dub the server has (owner 2026-11-21: offline dub too) */
+    private val audio: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private lateinit var audioDir: File
+    @Volatile
+    private var version = ""
+    @Volatile
+    private var started = false
+    private val pool = Executors.newCachedThreadPool()
+    private lateinit var file: File
+
+    /** how many translations are on the phone (for the screens) */
+    val size get() = lines.size + loose.size
+
+    /**
+     * 0.4.59 (owner 2026-11-23: VI Translator said yes, "so we have a whole offline version"): VI Translator's Persian
+     * for GTA VI (gtr 0.28.0 /pack?fmt=en&part=vi, 77,846 lines), by the loose key its English has (lower case, letters,
+     * digits and apostrophes, buttons {n}: [looseKey], as gtr's loose_key and Gamefa PC's key_of). Downloaded once (it
+     * hardly changes: an unchanged one is a 304) and kept in pack-vi-gta6-fa.json; asked only when gtr's own has nothing.
+     */
+    private val loose = ConcurrentHashMap<String, String>()
+    @Volatile
+    private var viVersion = ""
+    private lateinit var viFile: File
+
+    fun start(ctx: Context) {
+        if (started) return
+        started = true
+        file = File(ctx.filesDir, "pack-gta6-fa.bin")
+        appCtx = ctx.applicationContext
+        viFile = File(ctx.filesDir, "pack-vi-gta6-fa.bin")
+        audioDir = File(ctx.filesDir, "audio").apply { mkdirs() }
+        pool.execute {
+            load()
+            serve()
+        }
+        pool.execute {
+            while (true) {
+                try {
+                    sync(ctx)
+                } catch (e: Exception) {
+                    Log.w(TAG, "sync", e)
+                }
+                // (0.4.81: lines seen offline with no internet, sent when it is back)
+                OfflineSeen.flush(ctx)
+                Thread.sleep(30 * 60_000L)
+            }
+        }
+    }
+
+    private fun loadVi() {
+        try {
+            if (!viFile.exists()) return
+            val text = appCtx?.let { Vault.openText(it, viFile.readBytes()) }
+            if (text == null) {
+                viFile.delete()
+                return
+            }
+            val j = JSONObject(text)
+            viVersion = j.optString("version")
+            val a = j.optJSONArray("lines") ?: return
+            for (i in 0 until a.length()) a.optJSONArray(i)?.let { p -> loose[p.getString(0)] = p.getString(1) }
+        } catch (e: Exception) {
+            Log.w(TAG, "loadVi", e)
+        }
+    }
+
+    private fun syncVi(token: String) {
+        // (0.4.66: also ?have=, since Sotoon does not pass If-None-Match on and every check was a whole download; gtr 0.29.11)
+        val dev = appCtx?.let { DevKey.param(it, token) } ?: ""
+        val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&fmt=en&part=vi&key=" + token + have(viVersion) + dev).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15000
+            c.readTimeout = 120000
+            if (viVersion.isNotEmpty()) c.setRequestProperty("If-None-Match", "\"$viVersion\"")
+            if (c.responseCode == 409) appCtx?.let { DevKey.forget(it) }
+            if (c.responseCode != 200) return
+            // (0.4.93, OutOfMemory on 192 MB phones: the bytes sealed to the file first, then read; no copies kept)
+            val raw = DevKey.body(c).use { it.readBytes() }
+            val text = String(raw, Charsets.UTF_8)
+            val j = JSONObject(text)
+            val a = j.optJSONArray("lines") ?: return
+            for (i in 0 until a.length()) a.optJSONArray(i)?.let { p -> loose[p.getString(0)] = p.getString(1) }
+            viVersion = j.optString("version")
+            appCtx?.let { ctx -> File(viFile.path + ".part").let { f -> if (Vault.sealTo(ctx, raw, f)) f.renameTo(viFile) } }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** The English as VI Translator's keys have it (Gamefa PC's key_of, gtr's loose_key): [1] as {1}, then each word in
+     *  lower case with only its letters, digits and apostrophes; a button mark is {n}. */
+    fun looseKey(line: String): String {
+        val s = Regex("\\[(\\d+)]").replace(line) { "{" + it.groupValues[1] + "}" }
+        val out = ArrayList<String>()
+        var icon = 0
+        for (tok in s.split(Regex("\\s+"))) {
+            if (tok.isEmpty()) continue
+            val core = tok.trim { !(it.isLetterOrDigit() || it == '\u27e6' || it == '\u27e7') }
+            val braced = tok.length > 2 && tok.startsWith("{") && tok.endsWith("}") && tok.substring(1, tok.length - 1).all { it in '0'..'9' }
+            if (braced || (core.isNotEmpty() && core.startsWith("\u27e6") && core.endsWith("\u27e7"))) {
+                icon++
+                out.add("{$icon}")
+                continue
+            }
+            val w = tok.lowercase().filter { it.isLetterOrDigit() || it == '\'' }
+            if (w.isNotEmpty()) out.add(w)
+        }
+        return out.joinToString(" ")
+    }
+
+    // ---- 0.4.61 (owner 2026-11-23: "the translation's source a choice, offline or online; offline, the whole offline file
+    // downloaded, only the dub from the server, a few lines ahead"): offline, the whole pack (gtr 0.29.0 /pack?fmt=en&part=vi&all=1,
+    // ~458,000 lines: VI Translator's Persian and its Arabic made Persian) in a database on the phone, found by the loose
+    // key's hash (8 bytes of its SHA-1: ~46 MB, kept apart from the 60 MB budget in noBackupFilesDir, as the player chose
+    // it); a line in none of the packs is never sent (it stays English). The dub still from gamefa's server, 150 lines ahead.
+    private var appCtx: Context? = null
+    private var db: android.database.sqlite.SQLiteDatabase? = null
+    @Volatile
+    var fullLines = 0
+        private set
+    @Volatile
+    var fullBusy = false
+        private set
+
+    fun isOffline(ctx: Context) = ctx.getSharedPreferences("gamefa", 0).getBoolean("tr_offline", false)
+
+    /** 0.4.66: the version this phone has, as ?have= (gtr 0.29.11 answers 304 to it; Sotoon drops If-None-Match) */
+    private fun have(v: String) = if (v.isEmpty()) "" else "&have=" + java.net.URLEncoder.encode(v, "UTF-8")
+
+    /**
+     * 0.4.66 (owner 2026-11-23: "on Android and Windows alike, the player must understand the pack is downloading"): the
+     * lines the server said the whole pack has (X-Pack-Lines, gtr 0.29.11) and those written so far, for a percentage;
+     * a message when it starts and when it is done, also when the daily check downloads it in the background
+     */
+    @Volatile
+    var fullTotal = 0
+        private set
+
+    /** 0.4.68: the last download stopped for want of room on the phone */
+    @Volatile
+    var lowRoom = false
+        private set
+    @Volatile
+    var fullGot = 0
+        private set
+    val fullPercent get() = if (fullTotal > 0) minOf(100, fullGot * 100 / fullTotal) else 0
+
+    private fun say(ctx: Context, text: String) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            try {
+                android.widget.Toast.makeText(ctx.applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun fullFile(ctx: Context) = File(ctx.noBackupFilesDir, "pack-full-gta6.v2.db")
+
+    private fun dropDb(f: File) {
+        for (x in listOf("", "-journal", "-wal", "-shm", ".part", ".part-journal")) File(f.path + x).delete()
+    }
+
+    /** The files of the versions before, made the way this one keeps them; what cannot be is removed (made again). */
+    private fun secureOld(ctx: Context) {
+        for ((old, now) in listOf(File(ctx.filesDir, "pack-gta6-fa.json") to file, File(ctx.filesDir, "pack-vi-gta6-fa.json") to viFile)) {
+            File(old.path + ".part").delete()
+            if (!old.exists()) continue
+            try {
+                if (!now.exists()) Vault.sealText(ctx, old.readText())?.let { b -> File(now.path + ".part").apply { writeBytes(b) }.renameTo(now) }
+            } catch (e: Exception) {
+                Log.w(TAG, "secureOld", e)
+            }
+            old.delete()
+        }
+        val legacy = File(ctx.noBackupFilesDir, "pack-full-gta6.db")
+        if (!legacy.exists()) {
+            dropDb(legacy)
+            return
+        }
+        var ok = fullFile(ctx).exists()
+        if (!ok && freeMb(ctx) > legacy.length() / 1048576 + 20) {
+            val part = File(fullFile(ctx).path + ".part")
+            try {
+                dropDb(part)
+                val src = android.database.sqlite.SQLiteDatabase.openDatabase(legacy.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
+                val d = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(part, null)
+                var n = 0
+                try {
+                    d.execSQL("CREATE TABLE t (h INTEGER PRIMARY KEY, fa BLOB NOT NULL)")
+                    val ins = d.compileStatement("INSERT OR REPLACE INTO t(h, fa) VALUES(?, ?)")
+                    d.beginTransaction()
+                    src.rawQuery("SELECT h, fa FROM t", null).use { c ->
+                        while (c.moveToNext()) {
+                            val b = Vault.sealText(ctx, c.getString(1)) ?: throw IllegalStateException("no key")
+                            ins.bindLong(1, c.getLong(0))
+                            ins.bindBlob(2, b)
+                            ins.executeInsert()
+                            n++
+                        }
+                    }
+                    d.setTransactionSuccessful()
+                } finally {
+                    if (d.inTransaction()) d.endTransaction()
+                    d.close()
+                    src.close()
+                }
+                ok = n > 1000 && part.renameTo(fullFile(ctx))
+            } catch (e: Exception) {
+                Log.w(TAG, "secureOld full", e)
+                ok = false
+            }
+            dropDb(part)
+        }
+        dropDb(legacy)
+        if (!ok) ctx.getSharedPreferences("gamefa", 0).edit().remove("full_version").apply()
+    }
+
+    /**
+     * 0.4.64 (owner 2026-11-23: "the offline translation is finished: write «version kamel» in it"): the whole pack's version
+     * as gtr names it (vi-all-v<n>, GTR_OFFLINE_VERSION; 2 is the first complete one, every Arabic line made Persian), "" if none
+     */
+    fun fullVersion(ctx: Context): String =
+        Regex("^vi-all-v(\\d+)$").find(ctx.getSharedPreferences("gamefa", 0).getString("full_version", "") ?: "")?.groupValues?.get(1) ?: ""
+
+    /** the downloaded whole pack's size in MB (0: none) */
+    fun fullMb(ctx: Context): Int = (fullFile(ctx).length() / 1048576).toInt()
+
+    private fun hashKey(lk: String): Long {
+        val d = java.security.MessageDigest.getInstance("SHA-1").digest(lk.toByteArray(Charsets.UTF_8))
+        var v = 0L
+        for (i in 0 until 8) v = (v shl 8) or (d[i].toLong() and 0xff)
+        return v
+    }
+
+    private fun openFull(ctx: Context) {
+        try {
+            val f = fullFile(ctx)
+            if (!f.exists()) return
+            val d = android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
+            fullLines = d.compileStatement("SELECT COUNT(*) FROM t").simpleQueryForLong().toInt()
+            nearReady = d.compileStatement("SELECT COUNT(*) FROM sqlite_master WHERE name='n_suf'").simpleQueryForLong() > 0
+            // (0.4.94: the one before closed, never two open)
+            db?.takeIf { it !== d }?.close()
+            db = d
+        } catch (e: Exception) {
+            Log.w(TAG, "openFull", e)
+        }
+    }
+
+    private fun fromFull(lk: String): String? {
+        val d = db ?: return null
+        return try {
+            d.rawQuery("SELECT fa FROM t WHERE h=?", arrayOf(hashKey(lk).toString())).use { c -> if (c.moveToFirst()) appCtx?.let { Vault.openText(it, c.getBlob(0)) } else null }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 0.4.68 (owner 2026-11-23: "whoever wants the offline translation must have its room; it comes on top of the room we
+     * said, apart from the app"): the whole pack is outside the 60 MB the app may take, so the phone must have it free:
+     * the database (~50 MB) and, while a newer one is made beside the old, as much again. MB free now in the app's folder.
+     */
+    fun freeMb(ctx: Context): Int = (ctx.noBackupFilesDir.usableSpace / 1048576).toInt()
+
+    /** MB the download needs free: ~60 for the first, ~120 when one is already there (made beside it, then swapped) */
+    // (0.4.95: the near index beside the Persian: ~40 MB more)
+    fun needMb(ctx: Context): Int = if (fullFile(ctx).exists()) 200 else 100
+
+    /** The whole pack downloaded into the phone's database (again when it changed); [progress] gets the lines so far. */
+    fun downloadFull(ctx: Context, progress: (Int) -> Unit, done: (Boolean) -> Unit) {
+        if (fullBusy) return
+        fullBusy = true
+        pool.execute {
+            var ok = false
+            val part = File(fullFile(ctx).path + ".part")
+            try {
+                val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
+                val sp = ctx.getSharedPreferences("gamefa", 0)
+                // (0.4.95: a database with no near index is downloaded again, once, to have it)
+                val ver0 = if (fullFile(ctx).exists() && nearReady) sp.getString("full_version", "") ?: "" else ""
+                val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&fmt=en&part=vi&all=1&key=" + token + have(ver0) + DevKey.param(ctx, token)).openConnection() as HttpURLConnection
+                try {
+                    c.connectTimeout = 15000
+                    c.readTimeout = 180000
+                    val ver = sp.getString("full_version", "") ?: ""
+                    if (ver.isNotEmpty() && fullFile(ctx).exists() && nearReady) c.setRequestProperty("If-None-Match", "\"$ver\"")
+                    when (c.responseCode) {
+                        304 -> ok = true
+                        // (gtr no longer knows this phone's key: registered again at the next try)
+                        409 -> DevKey.forget(ctx)
+                        200 -> if (freeMb(ctx) < needMb(ctx)) {
+                            say(ctx, "برای نسخهٔ کامل آفلاین حدود ${needMb(ctx)} مگابایت جای خالی لازم است، ولی گوشی فقط ${freeMb(ctx)} مگابایت جا دارد. کمی جا خالی کنید و دوباره «ترجمهٔ آفلاین» را بزنید.")
+                            lowRoom = true
+                        } else {
+                            lowRoom = false
+                            fullTotal = c.getHeaderField("X-Pack-Lines")?.trim()?.toIntOrNull() ?: 0
+                            fullGot = 0
+                            say(ctx, "در حال دانلود نسخهٔ کامل ترجمهٔ آفلاین (حدود ۱۵ مگابایت)… درصدش در «منبع ترجمه» است.")
+                            part.delete()
+                            val d = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(part, null)
+                            var n = 0
+                            var version = ""
+                            try {
+                                d.execSQL("CREATE TABLE t (h INTEGER PRIMARY KEY, fa BLOB NOT NULL)")
+                                d.execSQL("CREATE TABLE n (pre TEXT, mid TEXT, suf TEXT, letters TEXT, digits TEXT, neg INTEGER, h INTEGER)")
+                                val ins = d.compileStatement("INSERT OR REPLACE INTO t(h, fa) VALUES(?, ?)")
+                                val insN = d.compileStatement("INSERT INTO n VALUES(?, ?, ?, ?, ?, ?, ?)")
+                                d.beginTransaction()
+                                val r = android.util.JsonReader(java.io.InputStreamReader(DevKey.body(c), Charsets.UTF_8))
+                                r.beginObject()
+                                while (r.hasNext()) {
+                                    when (r.nextName()) {
+                                        "version" -> version = r.nextString()
+                                        "lines" -> {
+                                            r.beginArray()
+                                            while (r.hasNext()) {
+                                                r.beginArray()
+                                                val lk = r.nextString()
+                                                val fa = r.nextString()
+                                                while (r.hasNext()) r.skipValue()
+                                                r.endArray()
+                                                val h = hashKey(lk)
+                                                ins.bindLong(1, h)
+                                                ins.bindBlob(2, Vault.sealText(ctx, fa) ?: throw IllegalStateException("no key"))
+                                                ins.executeInsert()
+                                                val g = sig(lk)
+                                                if (g.letters.length >= 8) {
+                                                    val l = g.letters
+                                                    insN.bindString(1, l.take(6))
+                                                    insN.bindString(2, l.substring(l.length / 2 - 3, l.length / 2 + 3))
+                                                    insN.bindString(3, l.takeLast(6))
+                                                    insN.bindString(4, l)
+                                                    insN.bindString(5, g.digits)
+                                                    insN.bindLong(6, g.neg.toLong())
+                                                    insN.bindLong(7, h)
+                                                    insN.executeInsert()
+                                                }
+                                                if (++n % 5000 == 0) {
+                                                    fullGot = n
+                                                    progress(n)
+                                                }
+                                            }
+                                            r.endArray()
+                                        }
+                                        else -> r.skipValue()
+                                    }
+                                }
+                                r.endObject()
+                                d.execSQL("CREATE INDEX n_pre ON n(pre)")
+                                d.execSQL("CREATE INDEX n_mid ON n(mid)")
+                                d.execSQL("CREATE INDEX n_suf ON n(suf)")
+                                d.setTransactionSuccessful()
+                            } finally {
+                                if (d.inTransaction()) d.endTransaction()
+                                d.close()
+                            }
+                            if (n > 1000) {
+                                db?.close()
+                                db = null
+                                part.renameTo(fullFile(ctx))
+                                sp.edit().putString("full_version", version).putLong("full_checked", System.currentTimeMillis()).apply()
+                                openFull(ctx)
+                                ok = true
+                                say(ctx, "✓ نسخهٔ کامل ترجمهٔ آفلاین دانلود شد (" + fullVersion(ctx).let { if (it.isEmpty()) "" else "نسخهٔ $it، " } + "$n جمله). ترجمه بدون اینترنت می‌آید.")
+                            }
+                        }
+                    }
+                    if (ok) sp.edit().putLong("full_checked", System.currentTimeMillis()).apply()
+                } finally {
+                    c.disconnect()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "downloadFull", e)
+                if (fullGot > 0) say(ctx, "دانلود بستهٔ آفلاین نیمه‌کاره ماند؛ اینترنت را بررسی کنید و در «منبع ترجمه» دوباره «ترجمهٔ آفلاین» را بزنید.")
+            } finally {
+                fullGot = 0
+                part.delete()
+                fullBusy = false
+            }
+            done(ok)
+        }
+    }
+
+    /** The whole pack off the phone (back to online). */
+    fun dropFull(ctx: Context) {
+        db?.close()
+        db = null
+        nearReady = false
+        fullLines = 0
+        fullFile(ctx).delete()
+        ctx.getSharedPreferences("gamefa", 0).edit().remove("full_version").apply()
+    }
+
+    // ---- 0.4.95 (owner 2026-11-29: "a line 90% like a pack line shows that line's translation, GTA's lines differ, 10% is
+    // for the OCR's errors"; offline 100% from the pack): gtr 0.41.2's rule on the phone, in the whole pack's database
+    // (table n: each line's letters and digits, found by its first, middle or last 6). Under 25 letters 95%, over 80 88%,
+    // (2026-11-30: VI Translator's rule, its numbers and its length check, nothing more)
+    @Volatile
+    private var nearReady = false
+    private val negRe = Regex("n['\u2019i]?t\\b|\\b(?:not|no|never|nothing|none|nobody|nowhere)\\b", RegexOption.IGNORE_CASE)
+
+    private class Sig(val letters: String, val digits: String, val neg: Int)
+
+    private fun sig(s: String): Sig {
+        val l = s.lowercase().filter { it.isLetterOrDigit() }
+        return Sig(l, l.filter { it in '0'..'9' }, negRe.findAll(s).count())
+    }
+
+    // (owner 2026-11-30: "as VI Translator": its memory's numbers, under 12 letters 92%, else 86%, as 1 - Levenshtein
+    // distance / the longer length; gtr 0.43.2 the same)
+    fun nearMin(n: Int) = if (n < 12) 0.92 else 0.86
+
+    private fun ratio(a: String, b: String): Double {
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        var prev = IntArray(b.length + 1) { it }
+        var cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            for (j in 1..b.length) cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            val t = prev; prev = cur; cur = t
+        }
+        return 1.0 - prev[b.length].toDouble() / maxOf(a.length, b.length)
+    }
+
+    private fun nearBody(t: String): String? {
+        val d = db ?: return null
+        if (!nearReady) return null
+        val g = sig(t)
+        val l = g.letters
+        if (l.length < 8) return null
+        val min = nearMin(l.length)
+        var best: Pair<Double, Long>? = null
+        try {
+            d.rawQuery("SELECT letters, digits, neg, h FROM n WHERE pre=? UNION ALL SELECT letters, digits, neg, h FROM n WHERE mid=? " +
+                "UNION ALL SELECT letters, digits, neg, h FROM n WHERE suf=? LIMIT 400",
+                arrayOf(l.take(6), l.substring(l.length / 2 - 3, l.length / 2 + 3), l.takeLast(6))).use { c ->
+                while (c.moveToNext()) {
+                    val l2 = c.getString(0)
+                    // (owner 2026-11-30: "everything as VI Translator": its rule only, a length within 15% + 2)
+                    if (kotlin.math.abs(l2.length - l.length) > l.length * 0.15 + 2) continue
+                    val r = if (l2 == l) 1.0 else ratio(l, l2)
+                    if (r >= min && (best == null || r > best!!.first)) best = r to c.getLong(3)
+                }
+            }
+            val h = best?.second ?: return null
+            return d.rawQuery("SELECT fa FROM t WHERE h=?", arrayOf(h.toString())).use { c -> if (c.moveToFirst()) appCtx?.let { Vault.openText(it, c.getBlob(0)) } else null }
+        } catch (e: Exception) {
+            Log.w(TAG, "near", e)
+            return null
+        }
+    }
+
+    /** A pack line this one is a misreading of (see above), the speaker's name kept in front; or null. */
+    private fun fromNear(t: String): String? {
+        val m = namePrefix.find(t)
+        return if (m != null) nearBody(m.groupValues[2])?.let { m.groupValues[1] + " " + it } else nearBody(t)
+    }
+
+    private val namePrefix = Regex("^([A-Za-z][A-Za-z.' \\-]{0,30}:)\\s+(.+)$", RegexOption.DOT_MATCHES_ALL)
+
+    /** VI Translator's Persian for a line gtr's pack has not got (a speaker's name kept in front, as gtr does), or null. */
+    private fun fromVi(t: String): String? {
+        if (loose.isEmpty() && db == null) return null
+        val k = looseKey(t)
+        (loose[k] ?: fromFull(k))?.let { return it }
+        val m = namePrefix.find(t) ?: return null
+        val k2 = looseKey(m.groupValues[2])
+        return (loose[k2] ?: fromFull(k2))?.let { m.groupValues[1] + " " + it }
+    }
+
+    private fun load() {
+        appCtx?.let { secureOld(it) }
+        loadVi()
+        appCtx?.let { openFull(it) }
+        try {
+            if (!file.exists()) return
+            val text = appCtx?.let { Vault.openText(it, file.readBytes()) }
+            if (text == null) {
+                file.delete()
+                return
+            }
+            val j = JSONObject(text)
+            version = j.optString("version")
+            val m = j.optJSONObject("lines") ?: return
+            for (k in m.keys()) lines[k] = m.getString(k)
+            j.optJSONArray("audio")?.let { a -> for (i in 0 until a.length()) audio.add(a.getString(i)) }
+            j.optJSONObject("voiced")?.let { v -> for (x in v.keys()) voiced[x] = v.getString(x) }
+            j.optJSONObject("audio_rev")?.let { v -> for (x in v.keys()) revs[x] = v.optInt(x) }
+        } catch (e: Exception) {
+            Log.w(TAG, "load", e)
+        }
+    }
+
+    fun sync(ctx: Context) {
+        val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
+        if (token.isEmpty()) return
+        try {
+            syncVi(token)
+        } catch (e: Exception) {
+            Log.w(TAG, "syncVi", e)
+        }
+        // (offline: the whole pack, first time and then at most once a day if it changed)
+        val sp = ctx.getSharedPreferences("gamefa", 0)
+        if (isOffline(ctx) && (db == null || System.currentTimeMillis() - sp.getLong("full_checked", 0) > 24 * 3600_000L ||
+                (!nearReady && System.currentTimeMillis() - sp.getLong("near_try", 0) > 6 * 3600_000L))) {
+            if (!nearReady) sp.edit().putLong("near_try", System.currentTimeMillis()).apply()
+            downloadFull(ctx, {}, {})
+        }
+        val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&key=" + token + have(version) + DevKey.param(ctx, token)).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15000
+            c.readTimeout = 60000
+            if (version.isNotEmpty()) c.setRequestProperty("If-None-Match", "\"$version\"")
+            if (c.responseCode == 409) DevKey.forget(ctx)
+            if (c.responseCode != 200) return
+            // (0.4.93, #54: OutOfMemory on 192 MB phones here, every start: the pack's bytes once, sealed straight to the file)
+            val raw = DevKey.body(c).use { it.readBytes() }
+            val j = JSONObject(String(raw, Charsets.UTF_8))
+            val m = j.optJSONObject("lines") ?: return
+            for (k in m.keys()) lines[k] = m.getString(k)
+            // gtr 0.13.0 (owner 2026-11-22: Jason's voice changed, "the old ones gone"): when the server remakes
+            // voices its voice_rev goes up, and the voices kept on the phone are dropped (fetched again new)
+            val rev = j.optInt("voice_rev", 1)
+            voiceRev = rev
+            val sp = ctx.getSharedPreferences("gamefa", 0)
+            if (sp.getInt("voice_rev", 1) != rev) {
+                audioDir.listFiles()?.forEach { it.delete() }
+                audio.clear()
+                sp.edit().putInt("voice_rev", rev).apply()
+            }
+            j.optJSONArray("audio")?.let { a -> for (i in 0 until a.length()) audio.add(a.getString(i)) }
+            j.optJSONObject("voiced")?.let { v -> for (x in v.keys()) voiced[x] = v.getString(x) }
+            j.optJSONObject("audio_rev")?.let { v ->
+                for (x in v.keys()) {
+                    val r = v.optInt(x)
+                    if (revs[x] != r) {
+                        File(audioDir, "$x.m4a").delete()
+                        revs[x] = r
+                    }
+                }
+            }
+            version = j.optString("version")
+            appCtx?.let { ctx -> File(file.path + ".part").let { f -> if (Vault.sealTo(ctx, raw, f)) f.renameTo(file) } }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** the server has this line's voice (as the pack said, or as /dub answered) */
+    fun hasAudio(k: String) = k in audio
+
+    /**
+     * gtr 0.13.0 (owner's Realme 2026-11-22: no dub heard): the core sends a line to translate without its
+     * speaker's name, and a line it has seen before (OCR off by a letter) never leaves the phone, so the
+     * server had no voice for the named line the dub asks for. It is sent here, the name and all, with its
+     * Persian; the server makes the voice (a few seconds) and answers when the file is there.
+     */
+    fun makeVoice(ctx: Context, k: String, en: String, tr: String, done: (Boolean) -> Unit) {
+        val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
+        if (token.isEmpty()) return done(false)
+        pool.execute {
+            var ok = false
+            try {
+                val c = URL(app.vitranslator.phone.Gtr.url + "/dub").openConnection() as HttpURLConnection
+                try {
+                    c.requestMethod = "POST"
+                    c.doOutput = true
+                    c.connectTimeout = 8000
+                    c.readTimeout = 60000
+                    c.setRequestProperty("Content-Type", "application/json")
+                    c.outputStream.use { it.write(JSONObject().put("key", token).put("en", en).put("tr", tr).toString().toByteArray()) }
+                    if (c.responseCode == 200) {
+                        val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+                        ok = j.optBoolean("ok") && j.optString("k") == k
+                    }
+                } finally {
+                    c.disconnect()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "makeVoice", e)
+            }
+            if (ok) {
+                audio.add(k)
+                // (0.4.71: on the phone before its turn comes, not streamed when it plays)
+                if (::audioDir.isInitialized && audioFile(k) == null) download(k)
+            }
+            done(ok)
+        }
+    }
+
+    /** A line's dub kept on the phone, or null. */
+    fun audioFile(k: String): File? = if (::audioDir.isInitialized) File(audioDir, "$k.m4a").takeIf { it.length() > 0 } else null
+
+    /** Keep a line's dub on the phone (after it was streamed once). */
+    fun cacheAudio(k: String) {
+        if (!::audioDir.isInitialized || audioFile(k) != null) return
+        pool.execute { download(k) }
+    }
+
+    private fun download(k: String): Boolean = AUDIO.any { download(it, k) }
+
+    private fun download(base: String, k: String): Boolean {
+        val c = URL(audioUrl(base, k)).openConnection() as HttpURLConnection
+        // (0.4.71: one part file a download - the same voice may be fetched twice at once, for the queue and ahead)
+        val part = File(audioDir, "$k.m4a.${Thread.currentThread().id}.part")
+        return try {
+            c.connectTimeout = 10000
+            c.readTimeout = 30000
+            if (c.responseCode != 200) return false
+            c.inputStream.use { inp -> part.outputStream().use { inp.copyTo(it) } }
+            part.renameTo(File(audioDir, "$k.m4a"))
+        } catch (e: Exception) {
+            false
+        } finally {
+            part.delete()
+            c.disconnect()
+        }
+    }
+
+    /**
+     * The voices just ahead of where the player is (owner 2026-11-21: "not all of them; the next 10
+     * minutes"): the server's most likely next lines after [k] (gtr /next, ~150 lines), downloaded one by
+     * one; a newer call (the player moved on) stops the older one.
+     */
+    @Volatile
+    private var aheadGen = 0
+
+    fun ahead(ctx: Context, k: String) {
+        if (!::audioDir.isInitialized) return
+        val gen = ++aheadGen
+        val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
+        pool.execute {
+            try {
+                val c = URL(app.vitranslator.phone.Gtr.url + "/next?n=150&k=" + k + "&key=" + token).openConnection() as HttpURLConnection
+                val keys = try {
+                    c.connectTimeout = 8000
+                    c.readTimeout = 15000
+                    if (c.responseCode != 200) return@execute
+                    JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optJSONArray("next") ?: return@execute
+                } finally {
+                    c.disconnect()
+                }
+                var got = 0
+                for (i in 0 until keys.length()) {
+                    if (gen != aheadGen) break
+                    val n = keys.getString(i)
+                    if (audioFile(n) == null && download(n) && ++got % 10 == 0) Storage.trim(ctx)
+                }
+                if (got > 0) Storage.trim(ctx)
+            } catch (e: Exception) {
+                Log.w(TAG, "ahead", e)
+            }
+        }
+    }
+
+    /** The order the lines were seen in, for the server to learn what comes next (gtr /seq). */
+    fun sendSeq(ctx: Context, keys: List<String>) {
+        if (keys.size < 2) return
+        val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
+        pool.execute {
+            try {
+                val c = URL(app.vitranslator.phone.Gtr.url + "/seq").openConnection() as HttpURLConnection
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.connectTimeout = 8000
+                c.readTimeout = 8000
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(JSONObject().put("key", token).put("keys", JSONArray(keys)).toString().toByteArray()) }
+                c.responseCode
+                c.disconnect()
+            } catch (e: Exception) {
+                // this stretch not counted
+            }
+        }
+    }
+
+    private fun serve() {
+        val ss = try {
+            ServerSocket(PORT, 50, InetAddress.getByName("127.0.0.1"))
+        } catch (e: Exception) {
+            Log.e(TAG, "port $PORT", e)
+            return
+        }
+        while (true) {
+            val s = try {
+                ss.accept()
+            } catch (e: Exception) {
+                continue
+            }
+            // 0.4.44 (a crash in 0.4.22's report: "Broken pipe" in handle): the core gave up waiting and closed the
+            // connection, or a read timed out - in a pool thread that closed the whole app. Now only that request ends.
+            pool.execute {
+                try {
+                    handle(s)
+                } catch (e: Exception) {
+                    Log.w(TAG, "handle", e)
+                    try {
+                        s.close()
+                    } catch (x: Exception) {
+                        // already closed
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handle(s: Socket) {
+        s.use { sock ->
+            sock.soTimeout = 90_000
+            val input = BufferedInputStream(sock.getInputStream())
+            // request line and headers
+            val head = StringBuilder()
+            while (!head.endsWith("\r\n\r\n")) {
+                val b = input.read()
+                if (b < 0 || head.length > 16_000) return
+                head.append(b.toChar())
+            }
+            val len = Regex("(?i)content-length:\\s*(\\d+)").find(head)?.groupValues?.get(1)?.toInt() ?: 0
+            val body = ByteArray(len)
+            var got = 0
+            while (got < len) {
+                val n = input.read(body, got, len - got)
+                if (n < 0) break
+                got += n
+            }
+            val (code, out) = try {
+                answer(String(body))
+            } catch (e: Exception) {
+                500 to JSONObject().put("error", e.message ?: "error").toString()
+            }
+            val bytes = out.toByteArray()
+            val w = sock.getOutputStream()
+            w.write(("HTTP/1.1 $code OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray())
+            w.write(bytes)
+            w.flush()
+        }
+    }
+
+    /** 0.4.62: the lines in no pack from gamefa's server (offline, when the internet is there); throws when it is not. */
+    private fun forward(req: JSONObject, single: Boolean, texts: List<String>, out: Array<String?>, miss: List<Int>): Pair<Int, String> {
+        val fwd = JSONObject(req.toString()).put("q", JSONArray(miss.map { texts[it] }))
+        val c = URL(app.vitranslator.phone.Gtr.url + "/translate").openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.connectTimeout = 5000
+            c.readTimeout = 30000
+            c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(fwd.toString().toByteArray()) }
+            if (c.responseCode != 200) throw java.io.IOException("HTTP " + c.responseCode)
+            val arr = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray("translatedText")
+            for ((j, i) in miss.withIndex()) {
+                val tr = arr.optString(j, texts[i])
+                out[i] = tr
+                if (tr != texts[i]) lines[Dub.key(texts[i])] = tr
+            }
+        } finally {
+            c.disconnect()
+        }
+        val res = if (single) JSONObject().put("translatedText", out[0] ?: "") else JSONObject().put("translatedText", JSONArray(out.map { it ?: "" }))
+        return 200 to res.toString()
+    }
+
+    /**
+     * 0.4.69 (owner 2026-11-23: "when the day's dollar cap is full and the online translation stops, or a member's cap of
+     * lines is full, a message to them that they can use the offline translation"): gtr's notice (Persian, with the way
+     * out), once a day for the same text, as a message on the screen and a notification (the screen may be on the game)
+     */
+    private fun capNotice(text: String) {
+        val ctx = appCtx ?: return
+        if (isOffline(ctx)) return
+        val sp = ctx.getSharedPreferences("gamefa", 0)
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        if (sp.getString("cap_notice", "") == day + "|" + text) return
+        sp.edit().putString("cap_notice", day + "|" + text).apply()
+        say(ctx, text)
+        try {
+            val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+            nm.createNotificationChannel(android.app.NotificationChannel("gamefa-notice", "پیام‌های گیمفا", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+            val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {
+                android.app.PendingIntent.getActivity(ctx, 7, it, android.app.PendingIntent.FLAG_IMMUTABLE)
+            }
+            val b = android.app.Notification.Builder(ctx, "gamefa-notice")
+                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setContentTitle("ترجمهٔ آنلاین به سقف رسید")
+                .setContentText(text)
+                .setStyle(android.app.Notification.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+            if (open != null) b.setContentIntent(open)
+            nm.notify(7001, b.build())
+        } catch (_: Exception) {
+        }
+    }
+
+    /** The LibreTranslate answer: kept lines at once, the others from gamefa's server. */
+    private fun answer(body: String): Pair<Int, String> {
+        val req = JSONObject(body)
+        // (only this app's own core: it sends the member's key; another app on the phone does not know it)
+        val token = appCtx?.let { app.vitranslator.phone.ui.Gamefa.token(it) } ?: ""
+        if (token.isEmpty() || req.optString("api_key") != token) return 403 to JSONObject().put("error", "forbidden").toString()
+        val single = req.opt("q") is String
+        val texts = if (single) listOf(req.getString("q")) else req.getJSONArray("q").let { a -> (0 until a.length()).map { a.getString(it) } }
+        val out = arrayOfNulls<String>(texts.size)
+        val miss = ArrayList<Int>()
+        for ((i, t) in texts.withIndex()) {
+            val tr = if (t.isBlank()) t else lines[Dub.key(t)] ?: fromVi(t) ?: fromNear(t)
+            if (tr != null) out[i] = tr else miss.add(i)
+        }
+        // 0.4.62 (a player 2026-11-23: "offline mostly brings the English"; the packs have about half the lines players see):
+        // offline, a line in none of the packs is still asked of gamefa's server when the internet is there; with no internet
+        // it stays English (never an error)
+        val offline = appCtx?.let { isOffline(it) } == true
+        if (miss.isNotEmpty() && offline) {
+            try {
+                val r = forward(req, single, texts, out, miss)
+                // (0.4.81: the internet is there: the lines kept while it was not go to gamefa's server)
+                appCtx?.let { ctx -> pool.execute { OfflineSeen.flush(ctx) } }
+                return r
+            } catch (e: Exception) {
+                // 0.4.81 (owner 2026-11-24: "use the games of those who play offline to make our offline pack bigger"): no
+                // answer at all (no internet) -> the English kept and sent when the internet is back (OfflineSeen)
+                if (e.message?.startsWith("HTTP ") != true) appCtx?.let { ctx -> OfflineSeen.add(ctx, miss.map { texts[it] }) }
+                for (i in miss) out[i] = texts[i]
+                miss.clear()
+            }
+        }
+        if (miss.isNotEmpty()) {
+            val fwd = JSONObject(req.toString()).put("q", JSONArray(miss.map { texts[it] }))
+            val c = URL(app.vitranslator.phone.Gtr.url + "/translate").openConnection() as HttpURLConnection
+            try {
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.connectTimeout = 10000
+                c.readTimeout = 60000
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(fwd.toString().toByteArray()) }
+                val code = c.responseCode
+                // (0.4.79: the CDN could not reach gamefa's server: look at the backup address)
+                if (code == 502 || code == 504 || code >= 520) app.vitranslator.phone.Gtr.failed()
+                val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+                // 0.4.69 (owner 2026-11-23: a cap full -> "you can use the offline translation"): gtr 0.30.1's notice
+                try {
+                    JSONObject(text).optString("notice").takeIf { it.isNotEmpty() }?.let { capNotice(it) }
+                } catch (_: Exception) {
+                }
+                if (code != 200) return code to text.ifEmpty { JSONObject().put("error", "HTTP $code").toString() }
+                val arr = JSONObject(text).getJSONArray("translatedText")
+                for ((j, i) in miss.withIndex()) {
+                    val tr = arr.optString(j, texts[i])
+                    out[i] = tr
+                    if (tr != texts[i]) lines[Dub.key(texts[i])] = tr
+                }
+            } finally {
+                c.disconnect()
+            }
+        }
+        val res = if (single) JSONObject().put("translatedText", out[0] ?: "") else JSONObject().put("translatedText", JSONArray(out.map { it ?: "" }))
+        return 200 to res.toString()
+    }
+}

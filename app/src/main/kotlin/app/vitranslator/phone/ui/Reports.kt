@@ -1,0 +1,223 @@
+package app.vitranslator.phone.ui
+
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.app.Application
+import android.content.Context
+import android.os.Build
+import app.vitranslator.phone.BuildConfig
+import app.vitranslator.phone.run.Live
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * gamefa (owner 2026-11-21: "the app closes itself"): problem reports to gamefa's server
+ * (gtr POST /report, kept as files on the server for diagnosis). Sent by itself on the next start after
+ * a crash - a Java crash written by the uncaught-exception handler, or a native crash / ANR / kill
+ * that Android 11+ records (ApplicationExitInfo, with the native tombstone's trace when it has one) -
+ * and with every «پیام به پشتیبانی» (the report-only button went in 0.4.84). Each carries the app's version, the phone, the last lines of
+ * this app's own log and of Remote Play's (chiaki.log). No passwords or messages are read.
+ */
+object Reports {
+    private fun crashFile(ctx: Context) = File(ctx.filesDir, "crash.txt")
+
+    /**
+     * owner 2026-11-22 ("what are the crashes?"): 21 closes were "isn't responding" (exit reason 6) and Android
+     * kept no trace of them. A watchdog: the main thread is asked to answer every second; stuck 4 s, its stack
+     * goes into the crash file and is sent with the next start's report.
+     */
+    private fun watchdog(app: Application) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        // 0.4.44 (owner 2026-11-22: "look at the crashes"): the reports said "stuck 505 s" with the main thread idle -
+        // Android had frozen the whole app in the background (or the phone slept): no thread ran, and on waking the
+        // watchdog saw a long gap. Now each second it asks the main thread to answer; a second in which the watchdog
+        // itself slept far too long is a freeze, not a hang, and starts the count again. Stuck = the seconds, all
+        // awake, in which the main thread did not answer.
+        val answered = java.util.concurrent.atomic.AtomicInteger(0)
+        Thread {
+            var told = false
+            var seq = 0
+            var stuck = 0L
+            while (true) {
+                seq++
+                val mine = seq
+                main.post { answered.set(mine) }
+                val t0 = android.os.SystemClock.uptimeMillis()
+                try {
+                    Thread.sleep(1000)
+                } catch (e: InterruptedException) {
+                    return@Thread
+                }
+                val dt = android.os.SystemClock.uptimeMillis() - t0
+                if (dt > 3000) {
+                    stuck = 0
+                    told = false
+                    continue
+                }
+                if (answered.get() >= mine) {
+                    stuck = 0
+                    told = false
+                    continue
+                }
+                stuck += dt
+                if (stuck > 5000 && !told) {
+                    told = true
+                    try {
+                        val st = android.os.Looper.getMainLooper().thread.stackTrace.take(40).joinToString("\n\tat ")
+                        crashFile(app).appendText("Main thread stuck ${stuck / 1000} s at ${java.util.Date()} (v${BuildConfig.VERSION_NAME}):\n\tat $st\n\n")
+                    } catch (e: Exception) {
+                        // nothing to write with
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "gfa-watchdog"
+        }.start()
+    }
+
+    /**
+     * 0.4.44: the processes that ran this app's own start (their pids), so an "isn't responding" exit of a process that
+     * never did - Samsung's SPEG starts apps ahead of time and kills them, logged as an ANR "user request after error"
+     * within a second, no dialog seen - is not reported as a crash
+     */
+    private fun markStarted(app: Application) {
+        val p = app.getSharedPreferences("gamefa", Context.MODE_PRIVATE)
+        val pids = (p.getString("pids", "") ?: "").split(',').filter { it.isNotBlank() }.takeLast(19) + android.os.Process.myPid().toString()
+        p.edit().putString("pids", pids.joinToString(",")).apply()
+    }
+
+    fun install(app: Application) {
+        markStarted(app)
+        watchdog(app)
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                crashFile(app).writeText("Java crash in thread ${t.name} at ${java.util.Date()} (v${BuildConfig.VERSION_NAME})\n" + android.util.Log.getStackTraceString(e))
+            } catch (x: Exception) {
+                // nothing more can be done here
+            }
+            prev?.uncaughtException(t, e)
+        }
+    }
+
+    /** On start: anything that went wrong last time goes to the server, once. */
+    fun onStart(ctx: Context) {
+        Thread {
+            try {
+                pending(ctx)
+            } catch (e: Exception) {
+                android.util.Log.w("Reports", "pending", e)
+            }
+        }.start()
+    }
+
+    private fun pending(ctx: Context) {
+        val out = StringBuilder()
+        val f = crashFile(ctx)
+        // 0.4.50 (owner 2026-11-22: "crashes only for the last version; who hasn't updated, we don't follow"): what this
+        // very version wrote - a crash an older version wrote before the update is not sent
+        if (f.exists()) {
+            val mine = "(v${BuildConfig.VERSION_NAME})"
+            val blocks = Regex("(?m)^(?=Main thread stuck |Java crash in thread )").split(f.readText()).filter { it.isNotBlank() }
+            val keep = blocks.filter { b -> b.lineSequence().first().contains(mine) }
+            if (keep.isNotEmpty()) out.append(keep.joinToString("").take(40_000)).append("\n\n")
+        }
+        val updated = try {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
+        } catch (e: Exception) {
+            0L
+        }
+        val p = ctx.getSharedPreferences("gamefa", Context.MODE_PRIVATE)
+        var seen = p.getLong("exit_seen", 0)
+        if (Build.VERSION.SDK_INT >= 30) {
+            val am = ctx.getSystemService(ActivityManager::class.java)
+            val bad = setOf(ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR, ApplicationExitInfo.REASON_INITIALIZATION_FAILURE)
+            val list = am?.getHistoricalProcessExitReasons(ctx.packageName, 0, 5) ?: emptyList()
+            val started = (p.getString("pids", "") ?: "").split(',').toSet()
+            for (x in list.sortedBy { it.timestamp }) {
+                if (x.timestamp <= seen) continue
+                seen = maxOf(seen, x.timestamp)
+                if (x.reason !in bad) continue
+                // (an exit before this version was installed was an older version's)
+                if (x.timestamp < updated) continue
+                // (an ANR of a process this app never started in: Samsung's start-ahead, nothing the player saw)
+                if (x.reason == ApplicationExitInfo.REASON_ANR && x.pid.toString() !in started) continue
+                out.append("Exit: reason=${x.reason} status=${x.status} at ${java.util.Date(x.timestamp)} process=${x.processName}\n${x.description ?: ""}\n")
+                if (Build.VERSION.SDK_INT >= 31) {
+                    try {
+                        x.traceInputStream?.use { s -> out.append(String(s.readBytes().let { b -> b.copyOf(minOf(b.size, 40_000)) })).append("\n") }
+                    } catch (e: Exception) {
+                        // no trace kept
+                    }
+                }
+            }
+            p.edit().putLong("exit_seen", seen).apply()
+        }
+        if (out.isEmpty()) {
+            f.delete()
+            return
+        }
+        if (send(ctx, "crash", out.toString()) != null) f.delete()
+    }
+
+    /** A support message (and, before 0.4.84, the report-only button): the state now and the recent logs. [done] gets the report's id or null. */
+    fun manual(ctx: Context, note: String, message: String = "", done: (String?) -> Unit) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            val s = StringBuilder()
+            s.append("Note: ").append(note).append('\n')
+            s.append("Live: ${Live.state} ${Live.detail ?: ""}\n")
+            s.append("Core status: ${Gamefa.coreStatus ?: ""}\n")
+            for (c in Setup.checks(ctx)) s.append(if (c.ok) "OK   " else "FAIL ").append(c.title).append('\n')
+            val id = try {
+                send(ctx, if (message.isNotEmpty()) "support" else "manual", s.toString(), message)
+            } catch (e: Exception) {
+                null
+            }
+            main.post { done(id) }
+        }.start()
+    }
+
+    private fun logcat(): String = try {
+        val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", "600", "-v", "time"))
+        p.inputStream.bufferedReader().use { it.readText() }.takeLast(90_000)
+    } catch (e: Exception) {
+        "(logcat: ${e.message})"
+    }
+
+    private fun chiakiLog(ctx: Context): String = try {
+        val f = File(ctx.cacheDir, "chiaki.log")
+        if (f.exists()) f.readLines().takeLast(250).joinToString("\n") else "(no chiaki.log)"
+    } catch (e: Exception) {
+        "(chiaki.log: ${e.message})"
+    }
+
+    /** POST the report; its id, or null when it did not go. Blocking. */
+    private fun send(ctx: Context, kind: String, text: String, message: String = ""): String? {
+        val body = JSONObject()
+            .put("kind", kind)
+            .put("v", BuildConfig.VERSION_NAME)
+            .put("device", Build.MANUFACTURER + " " + Build.MODEL)
+            .put("android", Build.VERSION.SDK_INT)
+            .put("key", Gamefa.token(ctx))
+            .put("text", text)
+            .put("message", message)
+            .put("logcat", logcat())
+            .put("chiaki", chiakiLog(ctx))
+        val c = URL(app.vitranslator.phone.Gtr.url + "/report").openConnection() as HttpURLConnection
+        return try {
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.connectTimeout = 10000
+            c.readTimeout = 15000
+            c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            if (c.responseCode == 200) JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optString("id") else null
+        } finally {
+            c.disconnect()
+        }
+    }
+}

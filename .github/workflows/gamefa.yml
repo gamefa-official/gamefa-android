@@ -1,0 +1,121 @@
+# gamefa: har push be main (ya dasti): kitabkhane-haye native (chiaki-ng + core), va APK-e
+# "play" (bedun-e update-e khodkar va REQUEST_INSTALL_PACKAGES) ba kelid-e gamefa emza mishe.
+# Secrets: ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS.
+name: gamefa APK
+
+on:
+  # (public copy: built on Gamefa's own server; here by hand only)
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Gamefa Test (a separate app beside Gamefa: its own package, orange icon, never updated)"
+        type: boolean
+        default: false
+
+permissions:
+  # (write: a test build goes to the "test-builds" release too, 2026-11-27: the artifact storage was full)
+  contents: write
+
+concurrency:
+  # (a test build never cancels the real one, or the other way round)
+  group: apk${{ github.event.inputs.test == 'true' && '-test' || '' }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      # gamefa (2026-11-25): the core is Gamefa's own (the PC app's, copied by native/sync-core.sh into native/gamefa-core,
+      # its commit in native/gamefa-core/FROM); VI Translator's updates come through the PC repository
+      - name: Rust for the shared core
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libclang-dev
+          echo "VIT_CORE_DIR=$GITHUB_WORKSPACE/native/gamefa-core" >> "$GITHUB_ENV"
+          echo "core_sha=gamefa-$(cat native/gamefa-core/FROM)" >> "$GITHUB_ENV"
+
+      - name: Tools for chiaki-ng
+        run: |
+          sudo apt-get install -y --no-install-recommends ninja-build protobuf-compiler python3-protobuf
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: The chiaki-ng commit
+        id: chiaki
+        run: echo "sha=$(git -C third-party/chiaki-ng rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Native libraries (cached by their sources)
+        id: native-cache
+        uses: actions/cache@v4
+        with:
+          path: native/out
+          key: native-${{ steps.chiaki.outputs.sha }}-${{ env.core_sha }}-${{ hashFiles('native/CMakeLists.txt', 'native/build.sh', 'native/jni/**', 'native/cmake/**', 'native/patches/**') }}
+
+      - name: Build the native libraries
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        run: native/build.sh
+
+      - name: The signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/gamefa.p12"
+          echo "ANDROID_KEYSTORE=$RUNNER_TEMP/gamefa.p12" >> "$GITHUB_ENV"
+
+      - name: The APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          V=$(cat VERSION)
+          if [ "${{ github.event.inputs.test }}" = "true" ]; then
+            ./gradlew --no-daemon assembleBetaRelease -PrequireNative -Pversion="$V" -PtestBuild=${{ github.run_number }}
+            APK=app/build/outputs/apk/beta/release/app-beta-release.apk
+          else
+            ./gradlew --no-daemon assemblePlayRelease -PrequireNative -Pversion="$V"
+            APK=app/build/outputs/apk/play/release/app-play-release.apk
+          fi
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/libchiaki-jni.so" || { echo "::error::no PS Remote Play library"; exit 1; }
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/libvi_translator_ffi.so" || { echo "::error::no translation core"; exit 1; }
+          mv "$APK" "gamefa-translator-$V.apk"
+
+      - name: Test build to the test-builds release
+        if: github.event.inputs.test == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view test-builds -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create test-builds -R "$GITHUB_REPOSITORY" --prerelease --title "Gamefa Test builds" --notes "Gamefa Test APKs (never Gamefa itself)." --target "$GITHUB_SHA"
+          gh release upload test-builds gamefa-translator-*.apk -R "$GITHUB_REPOSITORY" --clobber
+
+      - name: Gamefa build to the app-builds release
+        if: github.event.inputs.test != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view app-builds -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create app-builds -R "$GITHUB_REPOSITORY" --prerelease --title "Gamefa builds" --notes "Gamefa APKs (send-apk2.sh takes them when the artifact storage is full)." --target "$GITHUB_SHA"
+          gh release upload app-builds gamefa-translator-*.apk -R "$GITHUB_REPOSITORY" --clobber
+
+      - uses: actions/upload-artifact@v4
+        # (the artifact storage can be full: the APK is in the release then)
+        continue-on-error: true
+        with:
+          name: gamefa-translator-apk
+          path: gamefa-translator-*.apk
+          retention-days: 30

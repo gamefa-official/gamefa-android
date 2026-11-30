@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- gamefa (owner 2026-11-21): every message of the app in Persian -->
+<resources>
+    <string name="app_name">Gamefa</string>
+    <string name="ui_language">زبان برنامه</string>
+    <string name="phone_language">زبان گوشی</string>
+
+    <string name="step_console">۱. کنسول شما</string>
+    <string name="playstation">پلی‌استیشن ۵</string>
+    <string name="xbox">ایکس‌باکس</string>
+    <string name="ps_setup_hint">گوشی با ریموت پلی تصویر PS5 را می‌گیرد تا بازی را بخواند؛ تلویزیون مثل همیشه کنسول را نشان می‌دهد. یک بار تنظیم کنید: در PS5، Settings › System › Remote Play › Pair Device یک کد نشان می‌دهد.</string>
+    <string name="ps_find">پیدا کردن PS5</string>
+    <string name="ps_address">آدرس PS5 (مثل 192.168.1.20)</string>
+    <string name="psn_secondary_hint">با «حساب PSN دوم» وارد شوید، نه حسابی که با آن بازی می‌کنید (وگرنه دستهٔ PS5 قطع می‌شود). فقط شمارهٔ حساب نگه داشته می‌شود.</string>
+    <string name="psn_sign_in">ورود با سونی</string>
+    <string name="psn_failed">ورود PSN انجام نشد: %1$s</string>
+    <string name="psn_account_id">شمارهٔ حساب PSN</string>
+    <string name="ps_pin">کد ۸ رقمی که PS5 نشان می‌دهد</string>
+    <string name="ps_register">وصل کردن</string>
+    <string name="ps_wake">روشن کردن PS5</string>
+    <string name="ps_registering">در حال وصل کردن…</string>
+    <string name="ps_register_missing">آدرس PS5، حساب PSN و کد ۸ رقمی را کامل کنید.</string>
+    <string name="ps_register_failed">PS5 قبول نکرد: کد را بررسی کنید (هر چند دقیقه عوض می‌شود) و اینکه Remote Play روشن باشد.</string>
+    <string name="ps_registered">به %1$s وصل شد (%2$s)</string>
+    <string name="ps_not_registered">هنوز به PS5 وصل نشده‌اید. در بخش «ترجمه» › Source، PS5 را پیدا کنید و کد Pair Device را بزنید.</string>
+    <string name="ps_not_in_build">ریموت پلی در این نسخهٔ برنامه نیست.</string>
+    <string name="ps_ready">روشن</string>
+    <string name="ps_standby">حالت استراحت</string>
+    <string name="ps_login_pin">PS5 رمز ورود حساب را می‌خواهد</string>
+    <string name="ps_login_pin_wrong">رمز ورود اشتباه است: دوباره امتحان کنید</string>
+    <string name="xbox_hint">«شروع ترجمه» پخش‌کنندهٔ ریموت پلی مایکروسافت را همین‌جا باز می‌کند. با حساب مایکروسافت وارد شوید و به ایکس‌باکس وصل شوید؛ تلویزیون مثل همیشه کنسول را نشان می‌دهد. در طول بازی صفحه را روشن نگه دارید.</string>
+    <string name="xbox_capture_screen">تصویر خوانده نمی‌شود: ضبط صفحه</string>
+    <string name="xbox_setup_status">وارد شوید، بعد ایکس‌باکس خود را انتخاب کنید. وقتی تمام شد برگردید.</string>
+    <string name="xbox_status">%1$d تصویر خوانده شد (%2$s)</string>
+
+    <string name="step_tv">۲. وصل کردن تلویزیون</string>
+    <string name="tv_hint">برنامهٔ تلویزیون را باز کنید (اندروید تی‌وی، ال‌جی یا سامسونگ): یک کد ۶ رقمی نشان می‌دهد.</string>
+    <string name="tv_none">هنوز تلویزیونی وصل نیست.</string>
+    <string name="tv_find">پیدا کردن تلویزیون</string>
+    <string name="tv_found_none">تلویزیونی پیدا نشد: برنامهٔ تلویزیون باز است و روی همین شبکه است؟ می‌توانید آدرسش را بنویسید.</string>
+    <string name="tv_address">آدرس تلویزیون</string>
+    <string name="tv_code">کدی که تلویزیون نشان می‌دهد</string>
+    <string name="tv_connect">وصل کردن</string>
+    <string name="tv_connecting">در حال وصل شدن…</string>
+    <string name="tv_connected">وصل شد.</string>
+    <string name="tv_wrong_code">این کدی که تلویزیون نشان می‌دهد نیست.</string>
+    <string name="tv_new_code">کد اشتباه زیاد شد: تلویزیون کد تازه نشان می‌دهد.</string>
+    <string name="tv_unreachable">تلویزیون جواب نداد: برنامهٔ تلویزیون باز است؟</string>
+    <string name="tv_missing">یک تلویزیون انتخاب کنید (یا آدرسش را بنویسید) و کد ۶ رقمی را بزنید.</string>
+    <string name="tv_forget">قطع اتصال</string>
+    <string name="searching">در حال جستجو…</string>
+
+    <string name="step_game">۳. بازی و زبان</string>
+    <string name="translate_into">ترجمه به</string>
+
+    <string name="step_start">۴. ترجمه</string>
+    <string name="keep_open_hint">در طول بازی برنامهٔ Gamefa را باز نگه دارید (با PS5 صفحهٔ گوشی می‌تواند خاموش باشد).</string>
+    <string name="start">شروع ترجمه</string>
+    <string name="stop">توقف</string>
+    <string name="choose_console">اول کنسول خود را انتخاب کنید.</string>
+    <string name="state_starting">در حال شروع…</string>
+    <string name="state_connecting">در حال وصل شدن به PS5…</string>
+    <string name="state_reading">در حال ترجمه.</string>
+    <string name="state_ended">متوقف شد.</string>
+    <string name="state_failed">متوقف شد: %1$s</string>
+    <string name="stats">%1$d از %2$d تصویر خوانده شد · %3$d میلی‌ثانیه · %4$s</string>
+
+    <string name="step_lines">۵. خوانده و ترجمه‌شده</string>
+    <string name="lines_none">جمله‌های خوانده‌شده اینجا نشان داده می‌شوند.</string>
+    <string name="about">هستهٔ ترجمه: %1$s</string>
+
+    <string name="notify_channel">در حال ترجمه</string>
+    <string name="notify_text">ترجمهٔ بازی برای شما</string>
+
+    <string name="update_available">به‌روزرسانی</string>
+    <string name="update_to">به‌روزرسانی به %1$s</string>
+    <string name="update_downloading">در حال دریافت به‌روزرسانی…</string>
+    <string name="update_installing">در حال نصب…</string>
+    <string name="update_failed">به‌روزرسانی انجام نشد: دوباره امتحان کنید</string>
+    <string name="service">سرویس ترجمه</string>
+    <string name="service_key">کلید سرویس</string>
+    <string name="service_hint">ترجمه با سرور گیمفا انجام می‌شود.</string>
+    <string name="service_save">ذخیره</string>
+    <string name="service_saved">ذخیره شد.</string>
+    <string name="tv_not_sharing">این گوشی به شبکهٔ خانه وصل نیست: به همان وای‌فای تلویزیون وصلش کنید.</string>
+    <string-array name="services">
+        <item>فقط حافظهٔ ترجمه</item>
+        <item>DeepL</item>
+        <item>Google</item>
+        <item>Claude</item>
+        <item>OpenAI</item>
+    </string-array>
+</resources>

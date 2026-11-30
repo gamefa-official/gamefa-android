@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- gamefa: the test app's name (owner 2026-11-25: "a new app on the phone, with an icon of another colour") -->
+    <!-- owner 2026-11-28: "testgamefa", so it is never mixed up with Gamefa -->
+    <string name="app_name">testgamefa</string>
+</resources>

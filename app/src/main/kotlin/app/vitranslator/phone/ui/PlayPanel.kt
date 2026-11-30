@@ -1,0 +1,1107 @@
+package app.vitranslator.phone.ui
+
+import android.app.Dialog
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import app.vitranslator.phone.App
+import app.vitranslator.phone.Prefs
+import app.vitranslator.phone.R
+import app.vitranslator.phone.core.Line
+import app.vitranslator.phone.ps.Ps5
+import app.vitranslator.phone.ps.chiaki.Chiaki
+import app.vitranslator.phone.run.Live
+import app.vitranslator.phone.run.TranslateService
+import app.vitranslator.phone.xbox.XboxActivity
+import org.json.JSONObject
+
+/**
+ * Play, as on the desktop: start (the phone's own step: it connects to the console), the picture with
+ * the read areas and their translations, what is running at a glance (picture source, language,
+ * read areas, each with Change), and the live translations.
+ */
+/** gamefa: "sub" (Persian subtitles full screen), later "dub" and "both" */
+fun showMode(ctx: android.content.Context): String = ctx.getSharedPreferences("gamefa", 0).getString("show_mode", "sub") ?: "sub"
+
+/** owner 2026-11-23: the game's menus translated (the game pages), on unless turned off */
+fun pagesOn(ctx: android.content.Context): Boolean = ctx.getSharedPreferences("gamefa", 0).getBoolean("pages_on", true)
+
+/** GTA VI's pages' switches (core/pages/gta6.js), if the core does not say */
+private val PAGE_IDS = listOf("wasted", "pause_menu", "game_notices", "weapon_wheel")
+
+/**
+ * gamefa (owner 2026-11-21, "why do I not hear the dub?" - he played in «بازی و زیرنویس روی گوشی», which had
+ * no dub): the dub plays in «دوبله» and «زیرنویس و دوبله», and with the other modes when its switch is on.
+ */
+/**
+ * owner 2026-11-22: the speaker's name in front of the phone's subtitle («جیسون: …») can be hidden. The core
+ * puts it first ("name:" then the sentence); it goes when the English has a name. The dub reads the name
+ * from the game's English, so it still needs the game's speaker names on.
+ */
+fun namesOn(ctx: android.content.Context): Boolean = ctx.getSharedPreferences("gamefa", 0).getBoolean("show_names", true)
+
+private val NAME_FA = Regex("^\\s*[^:\n]{1,40}:\\s*")
+
+/** the game's information areas (the tip box, the mission's line) - the rest is dialogue */
+private val INFO_AREAS = app.vitranslator.phone.core.GameAreas.INFO
+
+/** the information box: the tips, then the game's cards and the phone's messages */
+private val BOX_AREAS = INFO_AREAS + app.vitranslator.phone.core.GameAreas.GAME
+
+fun shownText(ctx: android.content.Context, en: String, fa: String): String =
+    if (!namesOn(ctx) && app.vitranslator.phone.run.Dub.named(en)) NAME_FA.replaceFirst(fa, "").ifBlank { fa } else fa
+
+/**
+ * owner 2026-11-22 ("far too much space from the top; only as much as the camera"): a button that lies over
+ * the phone's camera (a hole in the screen) moves just clear of it, by the camera's own size; the others
+ * stay at the edge. [baseX]/[baseY]: where the view is moved anyway.
+ */
+fun clearOfCamera(root: View, v: View, baseX: Float, baseY: Float, gap: Int) {
+    v.translationX = baseX
+    v.translationY = baseY
+    if (android.os.Build.VERSION.SDK_INT < 28) return
+    val holes = root.rootWindowInsets?.displayCutout?.boundingRects ?: return
+    val r = android.graphics.Rect(v.left + baseX.toInt(), v.top + baseY.toInt(), v.right + baseX.toInt(), v.bottom + baseY.toInt())
+    for (c in holes) {
+        if (!android.graphics.Rect.intersects(r, c)) continue
+        when {
+            // at the top (upright): down, just below it
+            c.top <= 0 -> v.translationY = baseY + (c.bottom - r.top + gap)
+            // at a side (sideways): inwards, just past it
+            c.left <= 0 -> v.translationX = baseX + (c.right - r.left + gap)
+            c.right >= root.width -> v.translationX = baseX - (r.right - c.left + gap)
+            else -> v.translationY = baseY + (c.bottom - r.top + gap)
+        }
+    }
+}
+
+/**
+ * gamefa 0.4.86 (owner 2026-11-25, F032, then "players on a TV can use the full-screen subtitles too, show both"):
+ * a TV is connected (paired, and not known to be off). The phone's black subtitle screen still opens as before; the
+ * Play panel says the TV shows them too, and a failure on the black screen says the TV is fine but the PS5 is not.
+ */
+@Volatile var tvShowing = false
+
+fun dubOn(ctx: android.content.Context): Boolean {
+    val m = showMode(ctx)
+    return m == "dub" || m == "both" || ctx.getSharedPreferences("gamefa", 0).getBoolean("dub_extra", false)
+}
+
+class PlayPanel(h: Host) : Panel(h) {
+    private val start: TextView
+    private val startNote: TextView
+    private val fixBtn: TextView
+    private val tvNote = k.card(12).apply { visibility = View.GONE; layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } }
+    private var tvName: String? = null
+    private val fullBtn = k.button("باز کردن زیرنویس تمام‌صفحه", primary = false) { subtitleScreen() }.apply {
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
+    }
+    private var tvAskedAt = 0L
+    private val preview = PreviewView(k, cfg)
+    private val stageMsg: LinearLayout
+    private val stats: TextView
+
+    /**
+     * The translations over the picture as the TVs draw them: the core's own TV page, loaded from
+     * this phone, transparent (game pages included). Touches go through to the picture.
+     */
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private val tvPage = android.webkit.WebView(h.act).apply {
+        setBackgroundColor(Color.TRANSPARENT)
+        settings.javaScriptEnabled = true
+        isClickable = false
+        isFocusable = false
+        visibility = View.GONE
+    }
+    private var overlayUrl: String? = null
+    private val glance = k.column()
+    private val log = k.column()
+    private val paused: TextView
+    private var langs = App.core.languages()
+
+    /** lines older than this were cleared from the list (clear) */
+    private var clearedAt = 0L
+
+    init {
+        // ---- start / stop
+        start = k.button(T("Start translating"), primary = true, icon = R.drawable.ic_play) { startOrStop() }
+        startNote = k.muted("", small = true).apply { setPadding(0, k.dp(6), 0, 0) }
+        // gamefa 0.4.85 (owner 2026-11-25): the steps to fix a failure, right under it
+        fixBtn = k.button("راهنمای رفع خطا") { fixGuide() }.apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
+        }
+        add(k.card(14, start, startNote, fixBtn))
+
+        // ---- gamefa: what the phone does while translating (owner 2026-11-21)
+        add(k.h3("حالت نمایش"))
+        add(tvNote)
+        val modes = k.column()
+        fun drawModes() {
+            modes.removeAllViews()
+            val now = showMode(h.act)
+            for ((id, name, soon) in listOf(
+                Triple("sub", "فقط زیرنویس فارسی (تمام‌صفحه)", false),
+                Triple("game", "بازی و زیرنویس روی گوشی", false),
+                Triple("dub", "فقط دوبله فارسی (صدا از گوشی)", false),
+                Triple("both", "زیرنویس و دوبله", false),
+            )) {
+                val on = now == id
+                modes.addView(k.column(
+                    k.row(k.grow(k.text(name, k.base, k.text, k.bold)), k.badge(if (soon) "به‌زودی" else if (on) "فعال" else "", on)),
+                ).apply {
+                    background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
+                    setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
+                    alpha = if (soon) 0.5f else 1f
+                    setOnClickListener {
+                        if (soon) {
+                            android.widget.Toast.makeText(h.act, "دوبله در نسخهٔ بعدی می‌آید", android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            val was = showMode(h.act)
+                            h.act.getSharedPreferences("gamefa", 0).edit().putString("show_mode", id).apply()
+                            // the game's picture on the phone only in "game"
+                            Prefs(h.act).preview = id == "game"
+                            if ((was == "game") != (id == "game")) h.act.recreate() else drawModes()
+                        }
+                    }
+                })
+            }
+        }
+        drawModes()
+        add(modes)
+        val dubRow = k.column()
+        fun drawDub() {
+            dubRow.removeAllViews()
+            val m = showMode(h.act)
+            if (m == "dub" || m == "both") return
+            val on = h.act.getSharedPreferences("gamefa", 0).getBoolean("dub_extra", false)
+            dubRow.addView(k.column(
+                k.row(k.grow(k.text("دوبلهٔ فارسی هم پخش شود", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
+                k.muted("صدای فارسی جمله‌ها از گوشی، همراه همین حالت. نام گوینده در زیرنویس بازی باید روشن باشد.", small = true),
+            ).apply {
+                background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
+                setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
+                setOnClickListener {
+                    h.act.getSharedPreferences("gamefa", 0).edit().putBoolean("dub_extra", !on).apply()
+                    drawDub()
+                }
+            })
+        }
+        drawDub()
+        add(dubRow)
+        // owner 2026-11-23 ("VI Translator turned the menus and the rest Persian too, the Persian over the same English
+        // title; we must have it, with an on/off, on by default"): the game's own pages (the pause menu, the weapon wheel,
+        // the game's notices, «wasted»), drawn by the core in the game's look; one switch for all of them
+        val pagesRow = k.column()
+        fun drawPages() {
+            pagesRow.removeAllViews()
+            val on = pagesOn(h.act)
+            pagesRow.addView(k.column(
+                k.row(k.grow(k.text("ترجمهٔ منوهای بازی", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
+                k.muted("منوی توقف (Pause)، چرخ سلاح، اعلان‌های بازی و «Wasted» فارسی می‌شوند و فارسی روی همان نوشتهٔ انگلیسی می‌آید. روی تصویر بازی دیده می‌شود: حالت «بازی و زیرنویس روی گوشی».", small = true),
+            ).apply {
+                background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
+                setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
+                setOnClickListener {
+                    h.act.getSharedPreferences("gamefa", 0).edit().putBoolean("pages_on", !on).apply()
+                    applyPages(!on)
+                    drawPages()
+                }
+            })
+        }
+        drawPages()
+        add(pagesRow)
+        // (turned off: kept off, also after the game profile was loaded again)
+        if (!pagesOn(h.act)) applyPages(false)
+        // (0.4.90: the TV look chosen in «ظاهر زیرنویس», kept after the game profile was loaded again)
+        TvLook.apply(h.act, cfg)
+        // owner 2026-11-21: the dub can be checked without the PlayStation (three sample lines from the server)
+        add(k.button("امتحان دوبله (بدون پلی‌استیشن)", primary = false) {
+            android.widget.Toast.makeText(h.act, "سه جملهٔ نمونه (لوسیا، جیسون، کَل) پخش می‌شود…", android.widget.Toast.LENGTH_SHORT).show()
+            app.vitranslator.phone.run.Dub.selfTest { ok, msg ->
+                if (!h.act.isFinishing) android.app.AlertDialog.Builder(h.act)
+                    .setTitle(if (ok) "دوبله سالم است" else "دوبله کار نکرد")
+                    .setMessage(msg)
+                    .setPositiveButton("باشه", null)
+                    .show()
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
+        })
+        if (showMode(h.act) == "sub" || showMode(h.act) == "both") add(fullBtn)
+
+        // ---- the picture
+        stageMsg = k.column().apply { gravity = Gravity.CENTER }
+        stats = k.text("", k.base - 2f, Color.WHITE, k.bold).apply {
+            setShadowLayer(4f, 0f, 1f, Color.BLACK)
+            setPadding(k.dp(8), k.dp(6), k.dp(8), k.dp(6))
+        }
+        val buttons = k.row(
+            k.iconButton(R.drawable.ic_camera, T("Translate the whole picture")) { snapshot() },
+            k.iconButton(R.drawable.ic_fullscreen, T("Full screen")) { fullScreen() },
+            gap = 8,
+        )
+        // owner 2026-11-21: once the preview is on there was no way to turn it off
+        if (Prefs(h.act).preview) buttons.addView(k.iconButton(R.drawable.ic_eye_off, "خاموش کردن پیش‌نمایش") {
+            Prefs(h.act).preview = false
+            android.widget.Toast.makeText(h.act, "پیش‌نمایش خاموش شد؛ ترجمه ادامه دارد.", android.widget.Toast.LENGTH_SHORT).show()
+            h.rerender()
+        }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = k.dp(8) })
+        val stage = FrameLayout(h.act).apply {
+            background = k.round(k.stage, 14, k.line)
+            clipToOutline = true
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            (preview.parent as? ViewGroup)?.removeView(preview)
+            addView(preview, FrameLayout.LayoutParams(-1, -2))
+            addView(tvPage, FrameLayout.LayoutParams(-1, -1))
+            addView(stageMsg, FrameLayout.LayoutParams(-1, -1))
+            addView(stats, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+            addView(buttons, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(k.dp(10), k.dp(10), k.dp(10), k.dp(10)) })
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) }
+        }
+        preview.tapped = { id -> preview.selected = id }
+        preview.showAreas = false
+        add(stage)
+
+        // ---- at a glance
+        add(glance.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(4) } })
+
+        // ---- live translations
+        paused = k.badge(T("Paused"))
+        val head = k.row(
+            View(h.act).apply {
+                background = k.round(k.neon, 999)
+                layoutParams = LinearLayout.LayoutParams(k.dp(7), k.dp(7))
+            },
+            k.label(T("Live translations")),
+            paused,
+            k.grow(View(h.act)),
+            k.link(T("clear")) {
+                clearedAt = App.core.lines(1).lastOrNull()?.id ?: 0L
+                lines()
+            },
+        )
+        add(k.card(14, head, k.gap(6), log).apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) } })
+    }
+
+    /** The game pages' switches in the profile in use, all [on] or all off (their ids from the game's pages script). */
+    private fun applyPages(on: Boolean) {
+        val game = cfg.profileGame()
+        h.io {
+            val fromCore: List<String> = try {
+                val a = App.core.pageOptions(game)?.let { JSONObject(it).optJSONArray("options") }
+                if (a == null) emptyList() else (0 until a.length()).map { i -> a.getJSONObject(i).optString("id") }.filter { id -> id.isNotEmpty() }
+            } catch (e: Exception) {
+                emptyList()
+            }
+            val ids = if (fromCore.isEmpty()) PAGE_IDS else fromCore
+            h.ui {
+                val o = cfg.profileOpts()
+                val more = o.optJSONObject("more") ?: JSONObject().also { o.put("more", it) }
+                for (id in ids) {
+                    more.put(id, on)
+                    cfg.setShown("page", id, on)
+                }
+                cfg.touched("profile_opts")
+            }
+        }
+    }
+
+    override fun refresh() {
+        langs = App.core.languages()
+        if (overlayUrl == null) h.io {
+            val url = App.core.localViewerUrl()
+            if (url != null) h.ui {
+                overlayUrl = url
+                tvPage.loadUrl(url)
+                tvPage.visibility = View.VISIBLE
+                // (the TV page draws the translations: the preview's own drawing of them stops)
+                preview.drawText = false
+            }
+        }
+        val running = Live.state in listOf(Live.State.STARTING, Live.State.CONNECTING, Live.State.READING)
+        start.text = if (running) T("Stop") else T("Start translating")
+        start.background = if (running) k.round(k.panel2, 9, k.line) else k.sunset(9)
+        start.setTextColor(if (running) k.text else Color.WHITE)
+        start.setCompoundDrawablesRelativeWithIntrinsicBounds(if (running) null else k.tinted(R.drawable.ic_play, Color.WHITE, 16), null, null, null)
+        val console = Prefs(h.act).console
+        // gamefa: what happened, whole and plain, right under the button (the top line is short)
+        startNote.textSize = k.base - 1f
+        startNote.setTextColor(if (Live.state == Live.State.FAILED) k.err else k.muted)
+        startNote.text = when {
+            Live.state == Live.State.FAILED -> "⚠ " + Setup.explain(Live.detail)
+            Live.state == Live.State.ENDED && Live.detail != null -> "متوقف شد: " + Setup.explain(Live.detail)
+            // (owner 2026-11-23: the Xbox's own words, not the PS5's)
+            Live.state == Live.State.CONNECTING && console == "xbox" -> "در حال وصل شدن به ایکس‌باکس… (اگر وصل نشد: ایکس‌باکس روشن یا در حالت Sleep باشد و Remote features روشن باشد؛ راهنما › «ایکس‌باکس»)"
+            Live.state == Live.State.CONNECTING -> "در حال وصل شدن به PS5… (اگر بیش از یک دقیقه طول کشید: PS5 روشن باشد، روی همان مودم باشد و VPN خاموش باشد)"
+            Live.state == Live.State.READING && console == "xbox" -> "وصل است ✓ زیرنویس و Speaker Names بازی را روشن کنید و وارد یک گفتگو در بازی شوید. صفحهٔ گوشی روشن بماند."
+            Live.state == Live.State.READING -> "وصل است ✓ زیرنویس بازی را روشن کنید و وارد یک گفتگو در بازی شوید. (اگر دستهٔ PS5 قطع شد، یعنی برنامه با حساب بازی‌تان وصل شده: راهنما › «حساب PSN دوم»)"
+            console == "xbox" -> T("Xbox: Microsoft's Remote Play player opens; keep the phone's screen on while playing.")
+            console == "ps5" -> T("Keep VI Translator open while playing (with a PS5 the screen can be off).")
+            else -> T("Choose your console in Source first.")
+        }
+        askTv()
+        fixBtn.visibility = if (Live.state == Live.State.FAILED || (Live.state == Live.State.ENDED && Live.detail != null)) View.VISIBLE else View.GONE
+        val rtl = langs.firstOrNull { it.code == cfg.str("target_lang", "ar") }?.rtl ?: true
+        preview.rtl = rtl
+        stageMessage()
+        glance()
+        paused.visibility = if (cfg.bool("live_translations", true)) View.GONE else View.VISIBLE
+        lines()
+    }
+
+    /** Is a TV showing the translations? (off the main thread, at most every 4 s), then the note and the full-screen button. */
+    private fun askTv() {
+        val t = System.currentTimeMillis()
+        if (t - tvAskedAt < 4000) return drawTv()
+        tvAskedAt = t
+        h.io {
+            val tvs = try { App.core.pairedTvs() } catch (e: Exception) { emptyList() }
+            val on = tvs.filter { it.online != false }
+            tvShowing = on.isNotEmpty()
+            tvName = on.firstOrNull()?.name
+            h.ui { drawTv() }
+        }
+    }
+
+    private fun drawTv() {
+        val name = tvName
+        tvNote.visibility = if (tvShowing) View.VISIBLE else View.GONE
+        if (tvShowing) {
+            tvNote.removeAllViews()
+            tvNote.addView(k.text("📺 تلویزیون وصل است" + (if (name.isNullOrBlank()) "" else " ($name)"), k.base, k.text, k.bold))
+            tvNote.addView(k.muted("زیرنویس فارسی هم روی تصویر بازی در تلویزیون می‌آید و هم (در حالت «فقط زیرنویس فارسی (تمام‌صفحه)» یا «زیرنویس و دوبله») روی صفحهٔ سیاه گوشی. «شروع ترجمه» را بزنید و روی تلویزیون ورودی HDMI که PS5 به آن وصل است را انتخاب کنید.", small = true))
+        }
+    }
+
+    /** «راهنمای رفع خطا»: the steps for this failure; «هنوز درست نشد» sends the player's words with this failure's report. */
+    private fun fixGuide() {
+        val detail = Live.detail
+        val console = Prefs(h.act).console
+        android.app.AlertDialog.Builder(h.act)
+            .setTitle("راهنمای رفع خطا")
+            .setMessage(Setup.fixSteps(detail, console))
+            .setPositiveButton("بستن", null)
+            .setNeutralButton("هنوز درست نشد") { _, _ -> stillBroken(detail) }
+            .show()
+    }
+
+    private fun stillBroken(detail: String?) {
+        val input = android.widget.EditText(h.act).apply {
+            hint = "کدام مرحله‌ها را انجام دادید و چه شد؟"
+            minLines = 3
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        val box = LinearLayout(h.act).apply {
+            setPadding(k.dp(20), k.dp(8), k.dp(20), 0)
+            addView(input, LinearLayout.LayoutParams(-1, -2))
+        }
+        android.app.AlertDialog.Builder(h.act)
+            .setTitle("ارسال به پشتیبانی")
+            .setMessage("مشکل را دقیق بنویسید. جواب را در «پیام‌ها» می‌گیرید.")
+            .setView(box)
+            .setNegativeButton("نه", null)
+            .setPositiveButton("ارسال") { _, _ ->
+                val m = "خطای اتصال: " + (detail ?: "-") + "\n" + input.text.toString().trim()
+                android.widget.Toast.makeText(h.act, "در حال ارسال…", android.widget.Toast.LENGTH_SHORT).show()
+                Reports.manual(h.act, "support (fix guide)", m) { id ->
+                    android.widget.Toast.makeText(
+                        h.act,
+                        if (id != null) "پیام شما رسید ✓ کد پیگیری: $id" else "ارسال نشد؛ اینترنت را بررسی کنید و دوباره بزنید.",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+            .show()
+    }
+
+    private fun stageMessage() {
+        stageMsg.removeAllViews()
+        val on = Prefs(h.act).preview
+        stageMsg.visibility = View.VISIBLE
+        when {
+            !on -> {
+                stageMsg.addView(k.icon(R.drawable.ic_eye_off, k.muted, 28))
+                stageMsg.addView(k.text(T("Preview is off"), k.base + 1f, Color.WHITE, k.bold).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(6), 0, 0) })
+                stageMsg.addView(k.text(T("Translations keep working. Turn it on to see the game here."), k.base - 1.5f, 0xffa193b5.toInt()).apply { gravity = Gravity.CENTER })
+                stageMsg.addView(k.button(T("Turn on preview")) {
+                    Prefs(h.act).preview = true
+                    h.rerender()
+                }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = k.dp(8) } })
+                stageMsg.setBackgroundColor(k.stage)
+            }
+            preview.picture == null -> {
+                stageMsg.addView(k.text(T("No picture yet"), k.base + 1f, Color.WHITE, k.bold).apply { gravity = Gravity.CENTER })
+                val msg = if (Live.state == Live.State.IDLE || Live.state == Live.State.ENDED || Live.state == Live.State.FAILED)
+                    T("Press Start translating: the picture shows here once the console is connected.")
+                else T("Waiting for the console's picture…")
+                stageMsg.addView(k.text(msg, k.base - 1.5f, 0xffa193b5.toInt()).apply { gravity = Gravity.CENTER; setPadding(k.dp(20), k.dp(4), k.dp(20), 0) })
+                stageMsg.background = null
+            }
+            else -> stageMsg.visibility = View.GONE
+        }
+    }
+
+    fun picture(b: Bitmap) {
+        val had = preview.picture != null
+        preview.picture = b
+        if (!had) stageMessage()
+    }
+
+    override fun tick() {
+        val r = App.reader
+        stats.text = if (r != null && Live.state == Live.State.READING) T("{n} read · {ms} ms", "n" to r.read, "ms" to r.lastMs) else ""
+        stats.visibility = if (stats.text.isEmpty() || !cfg.bool("fps_badge", false)) View.GONE else View.VISIBLE
+        // (0.4.66: while the whole offline pack downloads, its card shows how far, and once more when it is done)
+        val busy = app.vitranslator.phone.run.Offline.fullBusy
+        if (busy || packWasBusy) {
+            packWasBusy = busy
+            glance()
+        }
+    }
+
+    private var packWasBusy = false
+
+    // ---- what is running, at a glance (the desktop's .glance cards)
+    private fun glance() {
+        glance.removeAllViews()
+        val console = Prefs(h.act).console
+        val ps = Ps5.saved(h.act)
+        val source = when (console) {
+            "ps5" -> if (ps != null) "PlayStation 5 · ${ps.nickname.ifEmpty { ps.host }}" else T("PlayStation 5 (not linked yet)")
+            "xbox" -> "Xbox"
+            else -> T("Not chosen yet")
+        }
+        val sourceNote = when {
+            console == "ps5" && !Chiaki.available -> T("PS Remote Play isn't in this build of the app.")
+            Live.state == Live.State.READING -> T("Reading the game")
+            else -> ""
+        }
+        glance.addView(glanceCard(R.drawable.ic_source, T("Picture source"), source, sourceNote) { h.go("source") })
+        // 0.4.65 (owner 2026-11-23: "«منبع ترجمه» up, beside «منبع تصویر», and its menu like that one"): a card like the
+        // picture source's, its «تغییر» opening the «منبع ترجمه» tab (online or offline, the whole pack's state there)
+        val off = app.vitranslator.phone.run.Offline
+        val isOff = off.isOffline(h.act)
+        val fullV = off.fullVersion(h.act).toIntOrNull() ?: 0
+        val trNote = when {
+            !isOff -> "بستهٔ روی گوشی فوری؛ جملهٔ تازه از سرور گیمفا"
+            off.fullBusy -> "در حال دانلود نسخهٔ کامل آفلاین… " + (if (off.fullTotal > 0) "${off.fullPercent}٪" else "")
+            off.fullLines > 0 && fullV >= 2 -> "نسخهٔ کامل آفلاین (نسخهٔ $fullV) ✓ · ${off.fullLines} جمله"
+            off.fullLines > 0 -> "بستهٔ آفلاین روی گوشی (${off.fullLines} جمله)؛ برای نسخهٔ کامل «تغییر» را بزنید"
+            else -> "بستهٔ کامل هنوز دریافت نشده؛ «تغییر» را بزنید"
+        }
+        glance.addView(glanceCard(R.drawable.ic_globe, "منبع ترجمه", if (isOff) "ترجمهٔ آفلاین" else "ترجمهٔ آنلاین", trNote) { h.go("trsource") })
+        val lang = langs.firstOrNull { it.code == cfg.str("target_lang", "ar") }
+        val engine = TranslatorPanel.engineName(cfg.str("engine", "local"))
+        glance.addView(glanceCard(R.drawable.ic_translator, T("Language"), lang?.name ?: cfg.str("target_lang"), engine) { h.go("translator") })
+        val areas = cfg.areas()
+        val names = (0 until areas.length()).map { areas.getJSONObject(it) }.filter { it.optBoolean("enabled", true) }.joinToString(", ") { it.optString("name") }
+        if (showMode(h.act) != "dub") glance.addView(glanceCard(R.drawable.ic_subtitle, "ظاهر زیرنویس", SubStyle.summary(h.act), "صفحهٔ سیاه زیرنویس") { h.go("looks") })
+        glance.addView(glanceCard(R.drawable.ic_areas, T("Read areas"), names.ifEmpty { "—" }, cfg.activeProfile()?.optString("name") ?: "") { h.go("areas") })
+    }
+
+    private fun glanceCard(icon: Int, key: String, value: String, note: String, change: () -> Unit): View {
+        val ic = k.icon(icon, k.accentUi, 20).apply {
+            background = k.round(k.accentSoft, 10)
+            setPadding(k.dp(8), k.dp(8), k.dp(8), k.dp(8))
+            layoutParams = LinearLayout.LayoutParams(k.dp(38), k.dp(38))
+            scaleType = android.widget.ImageView.ScaleType.CENTER
+        }
+        val bodyCol = k.column(k.label(key), k.text(value, k.base, k.text, k.bold).apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        })
+        if (note.isNotEmpty()) bodyCol.addView(k.muted(note, small = true))
+        return k.row(ic, k.grow(bodyCol), k.link(T("Change"), change), gap = 12).apply {
+            background = k.round(k.panel, 14, k.line)
+            setPadding(k.dp(12), k.dp(12), k.dp(8), k.dp(12))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
+            setOnClickListener { change() }
+        }
+    }
+
+    // ---- the live translations: newest first, the English small above its translation
+    override fun lines() {
+        val all = App.core.lines(40)
+        val ls = all.filter { it.id > clearedAt }.asReversed()
+        val rtl = langs.firstOrNull { it.code == cfg.str("target_lang", "ar") }?.rtl ?: true
+        // the latest of each area, drawn on the preview
+        preview.shown = all.groupBy { it.areaId }.mapValues { (_, v) -> shownText(h.act, v.last().original, v.last().translated) }.filterValues { it.isNotEmpty() }
+        log.removeAllViews()
+        if (ls.isEmpty()) {
+            log.addView(k.muted(T("Translations appear here as the game shows text."), small = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, k.dp(14), 0, k.dp(14))
+            })
+            return
+        }
+        for (l in ls.take(30)) log.addView(lineView(l, rtl))
+    }
+
+    private fun lineView(l: Line, rtl: Boolean) = k.column(
+        k.text(l.original, k.base - 1f, k.muted).apply { textDirection = View.TEXT_DIRECTION_LTR },
+        k.text(l.translated.ifEmpty { "…" }, k.base + 2.5f, k.text, if (rtl) k.font("Tajawal-Bold.ttf") else k.bold).apply {
+            textDirection = if (rtl) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
+        },
+    ).apply {
+        setPadding(0, k.dp(8), 0, k.dp(8))
+        background = k.round(Color.TRANSPARENT, 0)
+    }
+
+    private fun snapshot() {
+        Snaps.take(h) { snap, err ->
+            if (snap != null) Snaps.got(h, snap)
+            else android.widget.Toast.makeText(h.act, T("Could not translate the picture: {e}", "e" to (err ?: "")), android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun close() {
+        tvPage.destroy()
+    }
+
+    // ---- start / stop (the phone connects to the console; the desktop reads a window)
+    private fun startOrStop() {
+        val running = Live.state in listOf(Live.State.STARTING, Live.State.CONNECTING, Live.State.READING)
+        if (running) {
+            TranslateService.stop(h.act)
+            return
+        }
+        if (!h.act.getSharedPreferences("gamefa", 0).getBoolean("sub_active", true)) {
+            android.widget.Toast.makeText(h.act, "برای استفاده از ترجمه اشتراک لازم است.", android.widget.Toast.LENGTH_LONG).show()
+            (h.act as? MainActivity)?.showMenu("about")
+            return
+        }
+        if (Prefs(h.act).console == "ps5") {
+            Setup.blocker(h.act)?.let { b ->
+                k.ask(b.fix, if (b.open != null && b.action != null) b.action else "رفتن به راه‌اندازی") {
+                    if (b.open != null) b.open.invoke(h.act) else h.go("source")
+                }
+                return
+            }
+        }
+        when (Prefs(h.act).console) {
+            "ps5" -> {
+                TranslateService.start(h.act, TranslateService.Source.PS5)
+                if (showMode(h.act) == "sub" || showMode(h.act) == "both") subtitleScreen()
+            }
+            "xbox" -> XboxActivity.open(h.act)
+            else -> h.go("source")
+        }
+    }
+
+    /**
+     * gamefa: the phone as a subtitle screen next to the TV (owner 2026-11-21): all black, Android's own
+     * bars hidden, nothing but the game's words. The newest dialogue line large in the middle, the one
+     * before it dim above; a line stays until the next one (at most 12 s and a little more for long ones).
+     * The game's help and instructions ("press L1...") sit fixed at the bottom, as in the game. ‹ › and
+     * a swipe go back through the lines; 6 s untouched comes back to the live line. Only icons to close
+     * and to lock it sideways; the status in tiny dim letters at the very bottom.
+     */
+    private fun subtitleScreen() {
+        val d = Dialog(h.act, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val face = try {
+            android.graphics.Typeface.createFromAsset(h.act.assets, "fonts/NotoSansArabic.ttf")
+        } catch (e: Exception) {
+            null
+        }
+        fun line(size: Float, color: Int) = TextView(h.act).apply {
+            textSize = size
+            setTextColor(color)
+            typeface = face
+            gravity = Gravity.CENTER
+            textDirection = View.TEXT_DIRECTION_RTL
+            setLineSpacing(0f, 1.25f)
+            setPadding(k.dp(56), k.dp(6), k.dp(56), k.dp(6))
+        }
+        val before = line(19f, Color.argb(110, 255, 255, 255))
+        val now = line(30f, Color.WHITE)
+        val browsing = line(11f, Color.argb(120, 255, 255, 255))
+        val hintBox = line(17f, Color.WHITE).apply {
+            background = k.round(Color.argb(150, 30, 30, 30), 10)
+            setPadding(k.dp(16), k.dp(8), k.dp(16), k.dp(8))
+            visibility = View.GONE
+        }
+        val diag = line(9.5f, Color.argb(80, 255, 255, 255)).apply { setPadding(k.dp(12), 0, k.dp(12), k.dp(6)) }
+        // owner 2026-11-22: until the translation runs, never a black screen with nothing on it: what is
+        // happening and what to do, large, in the middle; a start button when it is not running
+        val noticeTitle = line(28f, Color.WHITE)
+        val noticeText = line(20f, Color.argb(220, 255, 255, 255)).apply { setPadding(k.dp(40), k.dp(10), k.dp(40), k.dp(6)) }
+        val noticeStart = k.button("شروع ترجمه", primary = true) {
+            d.dismiss()
+            startOrStop()
+        }.apply { textSize = 22f; setPadding(k.dp(36), k.dp(14), k.dp(36), k.dp(14)) }
+        val noticeFix = k.button("راهنمای رفع خطا") {
+            d.dismiss()
+            fixGuide()
+        }.apply { textSize = 18f; visibility = View.GONE }
+        val notice = LinearLayout(h.act).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(noticeTitle, LinearLayout.LayoutParams(-1, -2))
+            addView(noticeText, LinearLayout.LayoutParams(-1, -2))
+            addView(noticeStart, LinearLayout.LayoutParams(-2, -2).apply { topMargin = k.dp(18); gravity = Gravity.CENTER_HORIZONTAL })
+            addView(noticeFix, LinearLayout.LayoutParams(-2, -2).apply { topMargin = k.dp(10); gravity = Gravity.CENTER_HORIZONTAL })
+            visibility = View.GONE
+        }
+        // owner 2026-11-21: the subtitle itself in the middle of the black screen; the one before above it
+        val center = LinearLayout(h.act).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(LinearLayout(h.act).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                addView(browsing)
+                addView(before)
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(now, LinearLayout.LayoutParams(-1, -2))
+            addView(View(h.act), LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        val bottom = LinearLayout(h.act).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(hintBox, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = k.dp(8) })
+            addView(diag)
+        }
+        fun icon(t: String, click: () -> Unit) = TextView(h.act).apply {
+            text = t
+            textSize = 20f
+            setTextColor(Color.argb(90, 255, 255, 255))
+            gravity = Gravity.CENTER
+            setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
+            setOnClickListener { click() }
+        }
+        // history: the dialogue lines seen on this screen, newest last
+        val history = ArrayList<CharSequence>()
+        val historyEn = ArrayList<String>()
+        var pos = -1 // -1 = live
+        var touched = 0L
+        fun showAt(i: Int) {
+            pos = i
+            touched = System.currentTimeMillis()
+            if (i in history.indices) {
+                now.text = history[i]
+                before.text = if (i > 0 && SubStyle.before(h.act)) history[i - 1] else ""
+                browsing.text = "جملهٔ ${i + 1} از ${history.size} · برای برگشت به زنده صبر کنید"
+            }
+        }
+        fun older() {
+            if (history.isEmpty()) return
+            showAt(if (pos < 0) maxOf(0, history.size - 2) else maxOf(0, pos - 1))
+        }
+        fun newer() {
+            if (pos < 0) return
+            if (pos + 1 >= history.size) {
+                pos = -1
+                browsing.text = ""
+            } else {
+                showAt(pos + 1)
+            }
+        }
+        val orientBefore = h.act.requestedOrientation
+        h.act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        // owner 2026-11-21: larger, no red; the arrow itself says the way: ↕ upright (turns with the phone), ↔ sideways
+        val rotate = icon("↕") {}.apply {
+            textSize = 30f
+            // owner 2026-11-22: the same colour as the other buttons (it was brighter)
+            setTextColor(Color.argb(90, 255, 255, 255))
+            setPadding(k.dp(18), k.dp(8), k.dp(18), k.dp(8))
+        }
+        rotate.setOnClickListener {
+            val locked = h.act.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            h.act.requestedOrientation = if (locked) ActivityInfo.SCREEN_ORIENTATION_FULL_USER else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            rotate.text = if (locked) "↕" else "↔"
+        }
+        val root = FrameLayout(h.act).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(center, FrameLayout.LayoutParams(-1, -1))
+            addView(notice, FrameLayout.LayoutParams(-1, -1))
+            addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            addView(icon("✕") { d.dismiss() }.apply { tag = "top" }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.RIGHT))
+            addView(rotate.apply { tag = "top" }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT))
+            // ☰ (owner 2026-11-21: a missed line must be readable at once; 2026-11-22 back, "the 3 lines, the
+            // subtitles' history"): the recent lines, newest at the bottom, each with its English
+            addView(icon("☰") {
+                val col = LinearLayout(h.act).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(k.dp(18), k.dp(18), k.dp(18), k.dp(18))
+                }
+                if (history.isEmpty()) col.addView(line(15f, Color.argb(150, 255, 255, 255)).apply { text = "هنوز جمله‌ای نیامده." })
+                for (i in history.indices.toList().takeLast(30)) {
+                    col.addView(line(18f, Color.WHITE).apply { text = history[i]; gravity = Gravity.RIGHT; setPadding(0, k.dp(10), 0, 0) })
+                    col.addView(line(12f, Color.argb(110, 255, 255, 255)).apply {
+                        text = historyEn.getOrNull(i) ?: ""
+                        textDirection = View.TEXT_DIRECTION_LTR
+                        gravity = Gravity.LEFT
+                        setPadding(0, 0, 0, k.dp(4))
+                    })
+                }
+                val sc = android.widget.ScrollView(h.act).apply { setBackgroundColor(Color.argb(240, 10, 10, 12)); addView(col) }
+                val ld = Dialog(h.act, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+                val shut = icon("✕") { ld.dismiss() }
+                ld.setContentView(FrameLayout(h.act).apply {
+                    addView(sc, FrameLayout.LayoutParams(-1, -1))
+                    addView(shut, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.RIGHT))
+                    val box = this
+                    addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> clearOfCamera(box, shut, 0f, 0f, k.dp(4)) }
+                })
+                // 0.4.46 (owner 2026-11-22: "the ☰ lines: Android's 3 buttons come over them, a part can't be seen"):
+                // Android's bars hidden here too, as on the black screen itself, and the lines kept clear of where
+                // the bars and the camera are, so the newest line (at the bottom) is never under the buttons
+                sc.clipToPadding = false
+                sc.setOnApplyWindowInsetsListener { v, ins ->
+                    if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        val b = ins.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                        v.setPadding(b.left, b.top, b.right, b.bottom)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        v.setPadding(ins.systemWindowInsetLeft, ins.systemWindowInsetTop, ins.systemWindowInsetRight, ins.systemWindowInsetBottom)
+                    }
+                    ins
+                }
+                ld.show()
+                ld.window?.let { w ->
+                    if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        w.setDecorFitsSystemWindows(false)
+                        w.insetsController?.let { c ->
+                            c.hide(android.view.WindowInsets.Type.systemBars())
+                            c.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        }
+                    } else {
+                        @Suppress("DEPRECATION")
+                        w.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    }
+                }
+                sc.post { sc.fullScroll(View.FOCUS_DOWN) }
+            }.apply { tag = "top" }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            // ‹ on the left goes back (older), › on the right forward: in Persian reading, as a book
+            // (owner 2026-11-21: pointing outwards; in a Persian (right-to-left) text ‹ › are drawn mirrored)
+            addView(icon("›") { newer() }.apply { textSize = 34f; textDirection = View.TEXT_DIRECTION_LTR; tag = "arrow" }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.RIGHT))
+            addView(icon("‹") { older() }.apply { textSize = 34f; textDirection = View.TEXT_DIRECTION_LTR; tag = "arrow" }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.LEFT))
+        }
+        // 0.4.72 (Iman's support message, owner 2026-11-24: "the app customisable, each player sets it as he likes, nothing
+        // forced"): with «بخش‌های دیگر سر جای خودشان» (off unless turned on) an area of the profile other than the
+        // subtitles (a corner of notifications, the game's phone messages) is drawn in its own place on the black screen,
+        // not in the middle among the dialogue; its lines kept as they come
+        val placed = FrameLayout(h.act)
+        root.addView(placed, 1, FrameLayout.LayoutParams(-1, -1))
+        val placedViews = HashMap<String, TextView>()
+        val rects = HashMap<String, FloatArray>()
+        h.io {
+            val got = HashMap<String, FloatArray>()
+            try {
+                val a = org.json.JSONObject(App.core.configJson()).optJSONArray("areas")
+                for (i in 0 until (a?.length() ?: 0)) {
+                    val o = a!!.getJSONObject(i)
+                    val id = o.optString("id")
+                    if (id.isEmpty() || id == "subtitles" || id in INFO_AREAS || !o.optBoolean("enabled", true)) continue
+                    got[id] = floatArrayOf(o.optDouble("x").toFloat(), o.optDouble("y").toFloat(), o.optDouble("w").toFloat(), o.optDouble("h").toFloat())
+                }
+            } catch (e: Exception) {
+                // (no areas: everything in the middle, as before)
+            }
+            h.ui { rects.putAll(got) }
+        }
+        fun placeAreas(all: List<app.vitranslator.phone.core.Line>, shown: Set<String>?, t: Long) {
+            val on = SubStyle.on(h.act, "areas_in_place", false)
+            placed.visibility = if (on) View.VISIBLE else View.GONE
+            if (!on) return
+            val W = placed.width.toFloat()
+            val H = placed.height.toFloat()
+            if (W <= 0f || H <= 0f) return
+            val keep = HashSet<String>()
+            for ((id, r) in rects) {
+                val la = all.lastOrNull { it.areaId == id && it.translated.isNotBlank() } ?: continue
+                if (!(shown?.contains(id) ?: (t - la.timeMs < 15000))) continue
+                keep.add(id)
+                val tv = placedViews.getOrPut(id) {
+                    TextView(h.act).apply {
+                        setTextColor(Color.WHITE)
+                        textDirection = View.TEXT_DIRECTION_RTL
+                        gravity = Gravity.RIGHT
+                        setLineSpacing(0f, 1.2f)
+                        background = k.round(Color.argb(150, 40, 40, 44), 10)
+                        setPadding(k.dp(10), k.dp(6), k.dp(10), k.dp(6))
+                        placed.addView(this)
+                    }
+                }
+                tv.text = la.translated.replace("🎮", "")
+                tv.textSize = SubStyle.size(h.act) * 0.6f
+                tv.typeface = SubStyle.face(h.act)
+                // (as wide as the area, at least a third of the screen; kept inside the screen)
+                val w = (r[2] * W).coerceIn(W / 3f, W * 0.9f)
+                val x = (r[0] * W).coerceIn(0f, W - w)
+                val y = (r[1] * H).coerceIn(0f, H * 0.85f)
+                tv.layoutParams = FrameLayout.LayoutParams(w.toInt(), -2, Gravity.TOP or Gravity.LEFT).apply {
+                    leftMargin = x.toInt()
+                    topMargin = y.toInt()
+                }
+            }
+            for ((id, v) in placedViews) v.visibility = if (id in keep) View.VISIBLE else View.GONE
+        }
+        // owner 2026-11-22: sideways, ‹ › sit lower - in the middle of the screen's lower half (upright: the middle);
+        // a button over the camera moves just clear of it
+        fun arrange() {
+            val down = if (root.width > root.height) root.height / 4f else 0f
+            for (i in 0 until root.childCount) {
+                val c = root.getChildAt(i)
+                when (c.tag) {
+                    "arrow" -> clearOfCamera(root, c, 0f, down, k.dp(4))
+                    "top" -> clearOfCamera(root, c, 0f, 0f, k.dp(4))
+                }
+            }
+        }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> arrange() }
+        // a swipe: right-to-left = older, left-to-right = newer
+        var downX = 0f
+        root.setOnTouchListener { _, e ->
+            when (e.action) {
+                android.view.MotionEvent.ACTION_DOWN -> downX = e.x
+                android.view.MotionEvent.ACTION_UP -> {
+                    val dx = e.x - downX
+                    if (dx < -k.dp(60)) older() else if (dx > k.dp(60)) newer()
+                }
+            }
+            true
+        }
+        // (the camera's place is known with the window's insets)
+        root.setOnApplyWindowInsetsListener { v, ins ->
+            v.post { arrange() }
+            ins
+        }
+        d.setContentView(root)
+        d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        d.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (android.os.Build.VERSION.SDK_INT >= 28) d.window?.let { w ->
+            w.attributes = w.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        }
+        // Android's bars (back, home, recent) hidden: a swipe from the edge shows them for a moment
+        d.window?.let { w ->
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                w.setDecorFitsSystemWindows(false)
+                w.insetsController?.let { c ->
+                    c.hide(android.view.WindowInsets.Type.systemBars())
+                    c.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                w.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            }
+        }
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        var open = true
+        var lastSubId = -1L
+        var lastSubAt = 0L
+        var lastSubLen = 0
+        // the information areas (the game's tip box, the mission's line): what each shows, when it was last on the
+        // game's screen, and when new information last came
+        val infoSeen = HashMap<String, Pair<Long, String>>()
+        val infoLast = HashMap<String, Long>()
+        var infoNewAt = 0L
+        var lookSz = -1f
+        var lookFace: android.graphics.Typeface? = null
+        var shownAt = 0L
+        var shownAreas: Set<String>? = null
+        val poll = object : Runnable {
+            override fun run() {
+                if (!open) return
+                h.io {
+                    val all = try {
+                        App.core.lines(30)
+                    } catch (e: Exception) {
+                        emptyList()
+                    }
+                    val ovAsked = System.currentTimeMillis() - shownAt > 500
+                    val ovAreas = if (!ovAsked) null else try {
+                        shownAt = System.currentTimeMillis()
+                        App.core.overlayJson()?.let { j -> org.json.JSONObject(j).optJSONObject("shown")?.keys()?.asSequence()?.toSet() }
+                    } catch (e: Exception) {
+                        null
+                    }
+                    h.ui {
+                        val t = System.currentTimeMillis()
+                        val inPlace = SubStyle.on(h.act, "areas_in_place", false)
+                        val subs = all.filter { it.translated.isNotBlank() && it.dialogue && !(inPlace && rects.containsKey(it.areaId)) }
+                        subs.lastOrNull()?.let { l ->
+                            if (l.id != lastSubId) {
+                                lastSubId = l.id
+                                lastSubAt = t
+                                val text = SubStyle.styled(h.act, l.original, l.translated.replace("🎮", ""))
+                                lastSubLen = text.length
+                                if (history.lastOrNull()?.toString() != text.toString()) {
+                                    history.add(text)
+                                    historyEn.add(l.original)
+                                }
+                                while (history.size > 60) {
+                                    history.removeAt(0)
+                                    historyEn.removeAt(0)
+                                }
+                                if (pos >= 0) pos = maxOf(-1, pos - if (history.size >= 60) 1 else 0)
+                            }
+                        }
+                        if (pos >= 0 && t - touched > 6000) {
+                            pos = -1
+                            browsing.text = ""
+                        }
+                        if (pos < 0) {
+                            // a line stays until the next one, at most 12 s (+ a little for long ones)
+                            val alive = lastSubId >= 0 && t - lastSubAt < 12000 + 50L * lastSubLen
+                            now.text = if (alive && history.isNotEmpty()) history.last() else ""
+                            before.text = if (alive && history.size >= 2 && SubStyle.before(h.act)) history[history.size - 2] else ""
+                            // (the look chosen under «ظاهر زیرنویس گوشی», read each time: a change shows at once)
+                            val sz = SubStyle.size(h.act)
+                            if (sz != lookSz) {
+                                lookSz = sz
+                                now.textSize = sz
+                                before.textSize = sz * 0.63f
+                            }
+                            val fc = SubStyle.face(h.act)
+                            if (fc !== lookFace) {
+                                lookFace = fc
+                                now.typeface = fc
+                                before.typeface = fc
+                            }
+                            now.setTextColor(SubStyle.color(h.act))
+                        }
+                        // owner 2026-11-21: the mission line leaves this screen when it leaves the game's: the
+                        // core's overlay says which areas show something now (the log keeps old lines)
+                        // (asked off the main thread, below: the core may be busy reading a frame - a likely cause
+                        // of the "isn't responding" closes in the stats)
+                        if (ovAsked) shownAreas = ovAreas
+                        placeAreas(all, shownAreas, t)
+                        // 0.4.48 (owner 2026-11-22: "some information comes and is not translated; the 30 s only if no new
+                        // information comes on the screen - new information subtitled at once"): every information area
+                        // the game shows now (the tip and the mission's line together, before only the newest one of
+                        // them), and one that left the game's screen kept 30 s - unless new information came after it left
+                        // (0.4.91: the game's cards and the phone's messages too, unless shown in their places)
+                        val tips = SubStyle.tips(h.act)
+                        val boxAreas = BOX_AREAS.filter { a -> if (a in INFO_AREAS) tips else !(inPlace && rects.containsKey(a)) }
+                        for (a in boxAreas) {
+                            val la = all.lastOrNull { it.areaId == a && it.translated.isNotBlank() } ?: continue
+                            val on = shownAreas?.contains(a) ?: (System.currentTimeMillis() - la.timeMs < 15000)
+                            if (!on) continue
+                            val prev = infoSeen[a]
+                            if (prev == null || prev.first != la.id) {
+                                // (the same words read again are not new information)
+                                if (prev == null || prev.second != la.translated) infoNewAt = t
+                                infoSeen[a] = la.id to la.translated
+                            }
+                            infoLast[a] = t
+                        }
+                        val info = boxAreas.mapNotNull { a ->
+                            val seen = infoSeen[a] ?: return@mapNotNull null
+                            val last = infoLast[a] ?: 0L
+                            if (last == t || (t - last < 30000 && infoNewAt <= last)) seen.second.replace("🎮", "⌨") else null
+                        }
+                        if (info.isNotEmpty()) {
+                            hintBox.text = info.joinToString("\n\n")
+                            hintBox.visibility = View.VISIBLE
+                        } else {
+                            hintBox.visibility = View.GONE
+                        }
+                        val msg: Triple<String, String, Boolean>? = when (Live.state) {
+                            Live.State.IDLE -> Triple("ترجمه هنوز شروع نشده", "دکمهٔ «شروع ترجمه» را بزنید. زیرنویس فارسی بازی همین‌جا، وسط صفحه، می‌آید.", true)
+                            Live.State.STARTING -> Triple("در حال شروع ترجمه…", "چند لحظه صبر کنید.", false)
+                            Live.State.CONNECTING -> Triple("در حال وصل شدن به PS5…", "PS5 روشن باشد و گوشی و PS5 به یک مودم وصل باشند. ممکن است تا یک دقیقه طول بکشد.", false)
+                            Live.State.READING -> if (history.isEmpty()) Triple(
+                                "وصل شد ✓",
+                                "بازی را روی تلویزیون ادامه دهید. هر وقت شخصیت‌ها حرف بزنند، زیرنویس فارسی همین‌جا می‌آید. زیرنویس (Subtitles) بازی باید روشن باشد.",
+                                false,
+                            ) else null
+                            Live.State.ENDED -> Triple("ترجمه متوقف شد", Live.detail?.let { Setup.explain(it) } ?: "برای ادامه، «شروع ترجمه» را بزنید.", true)
+                            Live.State.FAILED -> Triple("وصل نشد", (if (tvShowing) "تلویزیون وصل است؛ ولی گوشی به PS5 وصل نشد.\n" else "") + Setup.explain(Live.detail), true)
+                        }
+                        if (msg != null) {
+                            noticeTitle.text = msg.first
+                            noticeTitle.setTextColor(if (Live.state == Live.State.FAILED) Color.rgb(255, 130, 130) else Color.WHITE)
+                            noticeText.text = msg.second
+                            noticeStart.visibility = if (msg.third) View.VISIBLE else View.GONE
+                            noticeFix.visibility = if (Live.state == Live.State.FAILED || (Live.state == Live.State.ENDED && Live.detail != null)) View.VISIBLE else View.GONE
+                            notice.visibility = View.VISIBLE
+                            center.visibility = View.INVISIBLE
+                            // the same words are not repeated tiny at the bottom
+                            diag.visibility = if (Live.state == Live.State.READING) View.VISIBLE else View.GONE
+                        } else {
+                            notice.visibility = View.GONE
+                            center.visibility = View.VISIBLE
+                            diag.visibility = View.VISIBLE
+                        }
+                        diag.text = when (Live.state) {
+                            Live.State.IDLE -> "ترجمه روشن نیست"
+                            Live.State.STARTING -> "در حال شروع…"
+                            Live.State.CONNECTING -> "در حال وصل شدن به PS5…"
+                            Live.State.READING -> "وصل است · در حال خواندن" +
+                                if (app.vitranslator.phone.run.Dub.on) " · دوبله: ${app.vitranslator.phone.run.Dub.played} صدا پخش شد، ${app.vitranslator.phone.run.Dub.named} جمله با نام گوینده" else ""
+                            Live.State.ENDED -> "متوقف شد" + (Live.detail?.let { ": " + Setup.explain(it) } ?: "")
+                            Live.State.FAILED -> Setup.explain(Live.detail)
+                        }
+                        diag.setTextColor(if (Live.state == Live.State.FAILED) Color.argb(200, 255, 120, 120) else Color.argb(80, 255, 255, 255))
+                    }
+                }
+                main.postDelayed(this, 250)
+            }
+        }
+        d.setOnDismissListener {
+            open = false
+            h.act.requestedOrientation = orientBefore
+        }
+        d.show()
+        main.post(poll)
+    }
+
+    /** The picture full screen, sideways (the desktop's full-screen preview). */
+    private fun fullScreen() {
+        val d = Dialog(h.act, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val big = PreviewView(k, cfg).apply {
+            picture = preview.picture
+            shown = preview.shown
+            rtl = preview.rtl
+        }
+        val keep = App.reader?.preview
+        App.reader?.preview = { b -> h.ui { big.picture = b; picture(b) } }
+        // owner 2026-11-22: a button to close the preview (a tap anywhere still closes it too)
+        val close = TextView(h.act).apply {
+            text = "✕"
+            textSize = 24f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = k.round(Color.argb(150, 0, 0, 0), 999)
+            setOnClickListener { d.dismiss() }
+        }
+        d.setContentView(FrameLayout(h.act).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(big, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+            addView(close, FrameLayout.LayoutParams(k.dp(48), k.dp(48), Gravity.TOP or Gravity.RIGHT).apply { setMargins(k.dp(12), k.dp(12), k.dp(12), k.dp(12)) })
+            setOnClickListener { d.dismiss() }
+            // (clear of a camera in the screen, by its own size)
+            val box = this
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> clearOfCamera(box, close, 0f, 0f, k.dp(4)) }
+            setOnApplyWindowInsetsListener { v, ins ->
+                v.post { clearOfCamera(box, close, 0f, 0f, k.dp(4)) }
+                ins
+            }
+        })
+        val before = h.act.requestedOrientation
+        h.act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        d.setOnDismissListener {
+            h.act.requestedOrientation = before
+            App.reader?.preview = keep
+        }
+        d.show()
+    }
+}
