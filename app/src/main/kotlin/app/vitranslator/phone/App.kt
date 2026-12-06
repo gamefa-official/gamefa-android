@@ -11,6 +11,10 @@ class App : Application() {
         super.onCreate()
         // 0.4.79: gamefa's server, or its backup address when the first does not answer
         Gtr.start()
+        // G3: testgamefa on the test server, if its switch is on
+        Gtr.useTest(getSharedPreferences("gamefa", 0).getBoolean("test_server", false))
+        // 0.5.3: the game's sound on the phone while connected to the PS5 («صدای بازی روی گوشی»)
+        app.vitranslator.phone.ps.chiaki.Chiaki.soundOn = app.vitranslator.phone.ui.gameAudioOn(this)
         // gamefa: crash and problem reports (next start sends what went wrong)
         app.vitranslator.phone.ui.Reports.install(this)
         core = Cores.create(this, MlKitRecognizer())
@@ -60,6 +64,12 @@ class App : Application() {
                 subtitlesOnly()
                 p.edit().putBoolean("lite_areas", true).putBoolean("lite_areas2", true).apply()
             }
+            // 0.4.97 (owner 2026-12-04: "the subtitles and the mission written under them", as Windows 0.1.61): once,
+            // GTA VI's objective line (bottom instructions) and the mission card on; off again stays the player's
+            if (!p.getBoolean("objectives_on", false)) {
+                areasOn(setOf("instructions", "mission_card"))
+                p.edit().putBoolean("objectives_on", true).apply()
+            }
         } catch (e: Exception) {
             android.util.Log.w("App", "gamefa defaults", e)
         }
@@ -90,6 +100,31 @@ class App : Application() {
         val cur = c.optJSONArray("areas") ?: org.json.JSONArray()
         off(cur)
         core.updateConfig(org.json.JSONObject().put("shown", shown).put("profiles", profiles).put("areas", cur).toString())
+    }
+
+    /** Turns [ids] on in every GTA VI profile (the player's show/hide and their own profiles), as [subtitlesOnly] turns off. */
+    private fun areasOn(ids: Set<String>) {
+        val c = org.json.JSONObject(core.configJson())
+        fun objs(a: org.json.JSONArray?) = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+        fun on(a: org.json.JSONArray?) = objs(a).forEach { if (it.optString("id") in ids) it.put("enabled", true) }
+        val shown = c.optJSONObject("shown") ?: org.json.JSONObject()
+        for (p in objs(c.optJSONArray("builtins")) + objs(c.optJSONArray("profiles"))) {
+            if (p.optString("id") != "gta6" && p.optString("game") != "gta6") continue
+            val s = shown.optJSONObject(p.optString("id")) ?: org.json.JSONObject().also { shown.put(p.optString("id"), it) }
+            val areas = s.optJSONObject("areas") ?: org.json.JSONObject().also { s.put("areas", it) }
+            for (id in ids) areas.put(id, true)
+        }
+        val profiles = c.optJSONArray("profiles") ?: org.json.JSONArray()
+        objs(profiles).filter { it.optString("game") == "gta6" }.forEach { on(it.optJSONArray("areas")) }
+        val cur = c.optJSONArray("areas") ?: org.json.JSONArray()
+        if (c.optString("profile") == "gta6" || allGta(c)) on(cur)
+        core.updateConfig(org.json.JSONObject().put("shown", shown).put("profiles", profiles).put("areas", cur).toString())
+    }
+
+    private fun allGta(c: org.json.JSONObject): Boolean {
+        val id = c.optString("profile")
+        val a = c.optJSONArray("profiles") ?: return false
+        return (0 until a.length()).any { a.optJSONObject(it)?.let { p -> p.optString("id") == id && p.optString("game") == "gta6" } == true }
     }
 
     companion object {

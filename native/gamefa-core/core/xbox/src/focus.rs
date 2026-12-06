@@ -8,7 +8,10 @@
 //! and starts it again a few seconds after a game is back in front.
 //!
 //! The app in front comes from Xbox's remote management ([`Account::focus`], the same service and
-//! sign-in that wakes the console). [`HomeWatch`] decides; each app asks it after each check and
+//! sign-in that wakes the console). Some consoles' status names no app at all (webos-tv #2: "none"
+//! from the stream's first check, so the stream never paused); [`Front`] then asks the account's
+//! Xbox Live presence instead ([`Account::presence_focus`]: the title in "Full" placement on the
+//! console, Home being title 750323071). [`HomeWatch`] decides; each app asks it after each check and
 //! stops or starts its stream. When the console can't be asked, nothing changes, and a stream paused
 //! for a while that can't be checked starts again (translations never stay off for good).
 
@@ -19,29 +22,89 @@ use crate::{Error, Result, client, send};
 
 /// How often the console is asked while streaming or paused.
 pub const CHECK: Duration = Duration::from_secs(3);
+/// How often presence is asked (its limits are tighter than the console status's).
+pub const CHECK_PRESENCE: Duration = Duration::from_secs(4);
 /// A game this long in front before the stream starts again (the game sets HDR first).
 pub const SETTLE: Duration = Duration::from_secs(3);
 /// Paused, and the console unanswered this long: the stream starts again anyway.
 pub const GIVE_UP: Duration = Duration::from_secs(60);
+/// The Xbox's Home in presence.
+pub const HOME_TITLE: &str = "750323071";
 
 impl Account {
     /// The console's app in front (its AUMID, e.g. "Xbox.Dashboard_8wekyb3d8bbwe!Xbox.Dashboard.Application"
-    /// on Home), or None when the console doesn't say (off, asleep).
+    /// on Home), or None when the console doesn't say (off, asleep, or a console that never says).
     pub async fn focus(&self, console: &str) -> Result<Option<String>> {
         let (token, uhs, _) = self.xsts("http://xboxlive.com").await?;
-        let body = send(
-            client()?
-                .get(format!("https://xccs.xboxlive.com/consoles/{console}"))
-                .header("Authorization", format!("XBL3.0 x={uhs};{token}"))
-                .header("skillplatform", "RemoteManagement")
-                .header("x-xbl-contract-version", "4")
-                .header("x-xbl-client-name", "XboxApp")
-                .header("x-xbl-client-type", "UWA")
-                .header("x-xbl-client-version", "39.39.22001.0")
-                .header("Accept-Language", "en-US"),
-        )
-        .await?;
-        focus_of(&body)
+        console_focus(&format!("XBL3.0 x={uhs};{token}"), console).await
+    }
+
+    /// The title in front on the account's Xbox, from Xbox Live presence: "Home (title 750323071)",
+    /// "Grand Theft Auto VI (title 1234)", or None when no console of the account shows one.
+    pub async fn presence_focus(&self) -> Result<Option<String>> {
+        let (token, uhs, _) = self.xsts("http://xboxlive.com").await?;
+        presence(&format!("XBL3.0 x={uhs};{token}")).await
+    }
+}
+
+async fn console_focus(auth: &str, console: &str) -> Result<Option<String>> {
+    let body = send(
+        client()?
+            .get(format!("https://xccs.xboxlive.com/consoles/{console}"))
+            .header("Authorization", auth)
+            .header("skillplatform", "RemoteManagement")
+            .header("x-xbl-contract-version", "4")
+            .header("x-xbl-client-name", "XboxApp")
+            .header("x-xbl-client-type", "UWA")
+            .header("x-xbl-client-version", "39.39.22001.0")
+            .header("Accept-Language", "en-US"),
+    )
+    .await?;
+    focus_of(&body)
+}
+
+async fn presence(auth: &str) -> Result<Option<String>> {
+    let body = send(
+        client()?
+            .get("https://userpresence.xboxlive.com/users/me?level=all")
+            .header("Authorization", auth)
+            .header("x-xbl-contract-version", "3")
+            .header("Accept-Language", "en-US"),
+    )
+    .await?;
+    presence_of(&body)
+}
+
+/// Where the app in front is asked, kept for a watch: the console's status first; once it names no
+/// app while the stream is on (the console is on, so it never will), presence from then on.
+#[derive(Debug, Default)]
+pub struct Front {
+    presence: bool,
+}
+
+impl Front {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Asking presence now (for the status line, and the wait: [`CHECK_PRESENCE`]).
+    pub fn by_presence(&self) -> bool {
+        self.presence
+    }
+
+    /// The app in front now (one sign-in token for both questions).
+    pub async fn ask(&mut self, account: &Account, console: &str) -> Result<Option<String>> {
+        let (token, uhs, _) = account.xsts("http://xboxlive.com").await?;
+        let auth = format!("XBL3.0 x={uhs};{token}");
+        if !self.presence {
+            match console_focus(&auth, console).await {
+                Ok(Some(f)) => return Ok(Some(f)),
+                // (no app named, or remote management refused for this console)
+                Ok(None) | Err(Error::Http { code: 400..=404, .. }) => self.presence = true,
+                Err(e) => return Err(e),
+            }
+        }
+        presence(&auth).await
     }
 }
 
@@ -51,10 +114,40 @@ pub fn focus_of(body: &str) -> Result<Option<String>> {
     Ok(o["focusAppAumid"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from))
 }
 
+/// The title in "Full" placement on a console in a presence answer, as "<name> (title <id>)"; Home
+/// when no other title is in "Full" placement (a game over Home when both say "Full": a pause by
+/// mistake would stop the translation).
+pub fn presence_of(body: &str) -> Result<Option<String>> {
+    let o: serde_json::Value = serde_json::from_str(body)?;
+    // (users/me answers one user; users/batch a list)
+    let users = o.as_array().cloned().unwrap_or_else(|| vec![o]);
+    let mut home = None;
+    for d in users.iter().flat_map(|u| u["devices"].as_array().cloned().unwrap_or_default()) {
+        let kind = d["type"].as_str().unwrap_or_default();
+        if !(kind.starts_with("Xbox") || kind == "Scarlett" || kind == "Durango") {
+            continue;
+        }
+        for t in d["titles"].as_array().into_iter().flatten() {
+            let id = match &t["id"] {
+                serde_json::Value::Number(n) => n.to_string(),
+                v => v.as_str().unwrap_or_default().to_string(),
+            };
+            let name = format!("{} (title {id})", t["name"].as_str().unwrap_or("?"));
+            if id == HOME_TITLE {
+                // (Home in any placement: in front when no other title is)
+                home = Some(name);
+            } else if t["placement"].as_str().unwrap_or_default().eq_ignore_ascii_case("Full") {
+                return Ok(Some(name));
+            }
+        }
+    }
+    Ok(home)
+}
+
 /// One of the Xbox's own screens (Home, Settings, the Store), not a game or another app.
 pub fn is_system(aumid: &str) -> bool {
     const SYSTEM: [&str; 4] = ["Xbox.", "Microsoft.Xbox.Settings", "Microsoft.WindowsStore_", "Microsoft.StorePurchaseApp_"];
-    SYSTEM.iter().any(|p| aumid.starts_with(p))
+    SYSTEM.iter().any(|p| aumid.starts_with(p)) || aumid.ends_with(&format!("(title {HOME_TITLE})"))
 }
 
 /// What the app does with its stream after a check.
@@ -168,6 +261,33 @@ mod tests {
         assert_eq!(focus_of(&format!(r#"{{"powerState":"On","focusAppAumid":"{HOME}"}}"#)).unwrap().as_deref(), Some(HOME));
         assert_eq!(focus_of(r#"{"powerState":"ConnectedStandby","focusAppAumid":""}"#).unwrap(), None);
         assert_eq!(focus_of(r#"{"status":{"errorCode":"OK"}}"#).unwrap(), None);
+    }
+
+    #[test]
+    fn reads_the_title_in_front_from_presence() {
+        let on = |titles: &str| format!(r#"{{"xuid":"1","state":"Online","devices":[{{"type":"Android","titles":[{{"id":"328178078","name":"Xbox App","placement":"Full","state":"Active"}}]}},{{"type":"Scarlett","titles":[{titles}]}}]}}"#);
+        let home_full = r#"{"id":"750323071","name":"Home","placement":"Full","state":"Active"}"#;
+        let home_bg = r#"{"id":"750323071","name":"Home","placement":"Background","state":"Active"}"#;
+        let game_full = r#"{"id":"1784227389","name":"Grand Theft Auto VI","placement":"Full","state":"Active"}"#;
+        let game_bg = r#"{"id":"1784227389","name":"Grand Theft Auto VI","placement":"Background","state":"Active"}"#;
+        // on Home: the phone's own "Full" title doesn't count
+        let home = presence_of(&on(&format!("{home_full},{game_bg}"))).unwrap().unwrap();
+        assert_eq!(home, "Home (title 750323071)");
+        assert!(is_system(&home));
+        let game = presence_of(&on(&format!("{home_bg},{game_full}"))).unwrap().unwrap();
+        assert_eq!(game, "Grand Theft Auto VI (title 1784227389)");
+        assert!(!is_system(&game));
+        // both "Full": the game
+        assert_eq!(presence_of(&on(&format!("{home_full},{game_full}"))).unwrap().as_deref(), Some(game.as_str()));
+        // numbers as ids, and an Xbox One
+        assert_eq!(
+            presence_of(r#"{"devices":[{"type":"XboxOne","titles":[{"id":750323071,"name":"Home","placement":"Full"}]}]}"#).unwrap().as_deref(),
+            Some("Home (title 750323071)")
+        );
+        // the game in the background, Home not said to be "Full": Home
+        assert_eq!(presence_of(&on(&format!("{home_bg},{game_bg}"))).unwrap().as_deref(), Some("Home (title 750323071)"));
+        assert_eq!(presence_of(r#"{"xuid":"1","state":"Offline"}"#).unwrap(), None);
+        assert_eq!(presence_of(&on(game_bg)).unwrap(), None);
     }
 
     #[test]

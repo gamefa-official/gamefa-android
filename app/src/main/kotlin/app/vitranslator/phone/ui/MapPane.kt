@@ -49,6 +49,8 @@ class MapPane(private val ctx: Activity) {
                     val u = req.url
                     // (a.gfmap.local … d.gfmap.local: the tiles' four names, for more at once)
                     if (u.host != HOST && u.host?.endsWith(".$HOST") != true) return empty(404)
+                    // 0.5.3 (N3): the ticks kept on the server
+                    if (u.path == "/done") return done(u.encodedQuery ?: "")
                     return answer(u.path ?: "/")
                 }
 
@@ -56,6 +58,7 @@ class MapPane(private val ctx: Activity) {
                     req.url.host != HOST && req.url.host?.endsWith(".$HOST") != true
             }
         }
+        w.addJavascriptInterface(Dl(), "GfMapApp")
         w.loadUrl("https://$HOST/index.html")
         prefetch("gta6")
         return w
@@ -64,6 +67,26 @@ class MapPane(private val ctx: Activity) {
     /** Back inside the map (a game's map -> the games' boxes); [done] gets false when the page had nothing to go back to. */
     fun back(done: (Boolean) -> Unit) {
         web.evaluateJavascript("window.gfBack && window.gfBack()") { r -> done(r == "true") }
+    }
+
+    /**
+     * 0.5.3 (N3, owner 2026-12-05: "deleting the app must not lose the map's ticks; the trophies and achievements got too,
+     * all on the server"): the page's «پیدا کردم» and trophies through gtr's /map/done, with the member's key.
+     */
+    private fun done(query: String): WebResourceResponse {
+        val token = Gamefa.token(ctx)
+        if (token.isEmpty() || query.contains("key=")) return empty(403)
+        return try {
+            val c = URL(Gtr.url + "/map/done?key=" + java.net.URLEncoder.encode(token, "UTF-8") + "&" + query).openConnection() as HttpURLConnection
+            c.connectTimeout = 10000
+            c.readTimeout = 12000
+            val code = c.responseCode
+            val body = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
+            c.disconnect()
+            WebResourceResponse("application/json", "utf-8", code, if (code == 200) "OK" else "Error", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(body))
+        } catch (e: Exception) {
+            empty(503)
+        }
     }
 
     private fun answer(path: String): WebResourceResponse {
@@ -118,7 +141,7 @@ class MapPane(private val ctx: Activity) {
     }
 
     /** One file from gtr's /map/, kept on the phone as it came (encrypted): (HTTP code, the body or null). */
-    private fun fetch(p: String, quick: Boolean = false): Pair<Int, ByteArray?> {
+    private fun fetch(p: String, quick: Boolean = false, tries: Int = 0): Pair<Int, ByteArray?> {
         val cache = File(ctx.cacheDir, "map/" + p + ".gfm")
         val none = File(ctx.cacheDir, "map/" + p + ".none")
         val token = Gamefa.token(ctx)
@@ -131,6 +154,13 @@ class MapPane(private val ctx: Activity) {
             c.setRequestProperty("X-Gtr-Key", token)
             c.setRequestProperty("X-Gtr-Dev", dev)
             val code = c.responseCode
+            // (owner 2026-12-05: "«امروز بیش از حد از نقشه…» for no one"): 429 is only the server's limit of tiles a
+            // second (a fast move, a download): asked again a moment later, never shown
+            if (code == 429 && tries < 4) {
+                c.errorStream?.close()
+                Thread.sleep(600L * (tries + 1))
+                return fetch(p, quick, tries + 1)
+            }
             if (code == 404 && p.startsWith("t/")) {
                 none.parentFile?.mkdirs()
                 none.writeBytes(ByteArray(0))
@@ -186,6 +216,103 @@ class MapPane(private val ctx: Activity) {
             // (no internet or a refusal: tried again the next time the map opens)
             if (failed.get() == 0) sp.edit().putInt("map_pre_$game", PRE_VERSION).apply()
         }.apply { isDaemon = true }.start()
+    }
+
+    /**
+     * (owner 2026-12-05: "whoever wants can download the whole map, for speed"): the page gives a map's tiles (each zoom
+     * [z, x0, x1, y0, y1]); they are fetched a few at a time into the same place the map keeps the ones it saw (sealed
+     * as they came), so they open at once and without the internet. One download at a time; on after the map is left.
+     */
+    private inner class Dl {
+        @android.webkit.JavascriptInterface
+        fun state(game: String): String = synchronized(MapPane) {
+            val o = org.json.JSONObject()
+            val mine = dlGame == game
+            o.put("running", mine && dlRunning)
+            o.put("got", if (mine) dlGot.get() else ctx.getSharedPreferences("gamefa", 0).getInt("map_dl_got_$game", 0))
+            o.put("total", if (mine) dlTotal else ctx.getSharedPreferences("gamefa", 0).getInt("map_dl_total_$game", 0))
+            o.put("done", ctx.getSharedPreferences("gamefa", 0).getBoolean("map_dl_done_$game", false))
+            o.put("error", if (mine) dlError else "")
+            o.put("free", ctx.cacheDir.usableSpace / 1048576)
+            o.toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun stop() {
+            dlStop = true
+        }
+
+        @android.webkit.JavascriptInterface
+        fun drop(game: String) {
+            if (!Regex("[a-z0-9]{2,12}").matches(game) || (dlRunning && dlGame == game)) return
+            Thread {
+                File(ctx.cacheDir, "map/t/$game").deleteRecursively()
+                ctx.getSharedPreferences("gamefa", 0).edit().remove("map_dl_got_$game").remove("map_dl_done_$game")
+                    .remove("map_pre_$game").apply()
+            }.start()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun start(game: String, zooms: String, total: Int, mb: Int) {
+            if (!Regex("[a-z0-9]{2,12}").matches(game)) return
+            synchronized(MapPane) {
+                if (dlRunning) return
+                dlRunning = true
+                dlStop = false
+                dlGame = game
+                dlTotal = total
+                dlError = ""
+                dlGot.set(0)
+            }
+            Thread {
+                val sp = ctx.getSharedPreferences("gamefa", 0)
+                // (marked at once: the app's cache cleaning leaves this map alone from now on)
+                sp.edit().putInt("map_dl_got_$game", maxOf(1, sp.getInt("map_dl_got_$game", 0))).apply()
+                try {
+                    // (room: what is left of it, and 100 MB the phone keeps for itself)
+                    if (ctx.cacheDir.usableSpace / 1048576 < mb + 100L) {
+                        dlError = "جای خالی گوشی کافی نیست (حدود ${mb + 100} مگابایت لازم است)."
+                        return@Thread
+                    }
+                    val todo = ArrayList<String>()
+                    val a = org.json.JSONArray(zooms)
+                    for (i in 0 until a.length()) {
+                        val zz = a.getJSONArray(i)
+                        val z = zz.getInt(0)
+                        if (z !in 0..20) continue
+                        for (x in zz.getInt(1)..zz.getInt(2)) for (y in zz.getInt(3)..zz.getInt(4)) {
+                            val t = "t/$game/$z/$x/$y"
+                            if (File(ctx.cacheDir, "map/$t.gfm").exists() || File(ctx.cacheDir, "map/$t.none").exists()) dlGot.incrementAndGet() else todo.add(t)
+                        }
+                    }
+                    val failed = java.util.concurrent.atomic.AtomicInteger()
+                    val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+                    for (t in todo) pool.execute {
+                        if (dlStop || failed.get() >= 30) return@execute
+                        val (code, _) = fetch(t)
+                        if (code == 200 || code == 404) {
+                            dlGot.incrementAndGet()
+                            failed.set(0)
+                        } else {
+                            failed.incrementAndGet()
+                            Thread.sleep(1000)
+                        }
+                    }
+                    pool.shutdown()
+                    pool.awaitTermination(6, java.util.concurrent.TimeUnit.HOURS)
+                    val got = dlGot.get()
+                    sp.edit().putInt("map_dl_got_$game", got).putInt("map_dl_total_$game", total)
+                        .putBoolean("map_dl_done_$game", got >= total).apply()
+                    if (failed.get() >= 30) dlError = "دانلود قطع شد (اینترنت یا سرور). دوباره «ادامهٔ دانلود» را بزنید."
+                } catch (e: Exception) {
+                    Log.w(TAG, "map dl", e)
+                    dlError = "دانلود قطع شد. دوباره امتحان کنید."
+                } finally {
+                    sp.edit().putInt("map_dl_got_$game", dlGot.get()).putInt("map_dl_total_$game", total).apply()
+                    dlRunning = false
+                }
+            }.apply { isDaemon = true }.start()
+        }
     }
 
     /** "GFM1", a 12-byte nonce, then AES-GCM of the file with the path (after /map/) as its additional data. */
@@ -262,6 +389,13 @@ class MapPane(private val ctx: Activity) {
         private const val HOST = "gfmap.local"
         /** the map key, in memory only */
         @Volatile private var mapKey: ByteArray? = null
+        // (the whole map's download: one at a time, for the whole app)
+        @Volatile private var dlRunning = false
+        @Volatile private var dlStop = false
+        @Volatile private var dlGame = ""
+        @Volatile private var dlTotal = 0
+        @Volatile private var dlError = ""
+        private val dlGot = java.util.concurrent.atomic.AtomicInteger()
         private val PATH = Regex("""[tfi]/[a-z0-9]{2,12}/[a-z0-9./-]{1,48}""")
         /** each game's whole-map tile (zoom, x, y): every tile of the map is under it */
         private val ROOTS = mapOf("gta6" to Triple(8, 127, 127))

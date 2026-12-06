@@ -54,6 +54,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
     private var web: WebView? = null
     private var progress: ProgressBar? = null
     private var messages: Messages? = null
+    private var groups: Groups? = null
     private var guide: ScrollView? = null
     private var guidePanel: GuidePanel? = null
     private var map: MapPane? = null
@@ -110,14 +111,16 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         }
         // owner 2026-11-22: «منو» first from the right, then «سایت» (was «خانه»: the last page seen there), and
         // «درباره» with «راهنما» in one tab («درباره» on top)
+        // owner 2026-12-05: «پیام‌ها» into «منو» (its unread count there, and a dot on «منو»), five fixed tabs
+        // with «زیرنویس» in the middle
         add("profile", "منو", R.drawable.ic_menu)
         add("home", "سایت", R.drawable.ic_home)
-        add("messages", "پیام‌ها", R.drawable.ic_message)
         add("translator", "زیرنویس", R.drawable.ic_translator)
         // gamefa 0.4.91 (owner 2026-11-27: "the map in the fixed bar, between «زیرنویس» and «راهنما»"): a pane as the
         // others (the last game chosen opens by itself), the bottom menu staying under it
         add("map", "نقشه", R.drawable.ic_globe)
-        add("guide", "راهنما", R.drawable.ic_help)
+        // 0.5.14 (owner 2026-12-05): the tab is called «پشتیبانی» (the guides, the questions and the support message)
+        add("guide", "پشتیبانی", R.drawable.ic_help)
         panes.addView(translator, FrameLayout.LayoutParams(-1, -1))
         view = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
@@ -135,7 +138,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         val ic = k.icon(icon, k.muted, 24)
         val tx = k.text(label, k.base - 2.5f, k.muted, k.bold).apply { gravity = Gravity.CENTER }
         val box = FrameLayout(act).apply { addView(ic, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) }
-        if (id == "messages") {
+        if (id == "profile") {
             badge.apply {
                 textSize = 10f
                 setTextColor(Color.WHITE)
@@ -190,7 +193,8 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                 .show()
             return
         }
-        if (id == "profile") beforeProfile = cur.ifEmpty { "home" }
+        // (messages are a page of the menu: the tab before them stays the one to go back to)
+        if (id == "profile" && cur != "messages" && cur != "groups") beforeProfile = cur.ifEmpty { "home" }
         if (id == "map" && cur != "map") beforeMap = cur.ifEmpty { "translator" }
         if (id != "profile") menuOpen = false
         profileMenu?.visibility = View.GONE
@@ -200,13 +204,14 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             @Suppress("UNCHECKED_CAST")
             val pair = item.tag as Pair<ImageView, TextView>
             val (ic, tx) = pair
-            val color = if (key == id) RED else k.muted
+            val color = if (key == id || (key == "profile" && (id == "messages" || id == "groups"))) RED else k.muted
             ic.setImageDrawable(k.tinted(iconOf(key), color, 24))
             tx.setTextColor(color)
         }
         translator.visibility = if (id == "translator") View.VISIBLE else View.GONE
         web?.parent?.let { (it as View).visibility = if (id == "home") View.VISIBLE else View.GONE }
         messages?.view?.visibility = if (id == "messages") View.VISIBLE else View.GONE
+        groups?.view?.visibility = if (id == "groups") View.VISIBLE else View.GONE
         guideBox?.visibility = if (id == "guide") View.VISIBLE else View.GONE
         map?.web?.visibility = if (id == "map") View.VISIBLE else View.GONE
         when (id) {
@@ -223,6 +228,8 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                     guidePanel = g
                     // owner 2026-11-23: four parts, one at a time («درباره» first: the version and the update)
                     g.aboutView = a.content()
+                    g.supportView = a.supportCol
+                    g.moreView = a.moreCol
                     g.refresh()
                     val sv = ScrollView(act).apply {
                         setBackgroundColor(k.bg)
@@ -245,6 +252,12 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                 if (messages == null) messages = Messages(act, k) { Gamefa.logout(act) }.also { panes.addView(it.view, FrameLayout.LayoutParams(-1, -1)) }
                 messages?.view?.visibility = View.VISIBLE
                 messages?.list()
+            }
+            // 0.5.2 (owner 2026-12-05): the site's groups drawn here, like the messages
+            "groups" -> {
+                if (groups == null) groups = Groups(act, k) { Gamefa.logout(act) }.also { panes.addView(it.view, FrameLayout.LayoutParams(-1, -1)) }
+                groups?.view?.visibility = View.VISIBLE
+                groups?.list()
             }
         }
     }
@@ -321,6 +334,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                         it.hide(android.view.WindowInsets.Type.systemBars())
                         it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     }
+                    Orient.held++
                     act.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 }
 
@@ -418,11 +432,14 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             gap = 12,
         ).apply { setPadding(k.dp(4), k.dp(6), k.dp(4), k.dp(14)) })
         val card = k.card(4).apply { background = k.round(k.panel, 14, k.line, 1) }
-        fun item(icon: Int, label: String, last: Boolean = false, click: () -> Unit) {
+        fun item(icon: Int, label: String, last: Boolean = false, count: TextView? = null, click: () -> Unit) {
             card.addView(k.row(
-                k.icon(icon, k.muted, 22),
-                k.grow(k.text(label, k.base, k.text, k.bold)),
-                k.icon(R.drawable.ic_chevron, k.muted, 18).apply { rotation = 180f },
+                *listOfNotNull(
+                    k.icon(icon, k.muted, 22),
+                    k.grow(k.text(label, k.base, k.text, k.bold)),
+                    count,
+                    k.icon(R.drawable.ic_chevron, k.muted, 18).apply { rotation = 180f },
+                ).toTypedArray(),
                 gap = 14,
             ).apply {
                 setPadding(k.dp(12), k.dp(14), k.dp(12), k.dp(14))
@@ -444,9 +461,19 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         item(R.drawable.ic_home, "صفحهٔ اصلی گیمفا") { at(Gamefa.SITE + "/") }
         item(R.drawable.ic_profile, "پروفایل من") { page("") }
         item(R.drawable.ic_notify, "اعلانات") { page("notifications/") }
-        item(R.drawable.ic_message, "پیام‌ها") { show("messages") }
+        val count = TextView(act).apply {
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            minWidth = k.dp(24)
+            background = GradientDrawable().apply { setColor(RED); cornerRadius = k.dp(12).toFloat() }
+            setPadding(k.dp(7), k.dp(2), k.dp(7), k.dp(2))
+        }
+        menuCount = count
+        showUnread()
+        item(R.drawable.ic_message, "پیام‌ها", count = count) { show("messages") }
         item(R.drawable.ic_user, "دوستان") { page("friends/") }
-        item(R.drawable.ic_pages, "گروه‌ها") { page("groups/") }
+        item(R.drawable.ic_pages, "گروه‌ها") { show("groups") }
         item(R.drawable.ic_play, "لیست بازی‌ها") { page("game-lists/") }
         item(R.drawable.ic_tv, "لیست فیلم‌ها") { page("film-lists/") }
         item(R.drawable.ic_setup, "تنظیمات حساب", last = true) { page("settings/") }
@@ -491,9 +518,21 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         }
     }
 
+    private var unread = 0
+    private var menuCount: TextView? = null
+
     private fun setUnread(n: Int) {
-        badge.text = if (n > 99) "99+" else n.toString()
-        badge.visibility = if (n > 0) View.VISIBLE else View.GONE
+        unread = n
+        showUnread()
+    }
+
+    private fun showUnread() {
+        val t = if (unread > 99) "99+" else unread.toString()
+        val v = if (unread > 0) View.VISIBLE else View.GONE
+        badge.text = t
+        badge.visibility = v
+        menuCount?.text = t
+        menuCount?.visibility = v
     }
 
     private var videoView: View? = null
@@ -505,7 +544,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         videoView = null
         (act.window.decorView as ViewGroup).removeView(v)
         if (android.os.Build.VERSION.SDK_INT >= 30) act.window.insetsController?.show(android.view.WindowInsets.Type.systemBars())
-        act.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        Orient.release(act)
         videoDone?.onCustomViewHidden()
         videoDone = null
     }
@@ -539,8 +578,30 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             web?.goBack()
             return true
         }
-        if (cur == "messages" && messages?.back() == true) return true
+        if (cur == "messages" || cur == "groups") {
+            if (cur == "messages" && messages?.back() == true) return true
+            if (cur == "groups" && groups?.back() == true) return true
+            // (messages open from «منو»: back there)
+            val before = beforeProfile
+            show("profile")
+            beforeProfile = before
+            return true
+        }
         return false
+    }
+
+    /** 0.5.3 (K4): the activity is going: its WebViews stopped and destroyed (not left to the process's end). */
+    fun destroyed() {
+        for (w in listOfNotNull(web, map?.web)) {
+            try {
+                w.stopLoading()
+                (w.parent as? ViewGroup)?.removeView(w)
+                w.destroy()
+            } catch (e: Exception) {
+            }
+        }
+        web = null
+        map = null
     }
 
     fun resumed() {
@@ -550,6 +611,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         checkNotices()
         checkReplies()
         if (cur == "messages") messages?.refresh()
+        if (cur == "groups") groups?.refresh()
     }
 
     // ---- 0.4.47 (owner 2026-11-22: "message him yourself"): gamefa's answer to this member's «پیام به پشتیبانی»,

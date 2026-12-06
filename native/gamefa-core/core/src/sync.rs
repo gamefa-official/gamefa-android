@@ -462,7 +462,7 @@ fn download(
             if crate::config::write_atomic(&paths.layout("games"), &bytes).is_ok() {
                 st.versions.insert(k, tag.clone());
             }
-            apply_games(sink, cfg, paths, &st, &list, tag.parse().unwrap_or(0), lang);
+            apply_games(sink, cfg, paths, &st, &list, body_version(&list, &tag), lang);
         }
     }
     // layout
@@ -477,7 +477,7 @@ fn download(
             if crate::pagescript::save_from_layout(&paths.data, game, &layout, &id) {
                 sink.emit("pages", serde_json::Value::Null);
             }
-            apply_layout(sink, cfg, &paths.config, &layout, tag.parse().unwrap_or(0), lang, game);
+            apply_layout(sink, cfg, &paths.config, &layout, body_version(&layout, &tag), lang, game);
         }
     }
     save_state(paths, &st);
@@ -599,6 +599,12 @@ fn seal_pack(key: &[u8; 32], entries: &[memory::Entry], game: &str, lang: &str, 
     out
 }
 
+/// A layout's version: its own "version" (a static host's ETag is a hash), else the ETag the server
+/// sent as its version.
+fn body_version(v: &serde_json::Value, tag: &str) -> u32 {
+    v["version"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or_else(|| tag.parse().unwrap_or(0))
+}
+
 /// GET with If-None-Match: Some((body, version)) when there is something new.
 fn fetch(http: &reqwest::blocking::Client, url: &str, have: Option<&String>) -> Option<(Vec<u8>, String)> {
     let mut req = http.get(url);
@@ -630,7 +636,7 @@ fn load_cached(sink: &dyn Sink, cfg: &Arc<Mutex<Config>>, memory: &Arc<Mutex<Mem
     let st = load_state(paths);
     if let (Ok(bytes), Some(tag)) = (std::fs::read(paths.layout("games")), st.versions.get("layout/games")) {
         if let Ok(list) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-            apply_games(sink, cfg, paths, &st, &list, tag.parse().unwrap_or(0), lang);
+            apply_games(sink, cfg, paths, &st, &list, body_version(&list, tag), lang);
         }
     }
     if GAMEFA_NO_PACKS {
@@ -656,7 +662,7 @@ fn load_cached(sink: &dyn Sink, cfg: &Arc<Mutex<Config>>, memory: &Arc<Mutex<Mem
             if crate::pagescript::save_from_layout(&paths.data, game, &layout, &id) {
                 sink.emit("pages", serde_json::Value::Null);
             }
-            apply_layout(sink, cfg, &paths.config, &layout, tag.parse().unwrap_or(0), lang, game);
+            apply_layout(sink, cfg, &paths.config, &layout, body_version(&layout, tag), lang, game);
         }
     }
 }
@@ -676,7 +682,7 @@ fn apply_games(sink: &dyn Sink, cfg: &Arc<Mutex<Config>>, paths: &Paths, st: &St
     for g in changed {
         if let (Ok(bytes), Some(tag)) = (std::fs::read(paths.layout(&g)), st.versions.get(&format!("layout/{g}"))) {
             if let Ok(layout) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                apply_layout(sink, cfg, &paths.config, &layout, tag.parse().unwrap_or(0), lang, &g);
+                apply_layout(sink, cfg, &paths.config, &layout, body_version(&layout, tag), lang, &g);
             }
         }
     }
@@ -867,6 +873,14 @@ fn apply_layout(sink: &dyn Sink, cfg: &Arc<Mutex<Config>>, config_path: &PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_version_from_body_or_etag() {
+        let v = serde_json::json!({"version": 7, "areas": []});
+        assert_eq!(super::body_version(&v, "3"), 7);
+        assert_eq!(super::body_version(&serde_json::json!({}), "3"), 3);
+        assert_eq!(super::body_version(&serde_json::json!({}), "5f2a1c"), 0);
+    }
 
     #[test]
     fn a_layout_update_sets_the_games_fade_default() {

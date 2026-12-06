@@ -149,7 +149,8 @@ class LooksPanel(h: Host) : Panel(h) {
                 choice("اندازهٔ نام گوینده", "name_size", "m", SubStyle.NAME_SIZES)
                 choice("رنگ نام گوینده", "name_color", "each", SubStyle.NAME_COLORS)
             }
-            toggle("راهنماهای بازی", "راهنما و مأموریت‌های بازی («با L1 نقشه را باز کنید») پایین صفحه.", "show_tips")
+            // 0.5.13 (F129/F130, a player: "these menus are alike, confusing"): the game's tips are switched in «بازی»
+            // («هدف مأموریت و راهنمای بازی»), one switch for reading and showing them; none here any more
             toggle("جملهٔ قبلی", "جملهٔ قبلی، کم‌رنگ و کوچک، بالای جملهٔ تازه.", "show_before")
             // 0.4.72 (owner 2026-11-24: "customisable, nothing forced"): off unless the player turns it on
             // 0.4.90 (owner 2026-11-25): the TV's (and the phone's picture's) subtitle, written into the game's subtitle area
@@ -159,6 +160,7 @@ class LooksPanel(h: Host) : Panel(h) {
             choice("فونت روی تلویزیون", "tv_font", "noto", TvLook.FONTS)
             choice("رنگ روی تلویزیون", "tv_color", "white", SubStyle.COLORS)
             choice("جای زیرنویس روی تلویزیون", "tv_place", "game", TvLook.PLACES)
+            choice("بالا / پایین روی تلویزیون", "tv_shift", "0", TvLook.SHIFTS)
             choice("پس‌زمینهٔ زیرنویس روی تلویزیون", "tv_bg", "", TvLook.BGS)
             rows.addView(k.h3("صفحهٔ سیاه گوشی").apply { setPadding(0, k.dp(18), 0, 0) })
             toggle2("بخش‌های دیگر سر جای خودشان", "ترجمهٔ بخش‌هایی که در «بخش‌ها» ساخته شده‌اند (مثلاً اعلان‌ها یا پیام‌های گوشی بازی) در همان گوشهٔ صفحهٔ سیاه می‌آید و دیالوگ وسط می‌ماند. خاموش: همه وسط صفحه.", "areas_in_place", false)

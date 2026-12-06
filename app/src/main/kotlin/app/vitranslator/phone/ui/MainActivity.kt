@@ -62,6 +62,7 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Orient.upright(this, fresh = true)
         // gamefa: nothing but the login screen until a gamefa member has logged in
         if (Gamefa.token(this).isEmpty()) {
             Gamefa.toLogin(this)
@@ -410,6 +411,7 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
 
     override fun onResume() {
         super.onResume()
+        Orient.upright(this)
         if (Gamefa.token(this).isEmpty()) return
         Gamefa.check(this)
         shell?.resumed()
@@ -431,12 +433,12 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
         "play" to "۱. حالت نمایش را انتخاب کنید: فقط زیرنویس (صفحهٔ سیاه)، بازی و زیرنویس روی گوشی، فقط دوبله، یا زیرنویس و دوبله. (با ایکس‌باکس صفحهٔ سیاه نیست: تصویر بازی روی گوشی است و زیرنویس زیر آن.)\n۲. «شروع ترجمه» را بزنید. اگر چیزی کم باشد، برنامه می‌گوید کدام مرحله.\n۳. در صفحهٔ سیاه: ✕ می‌بندد. فلش بالا سمت چپ صفحه را می‌چرخاند: ↕ یعنی صفحه با چرخاندن گوشی می‌چرخد، ↔ یعنی صفحه افقی می‌ماند (دوباره بزنید تا برگردد). ☰ (بالا وسط) جمله‌های قبلی را با انگلیسی‌شان نشان می‌دهد؛ ‹ › یا کشیدن انگشت، جملهٔ قبلی و بعدی.\n۴. اگر قطع شد، متن قرمز زیر دکمه دلیل و راه حل را می‌گوید.",
         "source" to "اینجا کنسول را انتخاب می‌کنید: PlayStation 5 یا Xbox.\nبا ایکس‌باکس: «Open the Xbox player» را بزنید و با حساب مایکروسافت وارد شوید؛ حساب PSN و مراحل زیر لازم نیست.\nبا PS5، گوشی را یک بار وصل می‌کنید:\n۱. «پیش از شروع»: همهٔ ردیف‌ها باید سبز باشند (وای‌فای، VPN خاموش…).\n۲. حساب PSN: آیدی «حساب دوم» را بنویسید (نه حسابی که با آن بازی می‌کنید).\n۳. پیدا کردن PS5: PS5 روشن و روی همان وای‌فای باشد.\n۴. کد PS5: در PS5، Settings › System › Remote Play › Pair Device و کد ۸ رقمی را بزنید.\nدر همان صفحهٔ Remote Play گزینهٔ Hide Remote Play را روشن کنید تا عنوان «Remote Play» بالای تلویزیون نماند.\n۵. بعد از راه‌اندازی، بالای صفحه «بازی» را بزنید و بعد «شروع ترجمه».",
         "trsource" to "منبع ترجمه: «ترجمهٔ آنلاین» (پیشنهادی، کم‌حجم: بستهٔ اصلی روی گوشی و جملهٔ تازه از سرور گیمفا) یا «ترجمهٔ آفلاین»: نسخهٔ کامل آفلاین (حدود ۴۶۰ هزار جمله، حدود ۵۰ مگابایت) یک بار روی گوشی دانلود می‌شود و ترجمه بدون اینترنت می‌آید؛ بهتر است با وای‌فای. دوبله در هر دو حالت از سرور گیمفا است.",
-        "looks" to "ظاهر صفحهٔ سیاه زیرنویس: اندازه، فونت و رنگ زیرنویس، نام گوینده (روشن یا خاموش، اندازه و رنگ)، راهنماهای بازی و جملهٔ قبلی. نمونهٔ بالای صفحه همان لحظه عوض می‌شود. برای دوبله، «Speaker Names» در تنظیمات زیرنویس خود بازی باید روشن بماند.",
+        "looks" to "ظاهر صفحهٔ سیاه زیرنویس: اندازه، فونت و رنگ زیرنویس، نام گوینده (روشن یا خاموش، اندازه و رنگ) و جملهٔ قبلی. نمونهٔ بالای صفحه همان لحظه عوض می‌شود. برای دوبله، «Speaker Names» در تنظیمات زیرنویس خود بازی باید روشن بماند.",
         "show" to "نمایش ترجمه روی خود تلویزیون (به‌جای گوشی). فقط برای تلویزیون‌های Android TV / Google TV و سامسونگ Tizen از ۲۰۱۵ به بعد، با PS5 وصل به HDMI خود تلویزیون. برنامهٔ تلویزیون را با Downloader روی تلویزیون نصب کنید (نشانی: play.gamefa.com/tv.apk)؛ کد ۶ رقمی نشان می‌دهد؛ «Connect a TV» را بزنید و کد را وارد کنید.",
         "snapshot" to "ترجمهٔ همهٔ نوشته‌های تصویر با یک دکمه: منوها، نقشه، گوشی داخل بازی، مشخصات ماشین. وقتی ترجمه روشن است «Translate the whole picture» را بزنید.",
         "translator" to "ترجمه با سرور گیمفا انجام می‌شود و هر جمله برای همه ذخیره می‌ماند. خروج از حساب گیمفا و حافظهٔ ترجمه هم اینجاست.",
         "profile" to "پروفایل بازی GTA VI: جای خواندن زیرنویس و ظاهر ترجمه. معمولاً لازم نیست چیزی را عوض کنید.",
-        "areas" to "اگر زیرنویس بازی جای دیگری از صفحه است و ترجمه نمی‌آید، اینجا جای خواندن را جابه‌جا کنید (اول در Game profile از پروفایل یک کپی بسازید).",
+        "areas" to "بخش‌هایی از صفحهٔ بازی که برنامه می‌خواند. روشن و خاموش کردنشان همان دو گزینهٔ «بازی» است («هدف مأموریت و راهنمای بازی» و «پیام‌های گوشی، منوها و اعلان‌ها»)؛ شکل متن در «ظاهر زیرنویس». جابه‌جا کردن جای خواندن فقط وقتی لازم است که ترجمه نمی‌آید (اول در «پروفایل بازی» یک کپی بسازید).",
     )
 
     /** gamefa: a panel moves the bottom menu (e.g. to «درباره» for the subscription). */
@@ -474,6 +476,9 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
 
     override fun onDestroy() {
         panel?.close()
+        // 0.5.3 (K4, "Exit: reason=5", 31 times: native crashes inside WebView's own threads): the site's and the
+        // map's WebViews closed properly with the page, not left running while the activity goes
+        shell?.destroyed()
         super.onDestroy()
     }
 

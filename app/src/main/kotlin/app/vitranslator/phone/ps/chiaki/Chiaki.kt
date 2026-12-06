@@ -86,6 +86,7 @@ private class ChiakiNative
 		@JvmStatic external fun videoProfilePreset(resolutionPreset: Int, fpsPreset: Int, codec: Codec): ConnectVideoProfile
 		@JvmStatic external fun sessionCreate(result: CreateResult, connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, javaSession: Session)
 		@JvmStatic external fun sessionFree(ptr: Long)
+		@JvmStatic external fun setGameAudio(on: Boolean)
 		@JvmStatic external fun sessionStart(ptr: Long): Int
 		@JvmStatic external fun sessionStop(ptr: Long): Int
 		@JvmStatic external fun sessionJoin(ptr: Long): Int
@@ -551,5 +552,16 @@ object Chiaki
 	{
 		if(!available)
 			throw UnsatisfiedLinkError("chiaki-jni is not in this build")
+	}
+
+	/** Gamefa 0.5.3: the game's sound on the phone (the PS5 takes it off the TV during Remote Play), or silent. */
+	@Volatile
+	var soundOn = true
+
+	fun gameAudio(on: Boolean)
+	{
+		soundOn = on
+		if(available)
+			ChiakiNative.setGameAudio(on)
 	}
 }

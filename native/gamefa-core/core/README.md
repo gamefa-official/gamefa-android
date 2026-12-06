@@ -209,7 +209,7 @@ saved sign-in), `SignInRefused`, `NotListed`, `NotReady`, `Refused(kind: XboxRef
 | `xboxAuthorizationRequest()`, `xboxGamepadChanged(index, added)`, `xboxKeyframeRequest()` | the control channel |
 | `xboxClientMetadata(seq, ms)`, `xboxMetadata(seq, ms, epochMs)`, `xboxGamepadPacket(seq, ms, index, pad)` | the input channel's packets |
 | `xboxRefusal(detail): XboxRefusal` | what a console's error text comes down to |
-| `XboxHomeWatch(account, consoleId)` | the stream paused while the Xbox shows Home, so games keep HDR and Dolby Atmos on the TV: while translating (streaming or paused) call `check(): XboxHomeCheck` (blocking) again after each `nextMs`; end the stream on `action` `Pause`, start it again on `Resume`; `focus` is the console's app in front, for the log; `resumed()` when the app restarts the stream itself |
+| `XboxHomeWatch(account, consoleId)` | the stream paused while the Xbox shows Home, so games keep HDR and Dolby Atmos on the TV: while translating (streaming or paused) call `check(): XboxHomeCheck` (blocking) again after each `nextMs`; end the stream on `action` `Pause`, start it again on `Resume`; `focus` is the console's app in front, for the log (the console's status, or Xbox Live presence for a console whose status names none); `result` is each check for the status line; `resumed()` when the app restarts the stream itself |
 
 ### PS5 Remote Play (`psn/`)
 
@@ -261,6 +261,7 @@ builds them as path dependencies from its `core` submodule (`core`, `core/xbox` 
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
 export ANDROID_NDK_HOME=<sdk>/ndk/28.2.13676358   # NDK 30 fails (the QuickJS bindings)
+export ORT_CXX_STDLIB=c++_static                   # 64-bit: PaddleOCR's ONNX Runtime, its C++ library linked in
 cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o <app>/src/main/jniLibs build -p vi-translator-ffi --release
 ```
 
@@ -272,10 +273,13 @@ libclang and at the NDK's clang headers (cargo-ndk sets bindgen's sysroot itself
 $env:ANDROID_NDK_HOME = "E:\Android\Sdk\ndk\28.2.13676358"
 $env:LIBCLANG_PATH = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin"
 $env:C_INCLUDE_PATH = "$env:ANDROID_NDK_HOME\toolchains\llvm\prebuilt\windows-x86_64\lib\clang\19\include"
+$env:ORT_CXX_STDLIB = "c++_static"
 cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o out\jniLibs build -p vi-translator-ffi --release
 ```
 
-The libraries need only `libc`, `libm`, `libdl` (no `libc++_shared.so`). HTTPS on Android checks
+The libraries need only `libc`, `libm`, `libdl` (no `libc++_shared.so`). The 64-bit ones read the game's
+pages with PaddleOCR (feature `paddle`, ONNX Runtime's ready-made static build, about 31–35 MB of each);
+32-bit Android has no ready-made ONNX Runtime and reads them with ML Kit. HTTPS on Android checks
 certificates against Mozilla's roots (bundled), not the system's store.
 
 ### iOS (XCFramework)

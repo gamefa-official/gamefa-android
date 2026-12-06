@@ -40,8 +40,8 @@ android {
         versionCode = appVersionCode
         versionName = appVersion
         ndk {
-            // phones (arm64) and the emulator (x86_64); native/build.sh builds the same ones
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            // (owner 2026-12-05: "phones only, cheap ones too"): 64-bit phones and 32-bit Android (Poco C31, Redmi 9A/9C); no emulator (x86_64); native/build.sh builds the same ones
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
@@ -65,12 +65,14 @@ android {
             buildConfigField("int", "TEST_BUILD", "0")
             buildConfigField("boolean", "SELF_UPDATE", "true")
             buildConfigField("boolean", "TEST_APP", "false")
+            buildConfigField("String", "TEST_GTR", "\"\"")
         }
         create("play") {
             dimension = "store"
             buildConfigField("int", "TEST_BUILD", "0")
             buildConfigField("boolean", "SELF_UPDATE", "false")
             buildConfigField("boolean", "TEST_APP", "false")
+            buildConfigField("String", "TEST_GTR", "\"\"")
         }
         // gamefa (owner 2026-11-25: "the test version should not update the old one; a separate app on the phone with an
         // icon of another colour"): its own package beside Gamefa, «Gamefa Test», an orange icon, no update of any kind
@@ -82,6 +84,9 @@ android {
             // (owner 2026-11-27: "Gamefa Test updates itself from its own menu"): every test build is the same version,
             // so it has its own number (the GitHub run number), compared with dl/test/test.json's "build"
             buildConfigField("int", "TEST_BUILD", (findProperty("testBuild") as String?)?.toIntOrNull()?.toString() ?: "0")
+            // (G3, owner 2026-11-29: testgamefa can talk to the test server, gtr-test on gamefa.net): its address from the
+            // build machine only (-PtestGtr), never in the code
+            buildConfigField("String", "TEST_GTR", "\"" + ((findProperty("testGtr") as String?) ?: "") + "\"")
         }
     }
 

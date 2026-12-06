@@ -35,6 +35,7 @@
 //! Option: { "value", "label" }       Cond: { "key", "in": [value …] } (all of them must hold)
 //! ```
 //!
+//! A section can be marked `only` for some apps, as an item can (left out of the others).
 //! A section's `target` says where its keys are: "config" (config.json's top level), "style" (a read
 //! area's text style: its own `style`, else the profile's), "fx" (`area_fx[<area id>]`).
 
@@ -70,9 +71,11 @@ fn engines() -> Value {
     json!([
         { "id": "local", "name": "Local (offline)", "badge": "Free",
           "about": "Runs on this PC. No account or internet after a one-time ~110 MB download per language. Basic, literal quality. Not every language has one.",
-          // (no offline model in the phone library: only what the memory and the reviewed translations know)
-          "for": { "phone": { "name": "Translation memory only", "badge": "Free",
-                              "about": "Only lines the translation memory and the reviewed translations know are shown. No account needed." } } },
+          // (the phones: their own on-device translation, Google's ML Kit or Apple's Translation, not an
+          // offline model in the core: see translate::DeviceMt)
+          "for": { "phone": { "about": "Runs on this phone: free, no account. Each language downloads once (about 30 MB), then it works offline. Basic, literal quality." } } },
+        { "id": "memory", "name": "Translation memory only", "badge": "Free", "only": ["phone"],
+          "about": "Only lines the translation memory and the reviewed translations know are shown. No account needed." },
         { "id": "deepl", "name": "DeepL", "badge": "Free tier", "about": "Very good quality. The free API plan includes 500,000 characters a month." },
         { "id": "azure", "name": "Microsoft Azure Translator", "badge": "Free tier", "about": "Good quality. The free tier includes 2 million characters a month." },
         { "id": "google", "name": "Google Cloud Translation", "badge": "Free tier", "about": "Good quality. Around 500,000 free characters a month." },
@@ -266,17 +269,21 @@ fn content() -> (Value, Value) {
         ("pause_map_box", "Map place box", "The box of the place or mission under the cursor, drawn again under it."),
         ("pause_map_buttons", "Map buttons", "The map's buttons at the bottom right: Recenter, 2D view, Add marker and the rest."),
         ("pause_brief", "Brief", "The Brief tab: what was said, help texts and objectives so far."),
+        ("brief_text", "Brief text only", "In the Brief tab, only the text on the right: the dialogue, help texts and objectives. The rest of the pause menu isn't translated while it's on."),
         ("pause_jason_lucia", "Jason & Lucia", "The Jason & Lucia tab."),
         ("pause_progress", "Progress and stats", "The Progress tab's cards and the stats pages."),
         ("pause_help", "Help pages", "The Help menu's pages: Basics, Inventory, Vehicles and the rest."),
         ("pause_settings", "Settings pages", "The settings: controls, display, audio and the rest."),
-        ("pause_tabs", "Tab names and buttons", "The row of tabs at the top and the buttons at the bottom right of every page."),
+        ("pause_tabs", "Tab names", "The row of tabs at the top of every page."),
         ("help", "Help box", "The help box at the top left."),
         ("instructions", "Instructions", "The instructions under the subtitles."),
         ("game_notices", "Game notices", "The game's notices, like “Controller disconnected”."),
+        ("buttons", "Buttons", "The buttons at the bottom right, wherever they show: each icon with its word."),
         ("wasted", "Wasted and Busted", "The big “wasted” when you die and “busted” when you're arrested."),
         ("mission_failed", "Mission failed", "The “failed” page when a mission is lost: its reason and buttons."),
         ("weapon_wheel", "Weapon wheel", "The weapon and item wheel: its tabs, the selected item and its stats."),
+        ("photo_mode", "Photo mode", "The photo mode's panel: its settings and their descriptions."),
+        ("place_lookup", "Looking for a place", "Looking round for places while driving or walking: the card of the place in view, its actions and the legend."),
     ];
     let switches: Map<String, Value> = text.iter().map(|(id, name, about)| (id.to_string(), json!({ "name": name, "about": about }))).collect();
     (groups, Value::Object(switches))
@@ -406,7 +413,25 @@ pub fn schema(p: Platform) -> Value {
     cfg["stream_fps"] = json!(defaults.default_stream_fps());
     cfg["ps5_resolution"] = json!(defaults.ps5_resolution());
     cfg["xbox_resolution"] = json!(defaults.xbox_resolution_choice());
+    // Each read area's and game page's text reader, chosen on its own item (config.rs's `readers`): the choice's
+    // words, and what's read with PaddleOCR unless the player chose (the rest: the system's reader)
+    let paddle_by_default: Vec<&str> = ["area:subtitles", "area:instructions", "area:help", "chat", "bubble", "page:pause_map", "page:pause_map_box", "page:place_lookup"].into_iter().filter(|k| defaults.default_reader_paddle(k)).collect();
+    let system = if p.is_phone() { "The phone's reader (faster)" } else { "System reader (faster)" };
+    s["readers"] = json!({
+        "label": "Text reader",
+        "options": opts(&[("system", system), ("paddle", "PaddleOCR (better quality)")]),
+        "paddle_by_default": paddle_by_default,
+    });
     let style = serde_json::to_value(Style::default()).unwrap_or_default();
+    // (a section marked `only` for some apps: left out of the others)
+    if let Some(secs) = s["sections"].as_array_mut() {
+        secs.retain(|sec| shown_on(sec, p));
+        for sec in secs.iter_mut() {
+            if let Some(o) = sec.as_object_mut() {
+                o.remove("only");
+            }
+        }
+    }
     for sec in s["sections"].as_array_mut().into_iter().flatten() {
         let from = match sec["target"].as_str() {
             Some("config") => Some(&cfg),
@@ -538,7 +563,10 @@ mod tests {
         assert_eq!(item(&i, "snapshot", "snap_save")["label"], "Keep every snapshot in Photos");
         assert_eq!(item(&a, "snapshot", "snap_save")["label"], "Keep every snapshot in the phone's Pictures, in VI Translator");
         assert_eq!(d["engines"][0]["name"], "Local (offline)");
-        assert_eq!(a["engines"][0]["name"], "Translation memory only");
+        assert_eq!(a["engines"][0]["name"], "Local (offline)");
+        assert_eq!(a["engines"][1]["id"], "memory");
+        assert_eq!(i["engines"][1]["name"], "Translation memory only");
+        assert!(d["engines"].as_array().unwrap().iter().all(|e| e["id"] != "memory"));
         assert_eq!(i["platform"], "ios");
     }
 
@@ -640,7 +668,7 @@ mod tests {
             words.extend(s["snap_help"].as_object().unwrap().values().map(|v| v.as_str().unwrap().to_string()));
             words.extend(s["fonts"].as_array().unwrap().iter().map(|f| f["note"].as_str().unwrap().to_string()));
             // (the services' own names)
-            let brands: Vec<&str> = s["engines"].as_array().unwrap().iter().filter(|e| e["id"] != "local").map(|e| e["name"].as_str().unwrap()).collect();
+            let brands: Vec<&str> = s["engines"].as_array().unwrap().iter().filter(|e| e["id"] != "local" && e["id"] != "memory").map(|e| e["name"].as_str().unwrap()).collect();
             let missing: Vec<&String> = words.iter().filter(|w| !d.contains_key(*w) && !brands.contains(&w.as_str())).collect();
             assert!(missing.is_empty(), "{p:?}: not in the Arabic dictionaries: {missing:#?}");
         }

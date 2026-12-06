@@ -127,18 +127,22 @@ pub async fn poll_device_code(device_code: &str) -> Result<Poll> {
     .await;
     match r {
         Ok(body) => Ok(Poll::Done(serde_json::from_str::<TokenAnswer>(&body)?.tokens(""))),
-        Err(Error::Http { body, .. }) => Ok(poll_error(&body)),
+        Err(Error::Http { code, body, .. }) => Ok(poll_error(code, &body)),
         Err(e) => Err(e),
     }
 }
 
-/// The OAuth error in a refused device code ask (RFC 8628).
-pub fn poll_error(body: &str) -> Poll {
+/// What a refused device code ask means (RFC 8628). Only Microsoft's own OAuth error ends the wait;
+/// an answer without one (a 5xx, a 429, an HTML page from a proxy or Microsoft's front door) is a
+/// hiccup on the way: ask again, as for "authorization_pending" (less often after a 429). The code's
+/// expiry still ends the wait.
+pub fn poll_error(code: u16, body: &str) -> Poll {
     let err = serde_json::from_str::<serde_json::Value>(body).ok().and_then(|v| v["error"].as_str().map(str::to_string)).unwrap_or_default();
     match err.as_str() {
         "authorization_pending" => Poll::Pending,
         "slow_down" => Poll::SlowDown,
-        "" => Poll::Failed("unknown".into()),
+        "" if code == 429 => Poll::SlowDown,
+        "" => Poll::Pending,
         _ => Poll::Failed(err),
     }
 }
@@ -325,10 +329,21 @@ mod tests {
 
     #[test]
     fn device_code_errors_follow_rfc_8628() {
-        assert!(matches!(poll_error(r#"{"error":"authorization_pending"}"#), Poll::Pending));
-        assert!(matches!(poll_error(r#"{"error":"slow_down"}"#), Poll::SlowDown));
-        assert!(matches!(poll_error(r#"{"error":"expired_token"}"#), Poll::Failed(e) if e == "expired_token"));
-        assert!(matches!(poll_error("not json"), Poll::Failed(_)));
+        assert!(matches!(poll_error(400, r#"{"error":"authorization_pending"}"#), Poll::Pending));
+        assert!(matches!(poll_error(400, r#"{"error":"slow_down"}"#), Poll::SlowDown));
+        assert!(matches!(poll_error(400, r#"{"error":"expired_token"}"#), Poll::Failed(e) if e == "expired_token"));
+        assert!(matches!(poll_error(400, r#"{"error":"authorization_declined"}"#), Poll::Failed(e) if e == "authorization_declined"));
+    }
+
+    /// An answer that isn't Microsoft's OAuth error (a server error, a rate limit, an HTML page) is a
+    /// hiccup: the wait goes on (it used to end it as "unknown" 5 s after the code was shown).
+    #[test]
+    fn a_non_oauth_answer_keeps_the_wait_going() {
+        assert!(matches!(poll_error(500, "not json"), Poll::Pending));
+        assert!(matches!(poll_error(503, "<html><body>Service Unavailable</body></html>"), Poll::Pending));
+        assert!(matches!(poll_error(502, ""), Poll::Pending));
+        assert!(matches!(poll_error(429, ""), Poll::SlowDown));
+        assert!(matches!(poll_error(400, r#"{"message":"no error field"}"#), Poll::Pending));
     }
 
     #[test]

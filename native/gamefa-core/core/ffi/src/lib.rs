@@ -56,6 +56,41 @@ pub trait TextRecognizer: Send + Sync {
     fn max_dimension(&self) -> u32;
 }
 
+/// What the app's own translator gave back: the translation, or why there is none (its language not
+/// downloaded yet, no model for it, this iOS too old …).
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct DeviceTranslation {
+    pub text: String,
+    pub error: Option<String>,
+}
+
+/// The app's on-device translator (Google's ML Kit, Apple's Translation): English `text` into `lang`
+/// (one of the core's language codes: "ar", "zh-Hans" …). What the "local" translation service uses on
+/// the phones, whose core has no offline model. Called from the engine's translating thread, a line (or
+/// a sentence of it) at a time: block until it's done.
+#[uniffi::export(with_foreign)]
+pub trait DeviceTranslator: Send + Sync {
+    fn translate(&self, text: String, lang: String) -> DeviceTranslation;
+}
+
+struct DeviceMtAdapter(Arc<dyn DeviceTranslator>);
+
+impl vi_translator_core::translate::DeviceMt for DeviceMtAdapter {
+    fn translate(&self, text: &str, lang: &str) -> anyhow::Result<String> {
+        let r = self.0.translate(text.to_string(), lang.to_string());
+        match r.error {
+            Some(e) => Err(anyhow::anyhow!(e)),
+            None => Ok(r.text),
+        }
+    }
+}
+
+/// The app's on-device translator, for the "local" translation service (once, at start).
+#[uniffi::export]
+pub fn set_device_translator(translator: Arc<dyn DeviceTranslator>) {
+    vi_translator_core::translate::set_device_mt(Arc::new(DeviceMtAdapter(translator)));
+}
+
 /// A line read and translated, to show (or, with an empty `text` and no `error`, the area to clear).
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct TranslatedLine {
@@ -367,6 +402,18 @@ pub struct Engine {
     recognizer: Arc<dyn TextRecognizer>,
     /// the last frame given to `process_frame` (what the live page's snapshots translate)
     last_frame: Arc<Mutex<Option<Arc<FrameData>>>>,
+    /// the game pages' PaddleOCR (where this build has it): on or off as the settings say
+    pages_switch: Option<Arc<dyn vi_translator_core::ocr::PagesSwitch>>,
+}
+
+impl Engine {
+    /// The game pages' PaddleOCR on or off as the settings say (got ready the first time it's on).
+    fn switch_pages_reader(&self) {
+        if let Some(sw) = &self.pages_switch {
+            let sink = self.sink.clone();
+            sw.set(self.cfg.lock().unwrap().paddle_anywhere(), Box::new(move |m| sink.emit("status-msg", serde_json::json!(m))));
+        }
+    }
 }
 
 /// A snapshot of `frame` as the desktop's Snapshot button makes it (the game page's private text covered).
@@ -409,23 +456,39 @@ impl Engine {
         let ctx = engine::Context { cfg: cfg.clone(), live: live.clone(), memory: memory.clone(), sink: sink.clone(), paths: paths.clone() };
         let (tx, rx) = mpsc::channel::<(Job, mpsc::Sender<u64>)>();
         let reading_recognizer = recognizer.clone();
+        // (the game's pages read with PaddleOCR where this build has it and the player has it on)
+        let (pages_engine, pages_switch) = vi_translator_core::ocr::phone_pages(&paths.data).unzip();
         // (the reading lives on its own thread: a game's pages script can't move between threads)
         std::thread::Builder::new()
             .name("vit-reader".into())
             .spawn(move || {
-                let ocr = Ocr::with_engine(Box::new(HostOcr(reading_recognizer, Mutex::new(Default::default()))));
+                let mut ocr = Ocr::with_engine(Box::new(HostOcr(reading_recognizer, Mutex::new(Default::default()))));
+                // (on a phone the accurate reader only where a page asks for it: see Ocr::with_pages_where_asked —
+                // whole pages with it took 1 to 3 s each)
+                if let Some(e) = pages_engine {
+                    ocr = ocr.with_pages_where_asked(e);
+                }
                 let mut reader = engine::start(ctx);
                 for (job, answer) in rx {
-                    let wait = match job {
+                    // (a reading that panics is that reading lost, not the reader: it ended this thread, and the app
+                    // read and translated nothing more until it was started again)
+                    let step = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match job {
                         Job::Frame(f) => reader.step(Input::Frame(&f, &ocr)),
                         Job::Areas { w, h, reads } => reader.step(Input::Areas { w, h, reads }),
                         Job::Nothing => reader.step(Input::Nothing),
-                    };
+                    }));
+                    let wait = step.unwrap_or_else(|p| {
+                        let what = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
+                        eprintln!("vi-translator: a reading panicked and was skipped: {what}");
+                        std::time::Duration::from_millis(200)
+                    });
                     let _ = answer.send(wait.as_millis() as u64);
                 }
             })
             .map_err(failed)?;
-        Ok(Arc::new(Engine { cfg, live, memory, sink, paths, reader: Mutex::new(tx), tv_server: Mutex::new(None), sync_started: AtomicBool::new(false), frame_seq: AtomicU64::new(0), recognizer, last_frame: Arc::new(Mutex::new(None)) }))
+        let engine = Arc::new(Engine { cfg, live, memory, sink, paths, reader: Mutex::new(tx), tv_server: Mutex::new(None), sync_started: AtomicBool::new(false), frame_seq: AtomicU64::new(0), recognizer, last_frame: Arc::new(Mutex::new(None)), pages_switch });
+        engine.switch_pages_reader();
+        Ok(engine)
     }
 
     // ---- settings
@@ -456,7 +519,43 @@ impl Engine {
         *c = new;
         c.save(&self.paths.config).map_err(failed)?;
         self.sink.emit("config", serde_json::to_value(c.redacted()).unwrap_or_default());
+        drop(c);
+        self.switch_pages_reader();
         Ok(())
+    }
+
+    /// Debug builds: what the game's pages script reads on every saved frame (PNG or JPEG) in `dir`, a
+    /// line a page (as the desktop's `--read-pages`), with the phone's reader for the pages' text, or
+    /// with PaddleOCR when `paddle` (and this build has it, and it's ready: else said so); `fresh`: each
+    /// frame read by a script just loaded (see `pagescript::read_folder`). Slow: call it off the UI thread.
+    pub fn read_pages_folder(&self, dir: String, paddle: bool, fresh: bool) -> String {
+        let game = self.cfg.lock().unwrap().game();
+        let data = self.paths.data.clone();
+        let load = move || vi_translator_core::pagescript::Pages::for_game(&game, &data);
+        let mut ocr = Ocr::with_engine(Box::new(HostOcr(self.recognizer.clone(), Mutex::new(Default::default()))));
+        if paddle {
+            let Some((engine, switch)) = vi_translator_core::ocr::phone_pages(&self.paths.data) else { return "no PaddleOCR in this build".into() };
+            let (tx, rx) = mpsc::channel();
+            switch.set(true, Box::new(move |m| { let _ = tx.send(m); }));
+            // (ready or not: its loading says which, after what it downloads)
+            let mut said = String::new();
+            while !engine.ready() && !said.contains("unavailable") {
+                match rx.recv_timeout(Duration::from_secs(300)) {
+                    Ok(m) => said = m,
+                    Err(_) => break,
+                }
+            }
+            if !engine.ready() {
+                return format!("PaddleOCR not ready: {said}");
+            }
+            ocr = ocr.with_pages(engine);
+        }
+        let t = std::time::Instant::now();
+        match vi_translator_core::pagescript::read_folder(&load, std::path::Path::new(&dir), &ocr, fresh) {
+            Ok(out) => format!("{out}{} ms in all
+", t.elapsed().as_millis()),
+            Err(e) => format!("{e:#}"),
+        }
     }
 
     /// Moves the PS5 and Xbox stream resolutions the app kept in its own settings (before they were
@@ -497,8 +596,10 @@ impl Engine {
         }
         {
             let mut c = self.cfg.lock().unwrap();
-            if c.profile != game {
-                c.profile = game;
+            // (another game: the profile it was last played with, else its built-in one. The same game: the profile
+            // in use stays — a copy of the player's own was put back to the built-in one at every start)
+            if c.game() != game {
+                c.profile = c.game_profiles.get(&game).cloned().unwrap_or(game);
                 c.profile_rev += 1;
             }
         }
@@ -535,6 +636,18 @@ impl Engine {
         let frame = Arc::new(FrameData { w: width, h: height, rgba, seq });
         *self.last_frame.lock().unwrap() = Some(frame.clone());
         self.run(Job::Frame(frame))
+    }
+
+    /// The same as `process_frame`, the picture read from the app's own memory (`address`, `len` bytes): handed over
+    /// as a ByteArray, the bridge copied a 1080p frame's 8 MB a byte at a time, about 50 ms on a phone; read from where
+    /// it is, one copy of a few ms. The app keeps that memory as it is until this returns.
+    pub fn process_frame_at(&self, address: u64, len: u64, width: u32, height: u32) -> Result<u64, CoreError> {
+        if address == 0 || len != width as u64 * height as u64 * 4 {
+            return Err(failed(format!("{len} bytes is not a {width}x{height} RGBA picture")));
+        }
+        // SAFETY: the app hands its own buffer of `len` bytes, untouched until this returns (see above).
+        let rgba = unsafe { std::slice::from_raw_parts(address as usize as *const u8, len as usize) }.to_vec();
+        self.process_frame(rgba, width, height)
     }
 
     /// Read each area from the crops and words the app's own OCR read (no game pages: they need

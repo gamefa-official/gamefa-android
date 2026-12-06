@@ -39,7 +39,7 @@ class SourcePanel(h: Host) : Panel(h) {
         add(consoleChoice("ps5", "PlayStation 5", T("PS Remote Play: the phone streams the PS5's picture to read it (no sound). Works with the phone's screen off."), prefs.console == "ps5"))
         // gamefa (owner 2026-11-22: "the Xbox too"): Microsoft's player in the app, signed in there; the picture and
         // the Persian subtitle (a strip under it) on the phone, which stays on
-        add(consoleChoice("xbox", "Xbox", "ریموت پلی ایکس‌باکس: پخش‌کنندهٔ ریموت پلی خود مایکروسافت داخل برنامه باز می‌شود (با حساب مایکروسافت وارد می‌شوید). تصویر بازی روی گوشی می‌آید و زیرنویس فارسی زیر آن؛ صفحهٔ گوشی باید روشن بماند و صفحهٔ سیاه زیرنویس برای ایکس‌باکس نیست. دوبله هم کار می‌کند.", prefs.console == "xbox").apply {
+        add(consoleChoice("xbox", "Xbox", "ریموت پلی ایکس‌باکس: پخش‌کنندهٔ ریموت پلی خود مایکروسافت داخل برنامه باز می‌شود (با حساب مایکروسافت وارد می‌شوید). تصویر بازی روی گوشی می‌آید و زیرنویس فارسی زیر آن؛ صفحهٔ گوشی باید روشن بماند و صفحهٔ سیاه زیرنویس برای ایکس‌باکس نیست. دوبله هم کار می‌کند. اگر گوشی و ایکس‌باکس روی یک وای‌فای نباشند، تصویر بازی از اینترنت می‌آید (حدود ۱٫۵ تا ۲ گیگابایت در ساعت).", prefs.console == "xbox").apply {
             layoutParams = lp(8)
         })
         if (prefs.console == "ps5") ps5Setup()

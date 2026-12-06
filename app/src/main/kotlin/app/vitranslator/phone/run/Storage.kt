@@ -12,8 +12,15 @@ import java.io.File
  * emptied, then older voices. Run at start, after downloads, and from «درباره».
  */
 object Storage {
-    const val BUDGET = 60L * 1024 * 1024
-    const val AUDIO_CAP = 35L * 1024 * 1024
+    // 0.5.3 (owner 2026-12-05: "the app's cache settable by the players: 100 MB by default, up to 1 GB"): the budget is the
+    // player's choice (pref cache_mb); the voices may take 58% of it (35 of the old 60 MB)
+    val CHOICES = listOf(100, 200, 300, 500, 1000)
+    const val DEFAULT_MB = 100
+
+    fun budgetMb(ctx: Context): Int = ctx.getSharedPreferences("gamefa", 0).getInt("cache_mb", DEFAULT_MB).coerceIn(CHOICES.first(), CHOICES.last())
+    fun setBudgetMb(ctx: Context, mb: Int) = ctx.getSharedPreferences("gamefa", 0).edit().putInt("cache_mb", mb.coerceIn(CHOICES.first(), CHOICES.last())).apply()
+    fun budget(ctx: Context): Long = budgetMb(ctx) * 1024L * 1024
+    fun audioCap(ctx: Context): Long = budget(ctx) * 58 / 100
     private const val TAG = "Storage"
 
     fun size(f: File): Long = when {
@@ -33,9 +40,18 @@ object Storage {
         )
     }
 
-    /** Everything kept, in bytes (files, cache, the WebView's data, a downloaded update). */
+    /**
+     * 0.5.0 (owner 2026-12-05: the whole map downloaded by whoever wants it): a map the player downloaded is outside the
+     * 60 MB, as the whole offline pack (its room checked before), and never emptied with the cache; only «حذف» takes it.
+     */
+    private fun keptMaps(ctx: Context): List<File> {
+        val sp = ctx.getSharedPreferences("gamefa", 0)
+        return File(ctx.cacheDir, "map/t").listFiles()?.filter { it.isDirectory && sp.getInt("map_dl_got_" + it.name, 0) > 0 } ?: emptyList()
+    }
+
+    /** Everything kept, in bytes (files, cache, the WebView's data, a downloaded update); a downloaded map not counted. */
     fun used(ctx: Context): Long =
-        size(ctx.filesDir) + size(ctx.cacheDir) + size(File(ctx.applicationInfo.dataDir, "app_webview")) +
+        size(ctx.filesDir) + size(ctx.cacheDir) - keptMaps(ctx).sumOf { size(it) } + size(File(ctx.applicationInfo.dataDir, "app_webview")) +
             (ctx.getExternalFilesDir(null)?.let { size(it) } ?: 0)
 
     private fun newer(a: String, b: String): Boolean {
@@ -100,6 +116,19 @@ object Storage {
         f.listFiles()?.forEach { c -> if (c.isDirectory) c.deleteRecursively() else c.delete() }
     }
 
+    /** [f] emptied, but the folders in [keep] (and the folders on the way to them) stay. */
+    private fun clearBut(f: File, keep: Set<String>) {
+        f.listFiles()?.forEach { c ->
+            val p = c.canonicalPath
+            when {
+                p in keep -> {}
+                c.isDirectory && keep.any { it.startsWith("$p/") } -> clearBut(c, keep)
+                c.isDirectory -> c.deleteRecursively()
+                else -> c.delete()
+            }
+        }
+    }
+
     /** Under the caps. [webToo]: empty the site's cache even when under the budget (the «درباره» button). */
     @Synchronized
     fun trim(ctx: Context, webToo: Boolean = false) {
@@ -109,16 +138,19 @@ object Storage {
             var audio = audioFiles(ctx)
             var total = audio.sumOf { it.length() }
             for (f in audio) {
-                if (total <= AUDIO_CAP) break
+                if (total <= audioCap(ctx)) break
                 total -= f.length()
                 f.delete()
             }
-            if (webToo || used(ctx) > BUDGET) webCaches(ctx).forEach { clear(it) }
+            if (webToo || used(ctx) > budget(ctx)) {
+                val keep = keptMaps(ctx).map { it.canonicalPath }.toSet()
+                webCaches(ctx).forEach { if (it == ctx.cacheDir && keep.isNotEmpty()) clearBut(it, keep) else clear(it) }
+            }
             var all = used(ctx)
-            if (all > BUDGET) {
+            if (all > budget(ctx)) {
                 audio = audioFiles(ctx)
                 for (f in audio) {
-                    if (all <= BUDGET) break
+                    if (all <= budget(ctx)) break
                     all -= f.length()
                     f.delete()
                 }

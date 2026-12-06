@@ -219,6 +219,9 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
                 if (code == 200 && id.isNotEmpty()) {
                     try {
                         Ps5.saveAccountId(h.act, Psn.accountIdOf(id))
+                        // (0.5.8, F124: the second account's name in the "PS5 refused" message)
+                        h.act.getSharedPreferences("ps5", android.content.Context.MODE_PRIVATE).edit()
+                            .putString("online_id", j?.optString("online_id")?.ifEmpty { null } ?: v).apply()
                         editingAccount = false
                         android.widget.Toast.makeText(h.act, "حساب " + (j?.optString("online_id")?.ifEmpty { null } ?: v) + " پیدا شد ✓", android.widget.Toast.LENGTH_LONG).show()
                         redraw()
@@ -255,6 +258,19 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         return c
     }
 
+    /**
+     * 0.5.8 (F124/F125, a player on a phone hotspot: "PS5 refused" here, CE-110032-7 on the TV): the two real
+     * causes in order, the account's name included; the network is fine (the PS5 was found).
+     */
+    private fun refusedText(): String {
+        val who = h.act.getSharedPreferences("ps5", android.content.Context.MODE_PRIVATE).getString("online_id", "")?.ifEmpty { null }
+        val acc = if (who != null) "حساب دوم (\u2066$who\u2069)" else "حساب دوم"
+        return "PS5 قبول نکرد. یکی از این دو است:\n" +
+            "۱) کد عوض شده: در PS5 دوباره Pair Device را بزنید و عدد تازه را فوری بنویسید.\n" +
+            "۲) اگر روی تلویزیون CE-110032-7 یا Something went wrong آمد: Pair Device را باید با $acc در PS5 بزنید، نه حسابی که با آن بازی می‌کنید. در PS5: عکس پروفایل › Switch User › $acc؛ برای همین حساب Settings › System › Remote Play را روشن کنید؛ بعد Pair Device.\n" +
+            "اتصال (وای‌فای یا هات‌اسپات) مشکلی ندارد: PS5 پیدا شده است."
+    }
+
     private fun link() {
         if (linking) return
         val p = pinInput?.text?.toString()?.filter { it.isDigit() } ?: ""
@@ -275,14 +291,14 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
                     Ps5.save(h.act, console)
                     redraw()
                 } else {
-                    msg.text = T("The PS5 refused: check the PIN (it changes every few minutes) and that Remote Play is on.")
+                    msg.text = refusedText()
                     msg.setTextColor(k.err)
                 }
             }
         }
         if (regist == null) {
             linking = false
-            msg.text = T("The PS5 refused: check the PIN (it changes every few minutes) and that Remote Play is on.")
+            msg.text = refusedText()
             msg.setTextColor(k.err)
         }
     }

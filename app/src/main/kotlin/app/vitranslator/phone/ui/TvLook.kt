@@ -16,6 +16,9 @@ object TvLook {
     val FONTS = listOf(Triple("noto", "نوتو (مثل بازی)", "Noto Sans Arabic Medium"), Triple("lalezar", "لاله‌زار", "Lalezar"))
     // gamefa 0.4.91 (owner 2026-11-27): a box behind the Persian on the TV ("" = as the game profile has it)
     val BGS = listOf(Triple("", "مثل حالت اول", -1.0), Triple("none", "بدون پس‌زمینه", 0.0), Triple("soft", "کم‌رنگ", 0.35), Triple("dark", "تیره", 0.65), Triple("solid", "خیلی تیره", 0.9))
+    // 0.5.3 (#207: "on the TV a little lower"): up / down from the place chosen, hundredths of the picture (core gamefa_look.shift)
+    val SHIFTS = listOf(Triple("0", "سر جای خودش", 0), Triple("-3", "کمی پایین‌تر", -3), Triple("-6", "پایین‌تر", -6),
+        Triple("-10", "خیلی پایین‌تر", -10), Triple("3", "کمی بالاتر", 3), Triple("6", "بالاتر", 6))
     val PLACES = listOf(Triple("game", "جای زیرنویس بازی", ""), Triple("top", "بالای صفحه", ""), Triple("middle", "وسط صفحه", ""))
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences("gamefa", 0)
@@ -36,6 +39,7 @@ object TvLook {
         // on GTA VI's subtitles in whatever profile is in use (a built-in one's areas are the app's, not the settings')
         val look = org.json.JSONObject().put("size", SubStyle.get(ctx, "tv_size", "m")).put("font", SubStyle.get(ctx, "tv_font", "noto"))
             .put("color", color).put("place", place).put("bg", SubStyle.get(ctx, "tv_bg", ""))
+            .put("shift", pick(SHIFTS, SubStyle.get(ctx, "tv_shift", "0")))
         if (cfg.obj("gamefa_look")?.toString() != look.toString()) {
             cfg.put("gamefa_look", look)
             changed = true

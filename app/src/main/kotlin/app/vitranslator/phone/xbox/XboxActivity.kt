@@ -140,6 +140,7 @@ class XboxActivity : Activity() {
                 // phone's (720p, not the desktop's 1080p): less to send and to decode. The player's page asks for the
                 // stream in a POST to …/sessions/{home,cloud}/play with settings.osName; it is set to "android".
                 view.evaluateJavascript(LOW_RES_JS, null)
+                applySound()
             }
 
             // sign-in and the player stay in here; anything else is opened by the phone's browser
@@ -228,6 +229,8 @@ class XboxActivity : Activity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        // (changed in «بازی» meanwhile: applied when the player is back)
+        if (loaded) applySound()
         running = true
         if (!setupOnly) capture.post(tick)
     }
@@ -267,7 +270,7 @@ class XboxActivity : Activity() {
         val before = tv(18f, 110)
         val now = tv(30f, 255)
         val hint = tv(18f, 200).apply {
-            text = "زیرنویس فارسی بازی این‌جا، وسط صفحه، می‌آید. تصویر ایکس‌باکس پشت این صفحه پخش می‌شود و خوانده می‌شود.\nاگر چند ثانیه بعد از حرف زدن شخصیت‌ها چیزی نیامد، ✕ را بزنید و از «درباره» › «پیام به پشتیبانی» خبر بدهید."
+            text = "زیرنویس فارسی بازی این‌جا، وسط صفحه، می‌آید. تصویر ایکس‌باکس پشت این صفحه پخش می‌شود و خوانده می‌شود.\nاگر چند ثانیه بعد از حرف زدن شخصیت‌ها چیزی نیامد، ✕ را بزنید و از «پشتیبانی» › «درباره برنامه» › «پشتیبانی» خبر بدهید."
         }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -410,6 +413,15 @@ class XboxActivity : Activity() {
         }
     }
 
+    /**
+     * 0.5.9 (a player: "with Xbox the game's sound comes from the phone"): the Xbox keeps its own sound on the TV, so
+     * the player's copy on the phone is muted unless «صدای بازی روی گوشی (Xbox)» is on (off by default).
+     */
+    private fun applySound() {
+        val on = app.vitranslator.phone.ui.xboxAudioOn(this)
+        web.evaluateJavascript("window.__gfMute=" + (if (on) "false" else "true") + ";" + MUTE_JS, null)
+    }
+
     companion object {
         const val URL = "https://play.xbox.com/remoteplay"
         private const val PERIOD_MS = 250L
@@ -419,6 +431,14 @@ class XboxActivity : Activity() {
             "xbox.com", "live.com", "microsoft.com", "microsoftonline.com", "msftauth.net", "msauth.net",
             "live.net", "xboxlive.com", "gssv-play-prod.xboxlive.com", "akamaized.net", "msecnd.net",
         )
+
+        /** Every audio and video element of the player muted (or not) by window.__gfMute, checked every half second (the stream's are made later). */
+        const val MUTE_JS = """(function(){
+  function apply(){ try { document.querySelectorAll('audio,video').forEach(function(e){ var m = !!window.__gfMute; if (e.muted !== m) e.muted = m; }); } catch (e) {} }
+  apply();
+  if (window.__gfMuteTimer) return;
+  window.__gfMuteTimer = setInterval(apply, 500);
+})();"""
 
         /** A current desktop Edge, which the player supports. */
         /** The stream asked as a phone's (720p): settings.osName of the play request set to "android", once per page. */

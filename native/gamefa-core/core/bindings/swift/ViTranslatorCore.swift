@@ -672,6 +672,220 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
+ * The app's on-device translator (Google's ML Kit, Apple's Translation): English `text` into `lang`
+ * (one of the core's language codes: "ar", "zh-Hans" …). What the "local" translation service uses on
+ * the phones, whose core has no offline model. Called from the engine's translating thread, a line (or
+ * a sentence of it) at a time: block until it's done.
+ */
+public protocol DeviceTranslator: AnyObject, Sendable {
+    
+    func translate(text: String, lang: String)  -> DeviceTranslation
+    
+}
+/**
+ * The app's on-device translator (Google's ML Kit, Apple's Translation): English `text` into `lang`
+ * (one of the core's language codes: "ar", "zh-Hans" …). What the "local" translation service uses on
+ * the phones, whose core has no offline model. Called from the engine's translating thread, a line (or
+ * a sentence of it) at a time: block until it's done.
+ */
+open class DeviceTranslatorImpl: DeviceTranslator, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_vi_translator_ffi_fn_clone_devicetranslator(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_vi_translator_ffi_fn_free_devicetranslator(handle, $0) }
+    }
+
+    
+
+    
+open func translate(text: String, lang: String) -> DeviceTranslation  {
+    return try!  FfiConverterTypeDeviceTranslation_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_vi_translator_ffi_fn_method_devicetranslator_translate(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),
+        FfiConverterString.lower(lang),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceDeviceTranslator {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceDeviceTranslator = UniffiVTableCallbackInterfaceDeviceTranslator(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeDeviceTranslator.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface DeviceTranslator: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeDeviceTranslator.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface DeviceTranslator: handle missing in uniffiClone")
+            }
+        },
+        translate: { (
+            uniffiHandle: UInt64,
+            text: RustBuffer,
+            lang: RustBuffer,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> DeviceTranslation in
+                guard let uniffiObj = try? FfiConverterTypeDeviceTranslator.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.translate(
+                     text: try FfiConverterString.lift(text),
+                     lang: try FfiConverterString.lift(lang)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterTypeDeviceTranslation_lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceDeviceTranslator> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceDeviceTranslator>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitDeviceTranslator() {
+    uniffi_vi_translator_ffi_fn_init_callback_vtable_devicetranslator(UniffiCallbackInterfaceDeviceTranslator.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDeviceTranslator: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<DeviceTranslator>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = DeviceTranslator
+
+    public static func lift(_ handle: UInt64) throws -> DeviceTranslator {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return DeviceTranslatorImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: DeviceTranslator) -> UInt64 {
+         if let rustImpl = value as? DeviceTranslatorImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DeviceTranslator {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: DeviceTranslator, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceTranslator_lift(_ handle: UInt64) throws -> DeviceTranslator {
+    return try FfiConverterTypeDeviceTranslator.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceTranslator_lower(_ value: DeviceTranslator) -> UInt64 {
+    return FfiConverterTypeDeviceTranslator.lower(value)
+}
+
+
+
+
+
+
+/**
  * VI Translator's reading and translating, the translation memory and downloads, and the TV side.
  */
 public protocol EngineProtocol: AnyObject, Sendable {
@@ -789,9 +1003,24 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func processFrame(rgba: Data, width: UInt32, height: UInt32) throws  -> UInt64
     
     /**
+     * The same as `process_frame`, the picture read from the app's own memory (`address`, `len` bytes): handed over
+     * as a ByteArray, the bridge copied a 1080p frame's 8 MB a byte at a time, about 50 ms on a phone; read from where
+     * it is, one copy of a few ms. The app keeps that memory as it is until this returns.
+     */
+    func processFrameAt(address: UInt64, len: UInt64, width: UInt32, height: UInt32) throws  -> UInt64
+    
+    /**
      * The areas of the frame the engine reads (the profile in use), as fractions of the frame.
      */
     func readAreas()  -> [ReadArea]
+    
+    /**
+     * Debug builds: what the game's pages script reads on every saved frame (PNG or JPEG) in `dir`, a
+     * line a page (as the desktop's `--read-pages`), with the phone's reader for the pages' text, or
+     * with PaddleOCR when `paddle` (and this build has it, and it's ready: else said so); `fresh`: each
+     * frame read by a script just loaded (see `pagescript::read_folder`). Slow: call it off the UI thread.
+     */
+    func readPagesFolder(dir: String, paddle: Bool, fresh: Bool)  -> String
     
     /**
      * The lines shown lately, newest last (at most `max`; the engine keeps 200).
@@ -1185,6 +1414,24 @@ open func processFrame(rgba: Data, width: UInt32, height: UInt32)throws  -> UInt
 }
     
     /**
+     * The same as `process_frame`, the picture read from the app's own memory (`address`, `len` bytes): handed over
+     * as a ByteArray, the bridge copied a 1080p frame's 8 MB a byte at a time, about 50 ms on a phone; read from where
+     * it is, one copy of a few ms. The app keeps that memory as it is until this returns.
+     */
+open func processFrameAt(address: UInt64, len: UInt64, width: UInt32, height: UInt32)throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_vi_translator_ffi_fn_method_engine_process_frame_at(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(address),
+        FfiConverterUInt64.lower(len),
+        FfiConverterUInt32.lower(width),
+        FfiConverterUInt32.lower(height),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * The areas of the frame the engine reads (the profile in use), as fractions of the frame.
      */
 open func readAreas() -> [ReadArea]  {
@@ -1192,6 +1439,24 @@ open func readAreas() -> [ReadArea]  {
         uniffiCallStatus in
     uniffi_vi_translator_ffi_fn_method_engine_read_areas(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Debug builds: what the game's pages script reads on every saved frame (PNG or JPEG) in `dir`, a
+     * line a page (as the desktop's `--read-pages`), with the phone's reader for the pages' text, or
+     * with PaddleOCR when `paddle` (and this build has it, and it's ready: else said so); `fresh`: each
+     * frame read by a script just loaded (see `pagescript::read_folder`). Slow: call it off the UI thread.
+     */
+open func readPagesFolder(dir: String, paddle: Bool, fresh: Bool) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_vi_translator_ffi_fn_method_engine_read_pages_folder(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(dir),
+        FfiConverterBool.lower(paddle),
+        FfiConverterBool.lower(fresh),uniffiCallStatus
     )
 })
 }
@@ -3151,6 +3416,64 @@ public func FfiConverterTypeCropWord_lower(_ value: CropWord) -> RustBuffer {
 
 
 /**
+ * What the app's own translator gave back: the translation, or why there is none (its language not
+ * downloaded yet, no model for it, this iOS too old …).
+ */
+public struct DeviceTranslation: Equatable, Hashable {
+    public var text: String
+    public var error: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(text: String, error: String?) {
+        self.text = text
+        self.error = error
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DeviceTranslation: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDeviceTranslation: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DeviceTranslation {
+        return
+            try DeviceTranslation(
+                text: FfiConverterString.read(from: &buf), 
+                error: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DeviceTranslation, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterOptionString.write(value.error, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceTranslation_lift(_ buf: RustBuffer) throws -> DeviceTranslation {
+    return try FfiConverterTypeDeviceTranslation.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeviceTranslation_lower(_ value: DeviceTranslation) -> RustBuffer {
+    return FfiConverterTypeDeviceTranslation.lower(value)
+}
+
+
+/**
  * A TV on the home network running the VI Translator TV app.
  */
 public struct FoundTv: Equatable, Hashable {
@@ -4492,7 +4815,8 @@ public struct XboxHomeCheck: Equatable, Hashable {
     public var nextMs: UInt32
     /**
      * this check, for the status line: the app in front, "none" when the console names none, or the
-     * error asking for it (e.g. "HTTP 403 from xccs.xboxlive.com")
+     * error asking for it (e.g. "HTTP 403 from xccs.xboxlive.com"); "presence: …" once asked
+     * through Xbox Live presence (a console whose status names no app)
      */
     public var result: String
 
@@ -4510,7 +4834,8 @@ public struct XboxHomeCheck: Equatable, Hashable {
          */nextMs: UInt32, 
         /**
          * this check, for the status line: the app in front, "none" when the console names none, or the
-         * error asking for it (e.g. "HTTP 403 from xccs.xboxlive.com")
+         * error asking for it (e.g. "HTTP 403 from xccs.xboxlive.com"); "presence: …" once asked
+         * through Xbox Live presence (a console whose status names no app)
          */result: String) {
         self.action = action
         self.paused = paused
@@ -5741,6 +6066,16 @@ public func languages() -> [Language]  {
 })
 }
 /**
+ * The app's on-device translator, for the "local" translation service (once, at start).
+ */
+public func setDeviceTranslator(translator: DeviceTranslator)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_vi_translator_ffi_fn_func_set_device_translator(
+        FfiConverterTypeDeviceTranslator_lower(translator),uniffiCallStatus
+    )
+}
+}
+/**
  * A console kept as `ps_console_json` writes it; none if it's damaged.
  */
 public func psConsoleFromJson(json: String) -> PsLinkedConsole?  {
@@ -6119,6 +6454,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vi_translator_ffi_checksum_func_languages() != 48246) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vi_translator_ffi_checksum_func_set_device_translator() != 39992) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vi_translator_ffi_checksum_func_ps_console_from_json() != 58671) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6212,6 +6550,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vi_translator_ffi_checksum_func_xbox_stereo() != 26705) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vi_translator_ffi_checksum_method_devicetranslator_translate() != 49440) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vi_translator_ffi_checksum_method_engine_adopt_stream_resolutions() != 11581) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6272,7 +6613,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vi_translator_ffi_checksum_method_engine_process_frame() != 35236) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vi_translator_ffi_checksum_method_engine_process_frame_at() != 12415) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vi_translator_ffi_checksum_method_engine_read_areas() != 51388) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vi_translator_ffi_checksum_method_engine_read_pages_folder() != 38611) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vi_translator_ffi_checksum_method_engine_recent_lines() != 18738) {
@@ -6396,6 +6743,7 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
 
+    uniffiCallbackInitDeviceTranslator()
     uniffiCallbackInitEngineListener()
     uniffiCallbackInitTextRecognizer()
     uniffiCallbackInitXboxTokenListener()

@@ -163,6 +163,20 @@ object Reports {
         if (send(ctx, "crash", out.toString()) != null) f.delete()
     }
 
+    /** 0.4.97 (owner 2026-12-04: "when the support message is sent, a message on the screen: sent successfully"): a window in the middle of the screen */
+    fun sentDialog(ctx: Context, id: String?) {
+        try {
+            android.app.AlertDialog.Builder(ctx)
+                .setTitle(if (id != null) "✓ ارسال شد" else "ارسال نشد")
+                .setMessage(if (id != null) "پیام شما با موفقیت به پشتیبانی گیمفا ارسال شد.\nجواب در «پیام به پشتیبانی» › «تاریخچهٔ جواب‌های پشتیبانی» می‌آید.\n\nکد پیگیری: $id"
+                            else "پیام ارسال نشد. اینترنت را بررسی کنید و دوباره «ارسال به پشتیبانی» را بزنید.")
+                .setPositiveButton("باشه", null)
+                .show()
+        } catch (_: Exception) {
+            // (the screen closed meanwhile)
+        }
+    }
+
     /** A support message (and, before 0.4.84, the report-only button): the state now and the recent logs. [done] gets the report's id or null. */
     fun manual(ctx: Context, note: String, message: String = "", done: (String?) -> Unit) {
         val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -172,6 +186,8 @@ object Reports {
             s.append("Live: ${Live.state} ${Live.detail ?: ""}\n")
             s.append("Core status: ${Gamefa.coreStatus ?: ""}\n")
             for (c in Setup.checks(ctx)) s.append(if (c.ok) "OK   " else "FAIL ").append(c.title).append('\n')
+            s.append("Offline mode: ").append(app.vitranslator.phone.run.Offline.isOffline(ctx)).append('\n')
+            for (a in app.vitranslator.phone.run.Offline.lastAsks) s.append("Ask: ").append(a).append('\n')
             val id = try {
                 send(ctx, if (message.isNotEmpty()) "support" else "manual", s.toString(), message)
             } catch (e: Exception) {
@@ -195,12 +211,28 @@ object Reports {
         "(chiaki.log: ${e.message})"
     }
 
+    /**
+     * 0.5.6 (owner 2026-12-05, 32-bit phones): " · 32 بیتی · 3.7 GB" after the model, so the crashes of weak phones
+     * show as such on the stats page.
+     */
+    fun phoneKind(ctx: Context): String {
+        val bits = if (Build.SUPPORTED_64_BIT_ABIS.isEmpty()) " · 32 بیتی" else ""
+        val mem = try {
+            val mi = android.app.ActivityManager.MemoryInfo()
+            (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
+            " · %.1f GB".format(java.util.Locale.US, mi.totalMem / 1073741824.0)
+        } catch (e: Exception) {
+            ""
+        }
+        return bits + mem
+    }
+
     /** POST the report; its id, or null when it did not go. Blocking. */
     private fun send(ctx: Context, kind: String, text: String, message: String = ""): String? {
         val body = JSONObject()
             .put("kind", kind)
             .put("v", BuildConfig.VERSION_NAME)
-            .put("device", Build.MANUFACTURER + " " + Build.MODEL)
+            .put("device", Build.MANUFACTURER + " " + Build.MODEL + phoneKind(ctx))
             .put("android", Build.VERSION.SDK_INT)
             .put("key", Gamefa.token(ctx))
             .put("text", text)

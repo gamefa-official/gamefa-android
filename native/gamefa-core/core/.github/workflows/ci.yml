@@ -95,6 +95,9 @@ jobs:
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      # (64-bit Android: ONNX Runtime's C++ library linked into the core, for PaddleOCR: build.rs)
+      ORT_CXX_STDLIB: c++_static
     steps:
       - uses: actions/checkout@v5
 

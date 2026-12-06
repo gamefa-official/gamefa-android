@@ -111,6 +111,17 @@ class ProfilePanel(h: Host) : Panel(h) {
  * Read areas: each area is read separately; its translation's place, font, background, size and
  * text style; its position as percentages of the picture (or drag it in the picture above).
  */
+/** 0.5.13: GTA VI's read areas in Persian (some came in English: «Help box», «Instructions (bottom)») */
+private val AREA_FA = mapOf(
+    "subtitles" to "زیرنویس بازی",
+    "help" to "کادر راهنمای بازی (بالا چپ)",
+    "instructions" to "هدف مأموریت (زیر زیرنویس)",
+    "mission_card" to "کارت مأموریت (نقشه و دوربین)",
+    "phone" to "پیام‌های گوشی (پیامک)",
+    "notices" to "خبر پیام‌ها (پایین راست)",
+    "car_card" to "کارت ماشین (پایین راست)",
+)
+
 class AreasPanel(h: Host) : Panel(h) {
     private val preview = PreviewView(k, cfg)
     private var selected: String? = null
@@ -137,7 +148,10 @@ class AreasPanel(h: Host) : Panel(h) {
         view.removeAllViews()
         lockNote()?.let { add(it) }
         add(k.h3(T("Read areas")))
-        add(k.muted(T("Each area is read separately. Position and size are a percentage of the window, so they stay right if the window is resized.")))
+        // 0.5.13 (F129/F130 + F132/F133, a player: "these menus are alike, confusing"): what each switch here is, and
+        // where the same thing is switched (the two switches of «بازی») and where the text's look is («ظاهر زیرنویس»)
+        add(k.muted("بخش‌هایی از صفحهٔ بازی که برنامه می‌خواند. کلید هر بخش همان دو گزینهٔ «بازی» است: «هدف مأموریت و راهنمای بازی» و «پیام‌های گوشی، منوها و اعلان‌ها». اندازه، فونت و رنگ متن در «ظاهر زیرنویس».", small = true))
+        if (!cfg.locked()) add(k.muted(T("Each area is read separately. Position and size are a percentage of the window, so they stay right if the window is resized.")))
         // the picture with the areas: drag a box to move it, its corner to resize
         val stage = FrameLayout(h.act).apply {
             background = k.round(k.stage, 12, k.line)
@@ -215,7 +229,7 @@ class AreasPanel(h: Host) : Panel(h) {
             cfg.setShown("area", id, it)
             changed()
         }
-        val name = if (locked) k.text(a.optString("name"), k.base, k.text, k.bold) else k.input(a.optString("name")) {
+        val name = if (locked) k.text(AREA_FA[id] ?: a.optString("name"), k.base, k.text, k.bold) else k.input(a.optString("name")) {
             a.put("name", it)
             changed()
         }
@@ -232,7 +246,8 @@ class AreasPanel(h: Host) : Panel(h) {
             }
         }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = k.dp(8) })
         card.addView(head)
-        if (!sel) {
+        // (0.5.13: a built-in profile's look and place can't be changed here: no greyed copy of «ظاهر زیرنویس» either)
+        if (!sel || locked) {
             card.addView(k.muted(T("Translation: {where}", "where" to T(PLACEMENTS.firstOrNull { it.first == a.optString("placement") }?.second ?: "")), small = true).apply { setPadding(0, k.dp(6), 0, 0) })
             return card
         }

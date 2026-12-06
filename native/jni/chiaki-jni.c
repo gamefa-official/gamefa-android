@@ -12,6 +12,9 @@
 #include <chiaki/discoveryservice.h>
 #include <chiaki/regist.h>
 
+#include "audio-decoder.h"
+#include "audio-output.h"
+
 #include <string.h>
 #include <linux/in.h>
 #include <linux/in6.h>
@@ -157,6 +160,9 @@ typedef struct android_chiaki_session_t
 	jfieldID java_controller_touch_id;
 
 	AndroidChiakiVideoDecoder video_decoder;
+	// Gamefa 0.5.3: the game's sound on the phone (the PS5 takes it off the TV while Remote Play is connected)
+	AndroidChiakiAudioDecoder audio_decoder;
+	void *audio_output;
 } AndroidChiakiSession;
 
 static void android_chiaki_event_cb(ChiakiEvent *event, void *user)
@@ -287,13 +293,26 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 		goto beach;
 	}
 
-	// (no audio: the game is heard from the TV; the stream's audio is dropped unread)
+	// Gamefa 0.5.3 (#180 #194 #250): the PS5 mutes the TV while Remote Play is connected, so the game's sound is played
+	// here (switched off with setGameAudio(false): silence, the stream still read)
+	err = android_chiaki_audio_decoder_init(&session->audio_decoder, log);
+	if(err != CHIAKI_ERR_SUCCESS)
+	{
+		android_chiaki_video_decoder_fini(&session->video_decoder);
+		free(session);
+		session = NULL;
+		goto beach;
+	}
+	session->audio_output = android_chiaki_audio_output_new(log);
+	android_chiaki_audio_decoder_set_cb(&session->audio_decoder, android_chiaki_audio_output_settings, android_chiaki_audio_output_frame, session->audio_output);
 
 	err = chiaki_session_init(&session->session, &connect_info, log);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(log, "JNI ChiakiSession failed to init");
 		android_chiaki_video_decoder_fini(&session->video_decoder);
+		android_chiaki_audio_decoder_fini(&session->audio_decoder);
+		android_chiaki_audio_output_free(session->audio_output);
 		free(session);
 		session = NULL;
 		goto beach;
@@ -333,6 +352,9 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 
 	chiaki_session_set_event_cb(&session->session, android_chiaki_event_cb, session);
 	chiaki_session_set_video_sample_cb(&session->session, android_chiaki_video_decoder_video_sample, &session->video_decoder);
+	ChiakiAudioSink audio_sink;
+	android_chiaki_audio_decoder_get_sink(&session->audio_decoder, &audio_sink);
+	chiaki_session_set_audio_sink(&session->session, &audio_sink);
 
 
 beach:
@@ -355,6 +377,8 @@ JNIEXPORT void JNICALL JNI_FCN(sessionFree)(JNIEnv *env, jobject obj, jlong ptr)
 	CHIAKI_LOGI(session->log, "Shutting down JNI Session");
 	chiaki_session_fini(&session->session);
 	android_chiaki_video_decoder_fini(&session->video_decoder);
+	android_chiaki_audio_decoder_fini(&session->audio_decoder);
+	android_chiaki_audio_output_free(session->audio_output);
 	E->DeleteGlobalRef(env, session->java_session);
 	E->DeleteGlobalRef(env, session->java_session_class);
 	CHIAKI_LOGI(session->log, "JNI Session has quit");
@@ -813,4 +837,10 @@ JNIEXPORT void JNICALL JNI_FCN(registFree)(JNIEnv *env, jobject obj, jlong ptr)
 	chiaki_regist_fini(&regist->regist);
 	android_chiaki_regist_fini_partial(env, regist);
 	free(regist);
+}
+
+// Gamefa 0.5.3: the game's sound on the phone, on or off (any time; kept for the next session too)
+JNIEXPORT void JNICALL JNI_FCN(setGameAudio)(JNIEnv *env, jobject obj, jboolean on)
+{
+	android_chiaki_audio_output_set_on(on ? true : false);
 }

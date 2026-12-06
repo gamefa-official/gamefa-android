@@ -45,8 +45,11 @@
           screenEl.innerHTML = "";
           return;
         }
-        if (!state.screen) {
+        // (a page up: only the read areas it keeps on screen, the instruction under the map)
+        const keep = state.screen ? state.screen.keep_areas || [] : null;
+        if (!state.screen || keep.length) {
           for (const a of state.areas) {
+            if (keep && !keep.includes(a.id)) continue;
             const ev = state.shown[a.id];
             const cover = (state.covers || {})[a.id] || null;
             if (!a.enabled || ((!ev || !ev.segments || !ev.segments.length) && !cover)) continue;
@@ -74,6 +77,20 @@
           Object.assign(ph.style, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px" });
           areasEl.appendChild(ph);
           AS.renderPhone(ph, state.phone);
+        }
+        // (GTA VI's help box, top left: its translation right under it)
+        if (!state.screen && state.help) {
+          const hp = document.createElement("div");
+          Object.assign(hp.style, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px" });
+          areasEl.appendChild(hp);
+          AS.renderHelp(hp, state.help);
+        }
+        // (the game's buttons bottom right, translated: beside whatever else is up)
+        if (state.buttons) {
+          const bt = document.createElement("div");
+          Object.assign(bt.style, { position: "absolute", left: "0", top: "0", width: W + "px", height: H + "px" });
+          areasEl.appendChild(bt);
+          AS.renderButtons(bt, state.buttons, state.profile_opts);
         }
       }
 

@@ -44,6 +44,11 @@ object DevKey {
         return rsa.doFinal(wrapped)
     }
 
+    /** 0.5.12: the player asked for the pack again: a failed registration is tried again now */
+    fun retryNow(ctx: Context) {
+        sp(ctx).edit().remove("dev_fail_at").apply()
+    }
+
     /** gtr no longer knows this id (409): registered again next time */
     fun forget(ctx: Context) {
         sp(ctx).edit().remove("dev_id").apply()
@@ -53,8 +58,9 @@ object DevKey {
     private fun ensure(ctx: Context, token: String): String? {
         val p = sp(ctx)
         p.getString("dev_id", null)?.takeIf { it.isNotEmpty() }?.let { return it }
-        // (refused or failed: tried again a day later, not at every sync)
-        if (System.currentTimeMillis() - p.getLong("dev_fail_at", 0) < 24 * 3600 * 1000L) return null
+        // (refused or failed: tried again later, not at every sync; 0.5.12: a timeout or a server error after 10 minutes,
+        // a refusal after 6 hours (was a day for both: a slow server evening left phones with no pack for a day))
+        if (System.currentTimeMillis() - p.getLong("dev_fail_at", 0) < p.getLong("dev_fail_wait", 10 * 60 * 1000L)) return null
         return try {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             if (!ks.containsAlias(ALIAS)) {
@@ -87,14 +93,15 @@ object DevKey {
                     }
                 }
                 Log.w(TAG, "device: HTTP ${c.responseCode}")
-                p.edit().putLong("dev_fail_at", System.currentTimeMillis()).apply()
+                val wait = if (c.responseCode >= 500) 10 * 60 * 1000L else 6 * 3600 * 1000L
+                p.edit().putLong("dev_fail_at", System.currentTimeMillis()).putLong("dev_fail_wait", wait).apply()
                 null
             } finally {
                 c.disconnect()
             }
         } catch (e: Exception) {
             Log.w(TAG, "device", e)
-            p.edit().putLong("dev_fail_at", System.currentTimeMillis()).apply()
+            p.edit().putLong("dev_fail_at", System.currentTimeMillis()).putLong("dev_fail_wait", 10 * 60 * 1000L).apply()
             null
         }
     }

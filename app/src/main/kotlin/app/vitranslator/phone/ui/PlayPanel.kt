@@ -31,8 +31,20 @@ import org.json.JSONObject
 /** gamefa: "sub" (Persian subtitles full screen), later "dub" and "both" */
 fun showMode(ctx: android.content.Context): String = ctx.getSharedPreferences("gamefa", 0).getString("show_mode", "sub") ?: "sub"
 
-/** owner 2026-11-23: the game's menus translated (the game pages), on unless turned off */
-fun pagesOn(ctx: android.content.Context): Boolean = ctx.getSharedPreferences("gamefa", 0).getBoolean("pages_on", true)
+/** owner 2026-11-23: the game's menus translated (the game pages). 0.4.97 (owner 2026-12-04: "by default only the
+ *  subtitles and the mission under them; an option to translate the phone and the game's menus"): one switch for the
+ *  phone's messages and the menus, off unless turned on (a new key: the old «pages_on» was on while 0.4.95 had turned
+ *  the pages off) */
+fun pagesOn(ctx: android.content.Context): Boolean = ctx.getSharedPreferences("gamefa", 0).getBoolean("more_on", false)
+/** 0.5.3: the game's sound on the phone while connected to the PS5 (on by default). */
+fun gameAudioOn(ctx: android.content.Context): Boolean = ctx.getSharedPreferences("gamefa", 0).getBoolean("game_audio", true)
+
+/** 0.5.9: the Xbox player's sound on the phone (off by default: the Xbox keeps its sound on the TV). */
+fun xboxAudioOn(ctx: android.content.Context): Boolean = ctx.getSharedPreferences("gamefa", 0).getBoolean("xbox_audio", false)
+
+/** 0.5.13: the read areas of «هدف مأموریت و راهنمای بازی» and of «پیام‌های گوشی، منوها و اعلان‌ها» */
+private val INFO_IDS = listOf("instructions", "mission_card", "help")
+private val MORE_AREAS = listOf("phone", "notices", "car_card")
 
 /** GTA VI's pages' switches (core/pages/gta6.js), if the core does not say */
 private val PAGE_IDS = listOf("wasted", "pause_menu", "game_notices", "weapon_wheel")
@@ -202,19 +214,41 @@ class PlayPanel(h: Host) : Panel(h) {
         // owner 2026-11-23 ("VI Translator turned the menus and the rest Persian too, the Persian over the same English
         // title; we must have it, with an on/off, on by default"): the game's own pages (the pause menu, the weapon wheel,
         // the game's notices, «wasted»), drawn by the core in the game's look; one switch for all of them
-        val pagesRow = k.column()
-        fun drawPages() {
-            pagesRow.removeAllViews()
-            val on = pagesOn(h.act)
-            pagesRow.addView(k.column(
-                k.row(k.grow(k.text("ترجمهٔ منوهای بازی", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
-                k.muted("منوی توقف (Pause)، چرخ سلاح، اعلان‌های بازی و «Wasted» فارسی می‌شوند و فارسی روی همان نوشتهٔ انگلیسی می‌آید. روی تصویر بازی دیده می‌شود: حالت «بازی و زیرنویس روی گوشی».", small = true),
+        // 0.5.13 (F129/F130 + F132/F133, a player: "these menus are alike, confusing"): what is translated besides the
+        // subtitles, in two switches here only; each one switches the same read areas «ناحیه‌های خواندن» lists (one
+        // state, shown the same in both places); «ظاهر زیرنویس» has no tips switch any more
+        val infoRow = k.column()
+        fun drawInfo() {
+            infoRow.removeAllViews()
+            val on = areasOn(INFO_IDS)
+            infoRow.addView(k.column(
+                k.row(k.grow(k.text("هدف مأموریت و راهنمای بازی", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
+                k.muted("کاری که باید انجام دهید (خط زیر زیرنویس)، کارت مأموریت و کادر راهنمای بازی («با L1 نقشه را باز کنید»). پیش‌فرض روشن.", small = true),
             ).apply {
                 background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
                 setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
                 setOnClickListener {
-                    h.act.getSharedPreferences("gamefa", 0).edit().putBoolean("pages_on", !on).apply()
+                    setAreas(INFO_IDS, !on)
+                    drawInfo()
+                }
+            })
+        }
+        drawInfo()
+        add(infoRow)
+        val pagesRow = k.column()
+        fun drawPages() {
+            pagesRow.removeAllViews()
+            val on = pagesOn(h.act) || areasOn(MORE_AREAS)
+            pagesRow.addView(k.column(
+                k.row(k.grow(k.text("پیام‌های گوشی، منوها و اعلان‌ها", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
+                k.muted("پیام‌های گوشی (پیامک)، خبر پیام‌های تازه، کارت ماشین، منوی توقف، اعلان‌های بازی و «Wasted». پیش‌فرض خاموش (ممکن است زیرنویس کمی دیرتر برسد).", small = true),
+            ).apply {
+                background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
+                setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
+                setOnClickListener {
+                    h.act.getSharedPreferences("gamefa", 0).edit().putBoolean("more_on", !on).apply()
                     applyPages(!on)
                     drawPages()
                 }
@@ -222,8 +256,50 @@ class PlayPanel(h: Host) : Panel(h) {
         }
         drawPages()
         add(pagesRow)
+        // 0.5.3 (#180 #183 #194 #203 #250: "the game's sound goes off on the TV once Remote Play connects"): the PS5 sends
+        // its sound to the Remote Play device and mutes the TV; so the phone plays it (on by default)
+        val soundRow = k.column()
+        fun drawSound() {
+            soundRow.removeAllViews()
+            val on = gameAudioOn(h.act)
+            soundRow.addView(k.column(
+                k.row(k.grow(k.text("صدای بازی روی گوشی (PS5)", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
+                k.muted("وقتی برنامه به PS5 وصل است، خود PS5 صدای تلویزیون را قطع می‌کند و صدا را برای برنامه می‌فرستد. با این گزینه صدای بازی از گوشی پخش می‌شود؛ هدفون یا اسپیکر بلوتوثی را به گوشی وصل کنید. خاموش: بی‌صدا.", small = true),
+            ).apply {
+                background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
+                setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
+                setOnClickListener {
+                    h.act.getSharedPreferences("gamefa", 0).edit().putBoolean("game_audio", !on).apply()
+                    app.vitranslator.phone.ps.chiaki.Chiaki.gameAudio(!on)
+                    drawSound()
+                }
+            })
+        }
+        drawSound()
+        add(soundRow)
+        // 0.5.9 (a player: "with Xbox the sound comes from the phone"): the Xbox's own sound stays on the TV; the phone's copy off by default
+        val xboxSoundRow = k.column()
+        fun drawXboxSound() {
+            xboxSoundRow.removeAllViews()
+            val on = xboxAudioOn(h.act)
+            xboxSoundRow.addView(k.column(
+                k.row(k.grow(k.text("صدای بازی روی گوشی (Xbox)", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
+                k.muted("Xbox صدای بازی را روی تلویزیون نگه می‌دارد، پس گوشی بی‌صدا است. اگر می‌خواهید صدا از گوشی (یا هدفون وصل به گوشی) هم بیاید، روشنش کنید.", small = true),
+            ).apply {
+                background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
+                setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
+                setOnClickListener {
+                    h.act.getSharedPreferences("gamefa", 0).edit().putBoolean("xbox_audio", !on).apply()
+                    drawXboxSound()
+                }
+            })
+        }
+        drawXboxSound()
+        add(xboxSoundRow)
         // (turned off: kept off, also after the game profile was loaded again)
-        if (!pagesOn(h.act)) applyPages(false)
+        if (!pagesOn(h.act)) applyPages(false, phone = false) // (the phone area as the player left it in «ناحیه‌های خواندن»)
         // (0.4.90: the TV look chosen in «ظاهر زیرنویس», kept after the game profile was loaded again)
         TvLook.apply(h.act, cfg)
         // owner 2026-11-21: the dub can be checked without the PlayStation (three sample lines from the server)
@@ -296,7 +372,7 @@ class PlayPanel(h: Host) : Panel(h) {
     }
 
     /** The game pages' switches in the profile in use, all [on] or all off (their ids from the game's pages script). */
-    private fun applyPages(on: Boolean) {
+    private fun applyPages(on: Boolean, phone: Boolean = true) {
         val game = cfg.profileGame()
         h.io {
             val fromCore: List<String> = try {
@@ -305,8 +381,12 @@ class PlayPanel(h: Host) : Panel(h) {
             } catch (e: Exception) {
                 emptyList()
             }
-            val ids = if (fromCore.isEmpty()) PAGE_IDS else fromCore
+            // (the weapon wheel never: owner 2026-11-24, as Windows)
+            val ids = (if (fromCore.isEmpty()) PAGE_IDS else fromCore).filter { it != "weapon_wheel" }
             h.ui {
+                // 0.4.97: the phone's messages (Gamefa's phone area) go with the menus
+                // (0.5.13: with the message notices and the car card: the switch's three read areas)
+                if (phone) setAreas(MORE_AREAS, on)
                 val o = cfg.profileOpts()
                 val more = o.optJSONObject("more") ?: JSONObject().also { o.put("more", it) }
                 for (id in ids) {
@@ -316,6 +396,25 @@ class PlayPanel(h: Host) : Panel(h) {
                 cfg.touched("profile_opts")
             }
         }
+    }
+
+    /** 0.5.13: any of [ids] read now (the current profile's areas) */
+    private fun areasOn(ids: List<String>): Boolean {
+        val a = cfg.areas()
+        return (0 until a.length()).any { i -> a.optJSONObject(i)?.let { it.optString("id") in ids && it.optBoolean("enabled", true) } == true }
+    }
+
+    /** 0.5.13: [ids] read or not, as their switches in «ناحیه‌های خواندن» do */
+    private fun setAreas(ids: List<String>, on: Boolean) {
+        val a = cfg.areas()
+        for (i in 0 until a.length()) {
+            val o = a.optJSONObject(i) ?: continue
+            if (o.optString("id") in ids) {
+                o.put("enabled", on)
+                cfg.setShown("area", o.optString("id"), on)
+            }
+        }
+        cfg.touched("areas")
     }
 
     override fun refresh() {
@@ -416,13 +515,7 @@ class PlayPanel(h: Host) : Panel(h) {
             .setPositiveButton("ارسال") { _, _ ->
                 val m = "خطای اتصال: " + (detail ?: "-") + "\n" + input.text.toString().trim()
                 android.widget.Toast.makeText(h.act, "در حال ارسال…", android.widget.Toast.LENGTH_SHORT).show()
-                Reports.manual(h.act, "support (fix guide)", m) { id ->
-                    android.widget.Toast.makeText(
-                        h.act,
-                        if (id != null) "پیام شما رسید ✓ کد پیگیری: $id" else "ارسال نشد؛ اینترنت را بررسی کنید و دوباره بزنید.",
-                        android.widget.Toast.LENGTH_LONG,
-                    ).show()
-                }
+                Reports.manual(h.act, "support (fix guide)", m) { id -> Reports.sentDialog(h.act, id) }
             }
             .show()
     }
@@ -710,7 +803,9 @@ class PlayPanel(h: Host) : Panel(h) {
                 showAt(pos + 1)
             }
         }
-        val orientBefore = h.act.requestedOrientation
+        // (owner 2026-12-04: back from the full-screen translation the app stayed sideways): the app itself is always
+        // upright; only these full-screen views turn it, and they give it back upright (Orient)
+        Orient.held++
         h.act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         // owner 2026-11-21: larger, no red; the arrow itself says the way: ↕ upright (turns with the phone), ↔ sideways
         val rotate = icon("↕") {}.apply {
@@ -1055,7 +1150,7 @@ class PlayPanel(h: Host) : Panel(h) {
         }
         d.setOnDismissListener {
             open = false
-            h.act.requestedOrientation = orientBefore
+            Orient.release(h.act)
         }
         d.show()
         main.post(poll)
@@ -1094,12 +1189,12 @@ class PlayPanel(h: Host) : Panel(h) {
                 ins
             }
         })
-        val before = h.act.requestedOrientation
+        Orient.held++
         h.act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         d.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         d.setOnDismissListener {
-            h.act.requestedOrientation = before
+            Orient.release(h.act)
             App.reader?.preview = keep
         }
         d.show()

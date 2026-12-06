@@ -111,6 +111,10 @@ pub struct Area {
     /// the credits' names, a sign — is not this area's. The translation also takes the box's edges.
     #[serde(default)]
     pub needs_box: bool,
+    /// A part of the game the app reads and draws by itself (GTA VI's help box): not one of the read areas the
+    /// player places and edits, so the apps don't list it there; switched in Game pages › What's translated.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlisted: bool,
     /// With needs_box: where the game's box always is, as fractions of the picture: its left edge, its
     /// top and its widest (it grows to the right and down with its text). None: GTA VI's help box for
     /// the "help" area (see `box_anchor`), else found by its edges alone.
@@ -169,6 +173,7 @@ impl Default for Area {
             match_size: true,
             centered_only: false,
             needs_box: false,
+            unlisted: false,
             box_anchor: None,
             bubbles: false,
             font_family: String::new(),
@@ -346,6 +351,15 @@ pub struct Config {
     /// (top-left | top-right | bottom-left | bottom-right).
     pub fps_badge: bool,
     pub fps_corner: String,
+    /// The phones: the game's pages (pause menu, map, settings, buttons …) read with PaddleOCR (its models
+    /// downloaded once, about 31 MB), the subtitles still with the phone's own reader. Off: the phone's
+    /// reader reads everything. (The desktop always reads its pages with PaddleOCR.)
+    pub paddle_pages: bool,
+    /// Which reader reads each thing, as the player chose it on its own item (Read areas, Game pages): "system"
+    /// (Windows', Apple's, ML Kit: faster) or "paddle" (PaddleOCR: better quality), by `area:<area id>`,
+    /// `page:<game page switch id>`, `chat` (the phone's chats), `bubble` (the message bubble). One not here is
+    /// the app's default (`reader_paddle`).
+    pub readers: std::collections::BTreeMap<String, String>,
     /// App window theme: light | dark
     pub theme: String,
     /// Random id of this install (no account), made on first start.
@@ -528,8 +542,8 @@ impl Default for AreaFx {
 /// `engine::read_stacked`): text higher up with nothing at the bottom is never a subtitle.
 pub const STACK_H: f64 = 0.46;
 
-/// The game profile's switch "Read taller subtitle stacks" (`Config::tall_stacks`), saved with the
-/// profile's page switches like "translation_follow".
+/// The game profile's old switch "Read taller subtitle stacks" (`Config::tall_stacks`, always on now), as
+/// profiles saved it with their page switches.
 pub const TALL: &str = "subtitle_tall";
 
 /// GTA VI's help box (top left), measured on 2,700 frames of a 1080p stream (124 with its edges
@@ -537,6 +551,35 @@ pub const TALL: &str = "subtitle_tall";
 /// height follow its text: its right edge a line height past the text's, its bottom 11 px under it; a
 /// line is 33 px).
 pub const GTA6_HELP_BOX: [f64; 3] = [32.0 / 1920.0, 288.0 / 1080.0, 0.232];
+
+/// GTA VI's help box (top left): read in the game's own box and its translation drawn right under it, as wide, in a
+/// box like it (`unlisted`: not one of the read areas the player edits).
+pub fn gta6_help_area() -> Area {
+    Area {
+        id: "help".into(),
+        name: "Help box".into(),
+        // GTA VI's help box starts at ~0.27 of the height and grows downward: four lines reach ~0.41 (seen on
+        // gameplay frames), so the area goes down to 0.48
+        x: 0.01,
+        y: 0.18,
+        w: 0.30,
+        h: HELP_H,
+        // right under GTA's own box: same left edge, at most its width, growing downward
+        placement: "under_text".into(),
+        text_pos: "top-left".into(),
+        font_family: "Tajawal".into(),
+        style: Some(gta6_text()),
+        // square, dark box like GTA's own help box
+        background: "game".into(),
+        // matched size × 116% looks the same as GTA's help text: the size measured is the median word's (19 px at
+        // 1080p: most of its words are short, lower-case), the text's capitals are 24 px
+        font_scale: 1.16,
+        // the opening credits' names in this corner have no box: not help text
+        needs_box: true,
+        unlisted: true,
+        ..Area::default()
+    }
+}
 
 /// Where an area's game box always is (Area::box_anchor), GTA VI's help box for "help".
 pub fn box_anchor(a: &Area) -> Option<[f64; 3]> {
@@ -624,10 +667,10 @@ impl Config {
         !self.cover_look() && self.follow_look() && self.fx(area).rides(area)
     }
     /// An area whose lines stack up is read up to STACK_H above it, while the lines go on up from its
-    /// own line 1 (`stack_grown`). Off (the profile's switch `subtitle_tall`): only the area's own
-    /// height, about two lines. On unless set.
+    /// own line 1 (`stack_grown`).
     pub fn tall_stacks(&self) -> bool {
-        self.profile_opts.more.get(TALL) != Some(&false)
+        // (no longer a switch: always on; a profile that had it off reads the taller stacks too)
+        true
     }
 }
 
@@ -674,10 +717,14 @@ pub fn content_switches(game: &str) -> Vec<ContentSwitch> {
             area("notices", "help"),
             area("notices", "instructions"),
             page("notices", "game_notices"),
+            // the game's buttons bottom right, wherever they show (a page of their own, up beside the others)
+            page("notices", "buttons"),
             // the game's other screens
             page("screens", "wasted"),
             page("screens", "mission_failed"),
             page("screens", "weapon_wheel"),
+            page("screens", "photo_mode"),
+            page("screens", "place_lookup"),
         ],
         _ => Vec::new(),
     }
@@ -905,30 +952,7 @@ pub fn builtin_profile(id: &str) -> Option<Profile> {
                 font_scale: 1.04,
                 ..Area::default()
             },
-            Area {
-                id: "help".into(),
-                name: "Instructions (top left)".into(),
-                // GTA VI's instructions box starts at ~0.27 of the height and grows downward: four lines
-                // reach ~0.41 (seen on gameplay frames), so the area goes down to 0.48
-                x: 0.01,
-                y: 0.18,
-                w: 0.30,
-                h: HELP_H,
-                // right under GTA's own box: same left edge, at most its width, growing downward
-                placement: "under_text".into(),
-                text_pos: "top-left".into(),
-                font_family: "Tajawal".into(),
-                style: Some(gta6_text()),
-                // square, dark box like GTA's own instructions box
-                background: "game".into(),
-                // matched size × 116% looks the same as GTA's instruction text: the size measured is the
-                // median word's (19 px at 1080p: most of its words are short, lower-case), the text's
-                // capitals are 24 px (92 % had the Arabic a fifth smaller than the English)
-                font_scale: 1.16,
-                // the opening credits' names in this corner have no box: not help text
-                needs_box: true,
-                ..Area::default()
-            },
+            gta6_help_area(),
             Area {
                 id: "instructions".into(),
                 name: "Instructions (bottom)".into(),
@@ -1051,6 +1075,8 @@ impl Default for Config {
             phone_bubble: None,
             live_translations: true,
             fps_badge: false,
+            paddle_pages: true,
+            readers: Default::default(),
             fps_corner: "top-right".into(),
             theme: "dark".into(),
             target_lang: "ar".into(),
@@ -1121,7 +1147,7 @@ impl Default for Config {
 /// a four-line box's last line was cut off, so the translation stopped short and covered it;
 /// 4 = the live preview at 60 frames a second (was 30: a capture card sends 60, and the preview looked
 /// choppy next to the card's own app).
-pub const DEFAULTS_VERSION: u32 = 7;
+pub const DEFAULTS_VERSION: u32 = 9;
 
 /// The app's timing (Source → Timing): frames captured and shown per second, how often the areas are
 /// read, the wait for text to settle, and when the English counts as gone (ms). Fast enough for GTA
@@ -1157,6 +1183,14 @@ fn cover_shown() -> std::collections::BTreeMap<String, Shown> {
     s.pages.insert("translation_cover".into(), true);
     shown.insert("gta6".to_string(), s);
     shown
+}
+
+/// The subtitles' Persian above the game's own: its bottom at 0.77 of the picture, over GTA VI's highest line.
+fn gamefa_above_subtitles(a: &mut Area) {
+    a.placement = "custom".into();
+    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, 0.57, 0.80, 0.20);
+    a.out_valign = "bottom".into();
+    a.out_halign = "center".into();
 }
 
 /// The height of GTA VI's top-left instructions area (and the one before `DEFAULTS_VERSION` 3).
@@ -1243,6 +1277,34 @@ impl Config {
                     f.fade_ms = None;
                     moved = true;
                 }
+            }
+        }
+        if self.defaults_version < 9 {
+            // GTA VI's help box (top left): read and drawn as the "help" area always was — under the game's box, as
+            // wide, its icons inline — but not listed with the read areas (`unlisted`); a build that took it out
+            // (defaults 8) has it back
+            let back = |areas: &mut Vec<Area>| {
+                match areas.iter_mut().find(|a| a.id == "help") {
+                    Some(a) if a.unlisted => false,
+                    Some(a) => {
+                        a.unlisted = true;
+                        true
+                    }
+                    None => {
+                        let at = areas.iter().position(|a| a.id == "subtitles").map_or(areas.len(), |i| i + 1);
+                        areas.insert(at, gta6_help_area());
+                        true
+                    }
+                }
+            };
+            for p in self.builtins.iter_mut().filter(|p| p.game == "gta6" || p.id == "gta6") {
+                moved |= back(&mut p.areas);
+            }
+            for p in self.profiles.iter_mut().filter(|p| p.game == "gta6") {
+                moved |= back(&mut p.areas);
+            }
+            if self.game() == "gta6" {
+                moved |= back(&mut self.areas);
             }
         }
         let bumped = self.defaults_version < DEFAULTS_VERSION;
@@ -1499,6 +1561,17 @@ impl Config {
                 self.profile_opts.more.insert(k.clone(), on);
             }
         }
+        // Gamefa (owner 2026-11-30, F097/F098: "take the background off the subtitles on the TV"; as Windows 0.1.60):
+        // never the look "over the game's text" (an opaque black box), no following the English: the subtitles' Persian
+        // in one fixed place above the game's own, with no box
+        if active.game == "gta6" {
+            self.profile_opts.more.insert("translation_cover".into(), false);
+            self.profile_opts.more.insert(FOLLOW.into(), false);
+            for a in self.areas.iter_mut().filter(|a| a.id == "subtitles") {
+                a.background = "none".into();
+                gamefa_above_subtitles(a);
+            }
+        }
         if let Some(look) = self.gamefa_look.clone().filter(|_| active.game == "gta6") {
             let style = self.style.clone();
             for a in self.areas.iter_mut().filter(|a| a.id == "subtitles") {
@@ -1510,6 +1583,50 @@ impl Config {
 
     /// The stream decoder an app uses unless the player chose: a phone's system decoder is on the
     /// graphics chip ("hardware"), the desktop decodes on the CPU ("software"), as before the setting.
+    /// What reads a thing ("area:<id>", "page:<switch id>", "chat", "bubble") when the player hasn't chosen, the
+    /// same in every app but the subtitles (PaddleOCR on a phone, the system's reader on the PC): the system's reader
+    /// for the other read areas and the game pages' menu text (pause menu, settings, help pages); PaddleOCR for GTA VI's instructions, the help box, the phone's chats, the message bubble, the map's
+    /// objective card and place box and a place looked for (the system's readers misread them), on a phone while
+    /// its PaddleOCR is on.
+    pub fn default_reader_paddle(&self, key: &str) -> bool {
+        // (the iPhone app: the system's reader for everything, unless the player picks PaddleOCR)
+        if crate::ocr::SYSTEM_BY_DEFAULT {
+            return false;
+        }
+        let ok = !self.phone || self.paddle_pages;
+        match key {
+            // (the subtitles: the system's reader on the PC, where PaddleOCR on every frame was slow; PaddleOCR on a
+            // phone, whose own reader misreads their small letters)
+            "area:subtitles" => self.phone && ok,
+            "area:instructions" => ok && self.game() == "gta6",
+            "area:help" | "chat" | "bubble" => ok,
+            // (GTA VI's map's objective card and place box, the card of a place looked for: small text the system's
+            // readers misread)
+            "page:pause_map" | "page:pause_map_box" | "page:place_lookup" => ok,
+            _ => false,
+        }
+    }
+
+    /// Whether a thing is read with PaddleOCR, where the app has it: the player's choice, else the app's.
+    pub fn reader_paddle(&self, key: &str) -> bool {
+        match self.readers.get(key).map(String::as_str) {
+            Some("paddle") => true,
+            Some("system") => false,
+            _ => self.default_reader_paddle(key),
+        }
+    }
+
+    /// Whether a phone needs its PaddleOCR ready: something is read with it (a page's small boxes ask for it too,
+    /// unless their page is set to the system's reader).
+    pub fn paddle_anywhere(&self) -> bool {
+        self.paddle_pages || self.readers.values().any(|v| v == "paddle")
+    }
+
+    /// The game pages' readers as chosen (`page:<switch id>` → choice), for the pages scripts.
+    pub fn page_readers(&self) -> std::collections::BTreeMap<String, String> {
+        self.readers.iter().filter(|(k, _)| k.starts_with("page:")).map(|(k, v)| (k[5..].to_string(), v.clone())).collect()
+    }
+
     pub fn default_stream_decoder(&self) -> &'static str {
         if self.phone { "hardware" } else { "software" }
     }
@@ -1517,6 +1634,8 @@ impl Config {
     /// The Streaming settings within their choices (an unknown value: the default, which is how the
     /// stream worked before them).
     fn normalize_stream(&mut self) {
+        // (the readers too: only the two there are)
+        self.readers.retain(|_, v| v == "system" || v == "paddle");
         if !matches!(self.stream_decoder.as_str(), "software" | "hardware") {
             self.stream_decoder = self.default_stream_decoder().into();
         }
@@ -1908,7 +2027,8 @@ mod profile_tests {
         assert!(c.move_to_new_defaults());
         c.normalize();
         assert_eq!(c.profile, "gta6");
-        assert!(c.cover_look());
+        // (Gamefa: never the look over the game's text)
+        assert!(!c.cover_look());
         assert_eq!((c.interval_ms, c.stable_ms, c.clear_after_ms, c.capture_fps, c.preview_fps, c.picture_4k), (16, 80, 300, 60, 60, false));
         assert_eq!(c.timing(), (16, 80, 300));
         // once: what they choose afterwards stays (moving a Timing slider makes the timing their own)
@@ -1921,7 +2041,7 @@ mod profile_tests {
         // a new install has it all already
         let mut d = Config::default();
         d.normalize();
-        assert!(d.cover_look());
+        assert!(!d.cover_look());
         assert_eq!(d.timing(), (16, 80, 300));
     }
 
@@ -1932,32 +2052,34 @@ mod profile_tests {
         c.gamefa_lite_areas2 = true;
         c.normalize();
         assert!(c.is_builtin(&c.profile));
-        assert!(c.areas.iter().find(|a| a.id == "help").unwrap().enabled);
-        assert!(c.set_shown("area", "help", false));
+        assert!(c.areas.iter().find(|a| a.id == "instructions").unwrap().enabled);
+        assert!(c.set_shown("area", "instructions", false));
         assert!(c.set_shown("page", "weapon_wheel", false));
         // (saving copies the built-in profile in again: the choice stays)
         c.normalize();
-        assert!(!c.areas.iter().find(|a| a.id == "help").unwrap().enabled);
+        assert!(!c.areas.iter().find(|a| a.id == "instructions").unwrap().enabled);
         assert_eq!(c.profile_opts.more.get("weapon_wheel"), Some(&false));
         // the built-in profile itself is unchanged
-        assert!(c.builtins.iter().find(|p| p.id == "gta6").unwrap().areas.iter().find(|a| a.id == "help").unwrap().enabled);
+        assert!(c.builtins.iter().find(|p| p.id == "gta6").unwrap().areas.iter().find(|a| a.id == "instructions").unwrap().enabled);
         assert!(!c.set_shown("colour", "x", true));
     }
 
+
     #[test]
-    fn gta6_help_needs_its_box_after_the_update() {
+    fn gta6_help_area_comes_back_unlisted_after_the_update() {
+        // (a build took the help box's area out, defaults 8: it comes back, not listed with the read areas)
         let mut c = Config::default();
         c.normalize();
         for p in c.builtins.iter_mut() {
-            for a in p.areas.iter_mut() {
-                a.needs_box = false;
-            }
+            p.areas.retain(|a| a.id != "help");
         }
-        c.defaults_version = 1;
+        c.areas.retain(|a| a.id != "help");
+        c.defaults_version = 8;
         assert!(c.move_to_new_defaults());
         let gta6 = c.builtins.iter().find(|p| p.id == "gta6").unwrap();
-        assert!(gta6.areas.iter().find(|a| a.id == "help").unwrap().needs_box);
-        assert!(!gta6.areas.iter().find(|a| a.id == "subtitles").unwrap().needs_box);
+        assert!(gta6.areas.iter().find(|a| a.id == "help").unwrap().unlisted);
+        assert!(c.areas.iter().find(|a| a.id == "help").unwrap().unlisted);
+        assert!(c.areas.iter().find(|a| a.id == "help").unwrap().needs_box);
     }
 
     #[test]
@@ -1969,27 +2091,6 @@ mod profile_tests {
         assert_eq!(clean_crop([f64::NAN, 0.0, 0.5, 0.5]), None);
     }
 
-    #[test]
-    fn gta6_help_reaches_lower_after_the_update() {
-        let mut c = Config::default();
-        c.normalize();
-        let set = |c: &mut Config, h: f64| {
-            for p in c.builtins.iter_mut() {
-                p.areas.iter_mut().filter(|a| a.id == "help").for_each(|a| a.h = h);
-            }
-            c.areas.iter_mut().filter(|a| a.id == "help").for_each(|a| a.h = h);
-        };
-        set(&mut c, 0.20);
-        c.defaults_version = 2;
-        assert!(c.move_to_new_defaults());
-        let gta6 = c.builtins.iter().find(|p| p.id == "gta6").unwrap();
-        assert_eq!(gta6.areas.iter().find(|a| a.id == "help").unwrap().h, 0.30);
-        // a height the player chose stays
-        set(&mut c, 0.25);
-        c.defaults_version = 2;
-        c.move_to_new_defaults();
-        assert_eq!(c.builtins.iter().find(|p| p.id == "gta6").unwrap().areas.iter().find(|a| a.id == "help").unwrap().h, 0.25);
-    }
 
     #[test]
     fn the_old_layout_number_is_not_gta_vis() {
@@ -2244,16 +2345,40 @@ mod profile_tests {
     }
 
     #[test]
-    fn taller_stacks_are_read_unless_switched_off() {
+    fn taller_stacks_are_always_read() {
         let mut c = Config::default();
         let a = c.areas.iter().find(|a| a.id == "subtitles").unwrap().clone();
         assert!(c.tall_stacks());
         let g = stack_grown(&a, c.tall_stacks());
         assert!((g.y + g.h - (a.y + a.h)).abs() < 1e-9, "the same bottom");
         assert!((g.y - (a.y + a.h - STACK_H)).abs() < 1e-9 && g.y < 0.5, "up to thirteen lines above: {}", g.y);
+        // (a profile saved with the old switch off reads them too)
         c.profile_opts.more.insert(TALL.into(), false);
-        let g = stack_grown(&a, c.tall_stacks());
-        assert!((g.y - a.y).abs() < 1e-9 && (g.h - a.h).abs() < 1e-9, "the area as it is");
+        assert!(c.tall_stacks());
+    }
+
+    #[test]
+    fn each_thing_is_read_as_the_player_chose_else_as_the_app_does() {
+        let pc = Config::default();
+        let phone = Config { phone: true, ..Config::default() };
+        for c in [&pc, &phone] {
+            assert!(!c.reader_paddle("area:custom1") && !c.reader_paddle("page:pause"));
+            assert!(c.reader_paddle("area:help") && c.reader_paddle("chat") && c.reader_paddle("bubble"));
+            assert!(c.reader_paddle("page:pause_map") && c.reader_paddle("page:pause_map_box") && c.reader_paddle("page:place_lookup"));
+            assert_eq!(c.reader_paddle("area:instructions"), c.game() == "gta6");
+        }
+        // (the subtitles: the system's reader on the PC, PaddleOCR on a phone)
+        assert!(!pc.reader_paddle("area:subtitles") && phone.reader_paddle("area:subtitles"));
+        // (a phone whose PaddleOCR was switched off keeps it off)
+        let off = Config { phone: true, paddle_pages: false, ..Config::default() };
+        assert!(!off.reader_paddle("chat") && !off.paddle_anywhere());
+        let mut chosen = Config::default();
+        chosen.readers.insert("area:subtitles".into(), "paddle".into());
+        chosen.readers.insert("chat".into(), "system".into());
+        chosen.readers.insert("page:map".into(), "tesseract".into());
+        chosen.normalize();
+        assert!(chosen.reader_paddle("area:subtitles") && !chosen.reader_paddle("chat"));
+        assert!(!chosen.readers.contains_key("page:map"));
     }
 }
 
@@ -2285,6 +2410,9 @@ pub struct GamefaLook {
     pub place: String,
     /// Gamefa (owner 2026-11-27): a box behind the Persian: none, soft, dark, solid; empty: as the profile has it
     pub bg: String,
+    /// Gamefa (the same as Windows 0.1.61; Android 0.5.3, #207 "on the TV a little lower"): moves the Persian up
+    /// (positive) or down (negative), in hundredths of the picture's height, from the place chosen
+    pub shift: i32,
 }
 
 impl GamefaLook {
@@ -2326,6 +2454,10 @@ impl GamefaLook {
             let mut st = a.style.clone().unwrap_or_else(|| style.clone());
             st.bg_color = "#000000".into();
             st.bg_opacity = o;
+            // (a box the player chose in «ظاهر زیرنویس» is drawn)
+            if o > 0.0 {
+                a.background = String::new();
+            }
             if o > 0.0 && st.padding < 6.0 {
                 st.padding = 6.0;
             }
@@ -2340,8 +2472,13 @@ impl GamefaLook {
                 a.out_valign = if top { "top" } else { "middle" }.into();
                 a.out_halign = "center".into();
             }
-            "game" => a.placement = "above_text".into(),
+            "game" => gamefa_above_subtitles(a),
             _ => {}
+        }
+        let k = self.shift.clamp(-20, 40);
+        if k != 0 {
+            a.placement = "custom".into();
+            a.out_y = (a.out_y - k as f64 / 100.0).clamp(0.0, (1.0 - a.out_h).max(0.0));
         }
     }
 }
@@ -2351,9 +2488,30 @@ mod gamefa_look_tests {
     use super::*;
 
     #[test]
+    fn the_subtitles_shift_down_from_the_games_place() {
+        let mut a = Area::default();
+        GamefaLook { place: "game".into(), shift: -5, ..Default::default() }.apply(&mut a, &Style::default());
+        assert_eq!(a.placement, "custom");
+        assert!((a.out_y - 0.62).abs() < 1e-9, "{}", a.out_y);
+        let mut b = Area::default();
+        GamefaLook { place: "game".into(), shift: -90, ..Default::default() }.apply(&mut b, &Style::default());
+        assert!((b.out_y - 0.77).abs() < 1e-9, "at most 20 down: {}", b.out_y);
+    }
+
+    #[test]
+    fn the_subtitles_have_no_box_and_never_cover_the_game() {
+        let mut c = Config::default();
+        c.shown.entry("gta6".into()).or_default().pages.insert("translation_cover".into(), true);
+        c.normalize();
+        assert!(!c.cover_look());
+        let a = c.areas.iter().find(|a| a.id == "subtitles").expect("subtitles");
+        assert_eq!((a.background.as_str(), a.placement.as_str(), a.out_y + a.out_h < 0.78), ("none", "custom", true));
+    }
+
+    #[test]
     fn a_look_goes_on_the_subtitles_of_a_built_in_profile() {
         let mut c = Config::default();
-        c.gamefa_look = Some(GamefaLook { size: "l".into(), font: "lalezar".into(), color: "#FFD25A".into(), place: "top".into(), bg: "solid".into() });
+        c.gamefa_look = Some(GamefaLook { size: "l".into(), font: "lalezar".into(), color: "#FFD25A".into(), place: "top".into(), bg: "solid".into(), shift: 0 });
         c.normalize();
         let a = c.areas.iter().find(|a| a.id == "subtitles").expect("subtitles");
         assert_eq!(a.font_scale, 1.2);
@@ -2363,6 +2521,6 @@ mod gamefa_look_tests {
         assert_eq!(a.style.as_ref().unwrap().bg_opacity, 0.9);
         c.gamefa_look.as_mut().unwrap().place = "game".into();
         c.normalize();
-        assert_eq!(c.areas.iter().find(|a| a.id == "subtitles").unwrap().placement, "above_text");
+        assert_eq!(c.areas.iter().find(|a| a.id == "subtitles").unwrap().placement, "custom");
     }
 }

@@ -38,6 +38,16 @@ class About(private val act: Activity, private val k: Kit) {
         gravity = Gravity.CENTER_HORIZONTAL
         setPadding(k.dp(20), k.dp(28), k.dp(20), k.dp(40))
     }
+    // 0.5.15 (owner 2026-12-06: "«درباره برنامه» in three tabs: the information, the support with its history, the rest"):
+    // [body] the first (version, subscription, update), these two the others; GuidePanel shows one at a time
+    private fun col() = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutDirection = View.LAYOUT_DIRECTION_RTL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(k.dp(20), k.dp(20), k.dp(20), k.dp(40))
+    }
+    val supportCol = col()
+    val moreCol = col()
     private val status = k.text("", k.base - 0.5f, k.text).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.3f) }
     private val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 100
@@ -138,7 +148,7 @@ class About(private val act: Activity, private val k: Kit) {
             "سایت" to "gamefa.com",
             "ترجمه" to "هر جمله یک بار با هوش مصنوعی ترجمه و برای همه ذخیره می‌شود",
             "روی گوشی" to "${app.vitranslator.phone.run.Offline.size} جملهٔ ترجمه‌شده (بدون اینترنت و فوری)",
-            "حافظه" to "${app.vitranslator.phone.run.Storage.used(act) / 1048576} از ${app.vitranslator.phone.run.Storage.BUDGET / 1048576} مگابایت (جدا از خود برنامه)",
+            "حافظه" to "${app.vitranslator.phone.run.Storage.used(act) / 1048576} از ${app.vitranslator.phone.run.Storage.budgetMb(act)} مگابایت (جدا از خود برنامه)",
         )
 
         body.addView(k.h3("اشتراک").apply { gravity = Gravity.CENTER })
@@ -171,8 +181,8 @@ class About(private val act: Activity, private val k: Kit) {
 
         // owner 2026-11-21: players write their problem to support (it reaches the owner on Telegram too);
         // 2026-11-23 (owner: "support under the update, above what's new")
-        body.addView(k.h3("پیام به پشتیبانی").apply { gravity = Gravity.CENTER })
-        body.addView(k.muted("مشکل، خطا یا پیشنهادتان را دقیق بنویسید (چه کردید و چه پیامی آمد). جواب را در پیام‌های گیمفا می‌گیرید.", small = true).apply {
+        supportCol.addView(k.h3("پیام به پشتیبانی").apply { gravity = Gravity.CENTER })
+        supportCol.addView(k.muted("مشکل، خطا یا پیشنهادتان را دقیق بنویسید (چه کردید و چه پیامی آمد). جواب را در پیام‌های گیمفا می‌گیرید.", small = true).apply {
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.3f)
         })
@@ -188,9 +198,9 @@ class About(private val act: Activity, private val k: Kit) {
             setPadding(k.dp(14), k.dp(12), k.dp(14), k.dp(12))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
         }
-        body.addView(supportText)
+        supportCol.addView(supportText)
         val supportMsg = k.text("", k.base - 1f, k.text, k.bold).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(8), 0, 0) }
-        body.addView(k.button("ارسال به پشتیبانی", primary = true) {
+        supportCol.addView(k.button("ارسال به پشتیبانی", primary = true) {
             val m = supportText.text.toString().trim()
             if (m.length < 5) {
                 supportMsg.text = "اول مشکلتان را بنویسید (چند کلمه)."
@@ -204,11 +214,12 @@ class About(private val act: Activity, private val k: Kit) {
                 } else {
                     supportMsg.text = "ارسال نشد؛ اینترنت را بررسی کنید و دوباره بزنید."
                 }
+                Reports.sentDialog(act, id)
             }
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) } })
-        body.addView(supportMsg)
+        supportCol.addView(supportMsg)
         // owner 2026-11-23 ("under «send to support» the history of the answers gamefa gave them"): every answer in a window
-        body.addView(TextView(act).apply {
+        supportCol.addView(TextView(act).apply {
             text = "تاریخچهٔ جواب‌های پشتیبانی"
             textSize = 14f
             setTextColor(k.text)
@@ -220,7 +231,57 @@ class About(private val act: Activity, private val k: Kit) {
         })
 
 
-        body.addView(TextView(act).apply {
+        // G3 (testgamefa only): its talk with the test server (gtr-test) instead of app.gamefa.com
+        if (BuildConfig.TEST_APP && BuildConfig.TEST_GTR.isNotEmpty()) moreCol.addView(TextView(act).apply {
+            fun label() = "سرور تست: " + (if (app.vitranslator.phone.Gtr.test != null) "روشن" else "خاموش") + " (فقط نسخهٔ آزمایشی)"
+            text = label()
+            textSize = 14f
+            setTextColor(k.text)
+            gravity = Gravity.CENTER
+            background = k.round(k.panel, 14, k.line, 1)
+            setPadding(k.dp(16), k.dp(10), k.dp(16), k.dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
+            setOnClickListener {
+                val on = app.vitranslator.phone.Gtr.test == null
+                act.getSharedPreferences("gamefa", 0).edit().putBoolean("test_server", on).apply()
+                app.vitranslator.phone.Gtr.useTest(on)
+                text = label()
+            }
+        })
+        // 0.5.3 (owner 2026-12-05): how much the app may keep (site pages, dub voices), 100 MB to 1 GB
+        moreCol.addView(TextView(act).apply {
+            fun label() = "اندازهٔ حافظهٔ موقت: " + mbText(app.vitranslator.phone.run.Storage.budgetMb(act)) + " ›"
+            text = label()
+            textSize = 14f
+            setTextColor(k.text)
+            gravity = Gravity.CENTER
+            background = k.round(k.panel, 14, k.line, 1)
+            setPadding(k.dp(16), k.dp(10), k.dp(16), k.dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
+            setOnClickListener {
+                val btn = this
+                val list = app.vitranslator.phone.run.Storage.CHOICES
+                val now = list.indexOf(app.vitranslator.phone.run.Storage.budgetMb(act))
+                android.app.AlertDialog.Builder(act)
+                    .setTitle("اندازهٔ حافظهٔ موقت")
+                    .setSingleChoiceItems(list.map { mbText(it) + if (it == app.vitranslator.phone.run.Storage.DEFAULT_MB) " (پیش‌فرض)" else "" }.toTypedArray(), now) { d, w ->
+                        app.vitranslator.phone.run.Storage.setBudgetMb(act, list[w])
+                        btn.text = label()
+                        d.dismiss()
+                        // (smaller: emptied down to it now)
+                        Thread { app.vitranslator.phone.run.Storage.trim(act.applicationContext) }.start()
+                    }
+                    .setMessage(null)
+                    .setNegativeButton("انصراف", null)
+                    .show()
+            }
+        })
+        moreCol.addView(k.muted("صفحه‌های ذخیره‌شدهٔ سایت و صداهای دوبله تا این اندازه روی گوشی می‌مانند (بیشتر: دوبله و صفحه‌ها سریع‌تر و اینترنت کمتر). بستهٔ ترجمهٔ آفلاین و نقشه‌های دانلودشده جدا حساب می‌شوند.", small = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, k.dp(6), 0, 0)
+        })
+
+        moreCol.addView(TextView(act).apply {
             text = "پاک کردن حافظهٔ موقت"
             textSize = 14f
             setTextColor(k.text)
@@ -246,7 +307,7 @@ class About(private val act: Activity, private val k: Kit) {
 
         // owner 2026-11-25: the report-only button is gone; a support message carries the same report with the player's words
         // owner 2026-11-21: an exit button (and the account's log-out, here too)
-        body.addView(k.button("خروج از برنامه") {
+        moreCol.addView(k.button("خروج از برنامه") {
             android.app.AlertDialog.Builder(act)
                 .setTitle("خروج از برنامه؟")
                 .setMessage("ترجمه و دوبله (اگر روشن است) قطع می‌شود و برنامه کامل بسته می‌شود. حساب شما وارد می‌ماند.")
@@ -254,11 +315,12 @@ class About(private val act: Activity, private val k: Kit) {
                 .setPositiveButton("خروج") { _, _ ->
                     app.vitranslator.phone.run.TranslateService.stop(act)
                     act.finishAndRemoveTask()
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 600)
+                    // (0.5.3, K4: after the WebViews closed with the activity, not 0.6 s in, while they were still running)
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 2500)
                 }
                 .show()
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(24) } })
-        body.addView(k.button("خروج از حساب گیمفا", danger = true) {
+        moreCol.addView(k.button("خروج از حساب گیمفا", danger = true) {
             android.app.AlertDialog.Builder(act)
                 .setTitle("خروج از حساب؟")
                 .setMessage("از حساب گیمفا در این گوشی خارج می‌شوید و برای استفاده دوباره باید وارد شوید.")
@@ -270,14 +332,14 @@ class About(private val act: Activity, private val k: Kit) {
                 .show()
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) } })
 
-        body.addView(k.text("وبسایت گیمفا", k.base, Shell.RED, k.bold).apply {
+        moreCol.addView(k.text("وبسایت گیمفا", k.base, Shell.RED, k.bold).apply {
             gravity = Gravity.CENTER
             setPadding(0, k.dp(24), 0, k.dp(4))
             setOnClickListener { open(Gamefa.SITE) }
         })
         // owner 2026-11-24: "no VI Translator name anywhere, Gamefa's own app": the open-source credits (the licence's notice)
         // only behind «مجوزهای متن‌باز»
-        body.addView(k.muted("PlayStation و PS Remote Play نشان‌های سونی هستند؛ این برنامه ساختهٔ سونی یا راک‌استار نیست. مجوزهای متن‌باز", small = true).apply {
+        moreCol.addView(k.muted("PlayStation و PS Remote Play نشان‌های سونی هستند؛ این برنامه ساختهٔ سونی یا راک‌استار نیست. مجوزهای متن‌باز", small = true).apply {
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.3f)
             setPadding(0, k.dp(10), 0, 0)
@@ -772,4 +834,6 @@ class About(private val act: Activity, private val k: Kit) {
 
         fun autoOn(ctx: android.content.Context) = ctx.getSharedPreferences("gamefa", 0).getBoolean("auto_update", true)
     }
+
+    private fun mbText(mb: Int) = if (mb >= 1000) "۱ گیگابایت" else String.format(java.util.Locale("fa"), "%d مگابایت", mb)
 }

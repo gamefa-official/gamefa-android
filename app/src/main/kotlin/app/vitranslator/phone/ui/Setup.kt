@@ -34,6 +34,16 @@ object Setup {
     fun batteryFree(ctx: Context) = ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) ?: true
     fun paired(ctx: Context) = Ps5.saved(ctx) != null
 
+    /** 0.4.98 (owner 2026-12-04, realme: the battery settings page has only «allow in background», and the check stays
+     *  red): the system's own window that takes Gamefa out of the battery optimisation; the settings list if it cannot */
+    fun batteryAsk(a: Activity) {
+        try {
+            a.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + a.packageName)))
+        } catch (e: Exception) {
+            settings(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)(a)
+        }
+    }
+
     private fun settings(action: String): (Activity) -> Unit = { a ->
         try {
             a.startActivity(Intent(action))
@@ -58,8 +68,8 @@ object Setup {
         Check(
             batteryFree(ctx), false,
             "صرفه‌جویی باتری برای Gamefa خاموش است",
-            "صرفه‌جویی باتری ممکن است وسط بازی ترجمه را قطع کند. در صفحه‌ای که باز می‌شود Gamefa را پیدا کنید و «بدون محدودیت» یا «Don't optimize» را بزنید.",
-            "تنظیمات باتری", settings(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            "صرفه‌جویی باتری ممکن است وسط بازی ترجمه را قطع کند. دکمه را بزنید و در پنجره‌ای که می‌آید «اجازه دادن» (Allow) را بزنید. (در بعضی گوشی‌ها مثل ریلمی و اوپو «مجاز کردن در پس‌زمینه» به‌تنهایی کافی نیست.)",
+            "خاموش کردن صرفه‌جویی", { a -> batteryAsk(a) },
         ),
         Check(
             paired(ctx), true,
@@ -110,6 +120,11 @@ object Setup {
         ).let { numbered(it) }
         val first = when {
             "80108b12" in d -> listOf("Remote Play برای حسابی که با آن Pair Device زده‌اید روشن نیست. در PS5: Settings › System › Remote Play › Enable Remote Play را روشن کنید و کلید کنار «حساب دوم» (همان حسابی که آیدی‌اش را در برنامه نوشته‌اید) را هم روشن کنید. هر حساب روی PS5 کلید جدای خودش را دارد.")
+            // (owner 2026-12-04, support #189 #192 #202 #208 #211 #214: «دسته قطع میشه», "Server shutting down")
+            "shutting down" in d -> listOf(
+                "برنامه باید با «حساب دوم» به PS5 وصل باشد، نه حسابی که با آن بازی می‌کنید؛ وگرنه PS5 کنترل بازی را از دستهٔ شما می‌گیرد و دسته خاموش می‌شود. در «منبع» «قطع اتصال» را بزنید، در PS5 با «حساب دوم» وارد شوید، Settings › System › Remote Play › Pair Device را بزنید و کد تازه را بنویسید؛ بعد دوباره با حساب خودتان وارد بازی شوید.",
+                "اول دستهٔ PS5 را روشن کنید و وارد بازی شوید، بعد «شروع ترجمه» را بزنید. روشن کردن دسته بعد از وصل شدن برنامه، ریموت پلی را قطع می‌کند.",
+            )
             "in use" in d || "80108b10" in d || "already" in d -> listOf("ریموت پلی PS5 دست برنامهٔ دیگری است. برنامهٔ PS Remote Play سونی (روی گوشی، تبلت یا کامپیوتر)، PlayStation Portal یا گوشی دیگری که Gamefa رویش باز است را کامل ببندید.")
             "version" in d -> listOf("نرم‌افزار PS5 را به‌روز کنید: Settings › System › System Software › System Software Update.")
             "regist" in d || "psn" in d -> listOf(
@@ -161,6 +176,7 @@ object Setup {
             "pin" in d || "passcode" in d -> "PS5 رمز ورود حساب را خواست؛ همان رمز ۴ رقمی حساب روی PS5 را بزنید."
             "refused" in d ->
                 "PS5 اتصال را قبول نکرد. مطمئن شوید Remote Play در PS5 روشن است (Settings › System › Remote Play). اگر PS5 را تازه روشن کرده‌اید یک دقیقه صبر کنید."
+            "shutting down" in d -> "PS5 با «شروع ترجمه» دستهٔ شما را خاموش کرد و اتصال را بست. یعنی برنامه با همان حسابی وصل شده که با آن بازی می‌کنید (یا دسته بعد از وصل شدن روشن شد). در «منبع» «قطع اتصال» را بزنید، در PS5 با «حساب دوم» (نه حساب بازی) وارد شوید و Pair Device را دوباره بزنید. بعد اول دسته را روشن کنید و وارد بازی شوید، بعد «شروع ترجمه»."
             "remote disconnected" in d || "shutdown" in d || "disconnect" in d ->
                 "PS5 اتصال را قطع کرد (خاموش شد، به حالت استراحت رفت یا کس دیگری با ریموت پلی وصل شد). دوباره «شروع ترجمه» را بزنید."
             "timeout" in d || "unreachable" in d || "host is down" in d || "network" in d || "connect" in d || "socket" in d ->

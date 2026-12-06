@@ -94,7 +94,8 @@ object SubStyle {
     private fun nameColorFor(ctx: Context, raw: String): Int =
         if (get(ctx, "name_color", "each") == "each") speakerColor(raw) else nameColor(ctx)
     fun nameScale(ctx: Context): Float = pick(NAME_SIZES, get(ctx, "name_size", "m"))
-    fun tips(ctx: Context) = on(ctx, "show_tips")
+    /** 0.5.13: always: a tip read (its area on, in «بازی») is shown; the old «راهنماهای بازی» switch here is gone */
+    @Suppress("UNUSED_PARAMETER") fun tips(ctx: Context) = true
     fun before(ctx: Context) = on(ctx, "show_before")
 
     private val faces = HashMap<String, Typeface?>()

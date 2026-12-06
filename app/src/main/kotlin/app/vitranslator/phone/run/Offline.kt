@@ -70,7 +70,43 @@ object Offline {
     private lateinit var file: File
 
     /** how many translations are on the phone (for the screens) */
-    val size get() = lines.size + loose.size
+    val size get() = lines.size + gtrLines + viLines
+
+    /**
+     * 0.5.0 (crashes 2026-12-05: OutOfMemory at every start on 256 MB phones, Offline.sync/load): gtr's own pack grew to
+     * ~323,000 lines (51 MB of JSON); read whole, as a String and a JSONObject, it took more than the app may have. Its
+     * lines now go, read piece by piece, into a database on the phone (each Persian sealed, as the whole pack's); only the
+     * small lists (voices) stay in memory, and [lines] keeps just the lines answered since.
+     */
+    private var gdb: android.database.sqlite.SQLiteDatabase? = null
+    @Volatile
+    private var gtrLines = 0
+    private fun gtrFile(ctx: Context) = File(ctx.noBackupFilesDir, "pack-gtr-gta6.db")
+
+    private fun openGtr(ctx: Context) {
+        try {
+            val f = gtrFile(ctx)
+            if (!f.exists()) return
+            val d = android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
+            gtrLines = d.compileStatement("SELECT COUNT(*) FROM t").simpleQueryForLong().toInt()
+            gdb?.takeIf { it !== d }?.close()
+            gdb = d
+        } catch (e: Exception) {
+            Log.w(TAG, "openGtr", e)
+        }
+    }
+
+    private fun fromGtr(k: String): String? {
+        val d = gdb ?: return null
+        return try {
+            d.rawQuery("SELECT fa FROM t WHERE k=?", arrayOf(k)).use { c -> if (c.moveToFirst()) appCtx?.let { Vault.openText(it, c.getBlob(0)) } else null }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** a line's Persian from gtr: answered since, or in its pack */
+    private fun line(k: String): String? = lines[k] ?: fromGtr(k)
 
     /**
      * 0.4.59 (owner 2026-11-23: VI Translator said yes, "so we have a whole offline version"): VI Translator's Persian
@@ -78,10 +114,44 @@ object Offline {
      * digits and apostrophes, buttons {n}: [looseKey], as gtr's loose_key and Gamefa PC's key_of). Downloaded once (it
      * hardly changes: an unchanged one is a 304) and kept in pack-vi-gta6-fa.json; asked only when gtr's own has nothing.
      */
-    private val loose = ConcurrentHashMap<String, String>()
     @Volatile
     private var viVersion = ""
     private lateinit var viFile: File
+
+    /**
+     * 0.5.6 (owner 2026-12-05, 32-bit Poco C31 and other weak phones: "what keeps it from crashing"): VI Translator's
+     * pack was read whole into memory (the file, its text, a JSONObject and a map of 77,846 lines at once), the way
+     * gtr's pack crashed 0.4.99. It goes now, piece by piece, into its own database on the phone (each Persian sealed).
+     */
+    @Volatile
+    private var vdb: android.database.sqlite.SQLiteDatabase? = null
+    @Volatile
+    private var viLines = 0
+    private fun viDbFile(ctx: Context) = File(ctx.noBackupFilesDir, "pack-vi-gta6.db")
+
+    private fun openVi(ctx: Context) {
+        try {
+            val f = viDbFile(ctx)
+            if (!f.exists()) return
+            val d = android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
+            viLines = d.compileStatement("SELECT COUNT(*) FROM t").simpleQueryForLong().toInt()
+            viVersion = d.compileStatement("SELECT v FROM m LIMIT 1").simpleQueryForString() ?: ""
+            vdb?.takeIf { it !== d }?.close()
+            vdb = d
+        } catch (e: Exception) {
+            Log.w(TAG, "openVi", e)
+            dropDb(viDbFile(ctx))
+        }
+    }
+
+    private fun fromViDb(k: String): String? {
+        val d = vdb ?: return null
+        return try {
+            d.rawQuery("SELECT fa FROM t WHERE k=?", arrayOf(k)).use { c -> if (c.moveToFirst()) appCtx?.let { Vault.openText(it, c.getBlob(0)) } else null }
+        } catch (e: Exception) {
+            null
+        }
+    }
 
     fun start(ctx: Context) {
         if (started) return
@@ -109,20 +179,10 @@ object Offline {
     }
 
     private fun loadVi() {
-        try {
-            if (!viFile.exists()) return
-            val text = appCtx?.let { Vault.openText(it, viFile.readBytes()) }
-            if (text == null) {
-                viFile.delete()
-                return
-            }
-            val j = JSONObject(text)
-            viVersion = j.optString("version")
-            val a = j.optJSONArray("lines") ?: return
-            for (i in 0 until a.length()) a.optJSONArray(i)?.let { p -> loose[p.getString(0)] = p.getString(1) }
-        } catch (e: Exception) {
-            Log.w(TAG, "loadVi", e)
-        }
+        // (0.5.6: the whole-file pack of the versions before is not read - that is what crashed - but dropped; the
+        // next check fetches it into the database)
+        if (viFile.exists()) viFile.delete()
+        appCtx?.let { openVi(it) }
     }
 
     private fun syncVi(token: String) {
@@ -135,14 +195,58 @@ object Offline {
             if (viVersion.isNotEmpty()) c.setRequestProperty("If-None-Match", "\"$viVersion\"")
             if (c.responseCode == 409) appCtx?.let { DevKey.forget(it) }
             if (c.responseCode != 200) return
-            // (0.4.93, OutOfMemory on 192 MB phones: the bytes sealed to the file first, then read; no copies kept)
-            val raw = DevKey.body(c).use { it.readBytes() }
-            val text = String(raw, Charsets.UTF_8)
-            val j = JSONObject(text)
-            val a = j.optJSONArray("lines") ?: return
-            for (i in 0 until a.length()) a.optJSONArray(i)?.let { p -> loose[p.getString(0)] = p.getString(1) }
-            viVersion = j.optString("version")
-            appCtx?.let { ctx -> File(viFile.path + ".part").let { f -> if (Vault.sealTo(ctx, raw, f)) f.renameTo(viFile) } }
+            // (0.5.6: read piece by piece straight into a new database beside the old, then swapped; never whole in memory)
+            val ctx = appCtx ?: return
+            val part = File(viDbFile(ctx).path + ".part")
+            dropDb(part)
+            val d = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(part, null)
+            var newVersion = ""
+            var n = 0
+            try {
+                d.execSQL("CREATE TABLE t (k TEXT PRIMARY KEY, fa BLOB NOT NULL)")
+                d.execSQL("CREATE TABLE m (v TEXT NOT NULL)")
+                val ins = d.compileStatement("INSERT OR REPLACE INTO t(k, fa) VALUES(?, ?)")
+                d.beginTransaction()
+                val r = android.util.JsonReader(java.io.InputStreamReader(DevKey.body(c), Charsets.UTF_8))
+                r.beginObject()
+                while (r.hasNext()) {
+                    when (r.nextName()) {
+                        "version" -> newVersion = r.nextString()
+                        "lines" -> {
+                            r.beginArray()
+                            while (r.hasNext()) {
+                                r.beginArray()
+                                val k = r.nextString()
+                                val fa = r.nextString()
+                                while (r.hasNext()) r.skipValue()
+                                r.endArray()
+                                ins.bindString(1, k)
+                                ins.bindBlob(2, Vault.sealText(ctx, fa) ?: throw IllegalStateException("no key"))
+                                ins.executeInsert()
+                                n++
+                            }
+                            r.endArray()
+                        }
+                        else -> r.skipValue()
+                    }
+                }
+                r.endObject()
+                d.execSQL("INSERT INTO m(v) VALUES(?)", arrayOf(newVersion))
+                d.setTransactionSuccessful()
+            } finally {
+                try { d.endTransaction() } catch (_: Exception) {}
+                d.close()
+            }
+            if (n == 0) {
+                dropDb(part)
+                return
+            }
+            val f = viDbFile(ctx)
+            vdb?.close()
+            vdb = null
+            dropDb(f)
+            if (!part.renameTo(f)) return
+            openVi(ctx)
         } finally {
             c.disconnect()
         }
@@ -226,6 +330,10 @@ object Offline {
         for ((old, now) in listOf(File(ctx.filesDir, "pack-gta6-fa.json") to file, File(ctx.filesDir, "pack-vi-gta6-fa.json") to viFile)) {
             File(old.path + ".part").delete()
             if (!old.exists()) continue
+            if (now === file) {
+                old.delete()
+                continue
+            }
             try {
                 if (!now.exists()) Vault.sealText(ctx, old.readText())?.let { b -> File(now.path + ".part").apply { writeBytes(b) }.renameTo(now) }
             } catch (e: Exception) {
@@ -329,8 +437,16 @@ object Offline {
     fun needMb(ctx: Context): Int = if (fullFile(ctx).exists()) 200 else 100
 
     /** The whole pack downloaded into the phone's database (again when it changed); [progress] gets the lines so far. */
-    fun downloadFull(ctx: Context, progress: (Int) -> Unit, done: (Boolean) -> Unit) {
+    /** 0.4.99 (owner 2026-12-04): the reason the last whole-pack download was refused ("" none), for «منبع ترجمه» */
+    @Volatile var fullRefused = ""
+
+    fun downloadFull(ctx: Context, progress: (Int) -> Unit, done: (Boolean) -> Unit) = downloadFull(ctx, false, progress, done)
+
+    /** [again]: 0.4.99 (owner 2026-12-04: "a «دریافت مجدد» for whoever's pack has a problem"): the whole pack once more,
+     * whatever this phone has (no ?have=, no If-None-Match); the old one stays until the new one is all here. */
+    fun downloadFull(ctx: Context, again: Boolean, progress: (Int) -> Unit, done: (Boolean) -> Unit) {
         if (fullBusy) return
+        fullRefused = ""
         fullBusy = true
         pool.execute {
             var ok = false
@@ -339,15 +455,26 @@ object Offline {
                 val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
                 val sp = ctx.getSharedPreferences("gamefa", 0)
                 // (0.4.95: a database with no near index is downloaded again, once, to have it)
-                val ver0 = if (fullFile(ctx).exists() && nearReady) sp.getString("full_version", "") ?: "" else ""
-                val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&fmt=en&part=vi&all=1&key=" + token + have(ver0) + DevKey.param(ctx, token)).openConnection() as HttpURLConnection
+                val ver0 = if (!again && fullFile(ctx).exists() && nearReady) sp.getString("full_version", "") ?: "" else ""
+                if (again) DevKey.retryNow(ctx)
+                val devParam = DevKey.param(ctx, token)
+                val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&fmt=en&part=vi&all=1&key=" + token + have(ver0) + devParam).openConnection() as HttpURLConnection
                 try {
                     c.connectTimeout = 15000
                     c.readTimeout = 180000
                     val ver = sp.getString("full_version", "") ?: ""
-                    if (ver.isNotEmpty() && fullFile(ctx).exists() && nearReady) c.setRequestProperty("If-None-Match", "\"$ver\"")
+                    if (!again && ver.isNotEmpty() && fullFile(ctx).exists() && nearReady) c.setRequestProperty("If-None-Match", "\"$ver\"")
                     when (c.responseCode) {
                         304 -> ok = true
+                        // (0.4.99: the server's own reason, e.g. too many downloads this week, instead of nothing)
+                        429, 403, 426 -> {
+                            fullRefused = (try {
+                                org.json.JSONObject((c.errorStream ?: c.inputStream).bufferedReader().readText()).optString("error")
+                            } catch (_: Exception) { "" }).ifEmpty { "سرور گیمفا الان بستهٔ کامل را نداد؛ کمی بعد دوباره امتحان کنید یا به پشتیبانی پیام بدهید." }
+                            // (0.5.12: this phone isn't registered yet (the server didn't answer): not "update the app", which it is)
+                            if (devParam.isEmpty() && c.responseCode == 426) fullRefused = "ثبت این گوشی برای بستهٔ آفلاین هنوز انجام نشده (سرور گیمفا جواب نداد). برنامه به‌روز است؛ ۱۰ دقیقهٔ دیگر «دریافت دوبارهٔ بستهٔ ترجمهٔ آفلاین» را بزنید. تا آن موقع ترجمهٔ آنلاین کار می‌کند."
+                            say(ctx, fullRefused)
+                        }
                         // (gtr no longer knows this phone's key: registered again at the next try)
                         409 -> DevKey.forget(ctx)
                         200 -> if (freeMb(ctx) < needMb(ctx)) {
@@ -522,20 +649,26 @@ object Offline {
 
     /** VI Translator's Persian for a line gtr's pack has not got (a speaker's name kept in front, as gtr does), or null. */
     private fun fromVi(t: String): String? {
-        if (loose.isEmpty() && db == null) return null
+        if (vdb == null && db == null) return null
         val k = looseKey(t)
-        (loose[k] ?: fromFull(k))?.let { return it }
+        (fromViDb(k) ?: fromFull(k))?.let { return it }
         val m = namePrefix.find(t) ?: return null
         val k2 = looseKey(m.groupValues[2])
-        return (loose[k2] ?: fromFull(k2))?.let { m.groupValues[1] + " " + it }
+        return (fromViDb(k2) ?: fromFull(k2))?.let { m.groupValues[1] + " " + it }
     }
 
     private fun load() {
         appCtx?.let { secureOld(it) }
         loadVi()
         appCtx?.let { openFull(it) }
+        appCtx?.let { openGtr(it) }
         try {
             if (!file.exists()) return
+            // (before 0.5.0 the file was the whole pack, lines and all: dropped, fetched again into the database)
+            if (gdb == null || file.length() > 30L * 1048576) {
+                file.delete()
+                return
+            }
             val text = appCtx?.let { Vault.openText(it, file.readBytes()) }
             if (text == null) {
                 file.delete()
@@ -543,8 +676,6 @@ object Offline {
             }
             val j = JSONObject(text)
             version = j.optString("version")
-            val m = j.optJSONObject("lines") ?: return
-            for (k in m.keys()) lines[k] = m.getString(k)
             j.optJSONArray("audio")?.let { a -> for (i in 0 until a.length()) audio.add(a.getString(i)) }
             j.optJSONObject("voiced")?.let { v -> for (x in v.keys()) voiced[x] = v.getString(x) }
             j.optJSONObject("audio_rev")?.let { v -> for (x in v.keys()) revs[x] = v.optInt(x) }
@@ -575,34 +706,93 @@ object Offline {
             if (version.isNotEmpty()) c.setRequestProperty("If-None-Match", "\"$version\"")
             if (c.responseCode == 409) DevKey.forget(ctx)
             if (c.responseCode != 200) return
-            // (0.4.93, #54: OutOfMemory on 192 MB phones here, every start: the pack's bytes once, sealed straight to the file)
-            val raw = DevKey.body(c).use { it.readBytes() }
-            val j = JSONObject(String(raw, Charsets.UTF_8))
-            val m = j.optJSONObject("lines") ?: return
-            for (k in m.keys()) lines[k] = m.getString(k)
+            // (0.5.0: read piece by piece, the lines straight into a new database beside the old, then swapped)
+            val part = File(gtrFile(ctx).path + ".part")
+            dropDb(part)
+            val d = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(part, null)
+            var rev = 1
+            var newVersion = ""
+            val newAudio = ArrayList<String>()
+            val newVoiced = HashMap<String, String>()
+            val newRevs = HashMap<String, Int>()
+            var n = 0
+            try {
+                d.execSQL("CREATE TABLE t (k TEXT PRIMARY KEY, fa BLOB NOT NULL)")
+                val ins = d.compileStatement("INSERT OR REPLACE INTO t(k, fa) VALUES(?, ?)")
+                d.beginTransaction()
+                val r = android.util.JsonReader(java.io.InputStreamReader(DevKey.body(c), Charsets.UTF_8))
+                r.beginObject()
+                while (r.hasNext()) {
+                    when (r.nextName()) {
+                        "version" -> newVersion = r.nextString()
+                        "voice_rev" -> rev = r.nextInt()
+                        "lines" -> {
+                            r.beginObject()
+                            while (r.hasNext()) {
+                                val k = r.nextName()
+                                val fa = r.nextString()
+                                ins.bindString(1, k)
+                                ins.bindBlob(2, Vault.sealText(ctx, fa) ?: throw IllegalStateException("no key"))
+                                ins.executeInsert()
+                                n++
+                            }
+                            r.endObject()
+                        }
+                        "audio" -> {
+                            r.beginArray()
+                            while (r.hasNext()) newAudio.add(r.nextString())
+                            r.endArray()
+                        }
+                        "voiced" -> {
+                            r.beginObject()
+                            while (r.hasNext()) newVoiced[r.nextName()] = r.nextString()
+                            r.endObject()
+                        }
+                        "audio_rev" -> {
+                            r.beginObject()
+                            while (r.hasNext()) newRevs[r.nextName()] = r.nextInt()
+                            r.endObject()
+                        }
+                        else -> r.skipValue()
+                    }
+                }
+                r.endObject()
+                d.setTransactionSuccessful()
+            } finally {
+                try { d.endTransaction() } catch (_: Exception) {}
+                d.close()
+            }
+            if (n == 0) {
+                dropDb(part)
+                return
+            }
+            val f = gtrFile(ctx)
+            gdb?.close()
+            gdb = null
+            dropDb(f)
+            if (!part.renameTo(f)) return
+            openGtr(ctx)
             // gtr 0.13.0 (owner 2026-11-22: Jason's voice changed, "the old ones gone"): when the server remakes
             // voices its voice_rev goes up, and the voices kept on the phone are dropped (fetched again new)
-            val rev = j.optInt("voice_rev", 1)
             voiceRev = rev
-            val sp = ctx.getSharedPreferences("gamefa", 0)
             if (sp.getInt("voice_rev", 1) != rev) {
                 audioDir.listFiles()?.forEach { it.delete() }
                 audio.clear()
                 sp.edit().putInt("voice_rev", rev).apply()
             }
-            j.optJSONArray("audio")?.let { a -> for (i in 0 until a.length()) audio.add(a.getString(i)) }
-            j.optJSONObject("voiced")?.let { v -> for (x in v.keys()) voiced[x] = v.getString(x) }
-            j.optJSONObject("audio_rev")?.let { v ->
-                for (x in v.keys()) {
-                    val r = v.optInt(x)
-                    if (revs[x] != r) {
-                        File(audioDir, "$x.m4a").delete()
-                        revs[x] = r
-                    }
+            audio.addAll(newAudio)
+            voiced.putAll(newVoiced)
+            for ((x, rv) in newRevs) {
+                if (revs[x] != rv) {
+                    File(audioDir, "$x.m4a").delete()
+                    revs[x] = rv
                 }
             }
-            version = j.optString("version")
-            appCtx?.let { ctx -> File(file.path + ".part").let { f -> if (Vault.sealTo(ctx, raw, f)) f.renameTo(file) } }
+            version = newVersion
+            // (the small lists and the version kept apart, sealed: the lines are in the database)
+            val meta = JSONObject().put("version", newVersion).put("audio", org.json.JSONArray(newAudio))
+                .put("voiced", JSONObject(newVoiced as Map<*, *>)).put("audio_rev", JSONObject(newRevs as Map<*, *>))
+            File(file.path + ".part").let { pf -> if (Vault.sealTo(ctx, meta.toString().toByteArray(Charsets.UTF_8), pf)) pf.renameTo(file) }
         } finally {
             c.disconnect()
         }
@@ -785,11 +975,14 @@ object Offline {
                 if (n < 0) break
                 got += n
             }
+            val t0 = System.currentTimeMillis()
             val (code, out) = try {
                 answer(String(body))
             } catch (e: Exception) {
                 500 to JSONObject().put("error", e.message ?: "error").toString()
             }
+            // (0.4.98: a slow answer in all - this app's own part included - for the support report)
+            if (System.currentTimeMillis() - t0 > 3000) noteAsk(t0, "whole answer slow, HTTP $code")
             val bytes = out.toByteArray()
             val w = sock.getOutputStream()
             w.write(("HTTP/1.1 $code OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray())
@@ -854,6 +1047,14 @@ object Offline {
         }
     }
 
+    /** 0.4.98 (owner 2026-12-04, his phone: every translation 20 s): the last translations asked of gamefa's server - when, how long, the answer - for the support report */
+    val lastAsks: java.util.concurrent.ConcurrentLinkedDeque<String> = java.util.concurrent.ConcurrentLinkedDeque()
+
+    private fun noteAsk(t0: Long, what: String) {
+        lastAsks.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " " + (System.currentTimeMillis() - t0) + " ms " + app.vitranslator.phone.Gtr.url + " " + what.take(160))
+        while (lastAsks.size > 8) lastAsks.pollFirst()
+    }
+
     /** The LibreTranslate answer: kept lines at once, the others from gamefa's server. */
     private fun answer(body: String): Pair<Int, String> {
         val req = JSONObject(body)
@@ -865,7 +1066,7 @@ object Offline {
         val out = arrayOfNulls<String>(texts.size)
         val miss = ArrayList<Int>()
         for ((i, t) in texts.withIndex()) {
-            val tr = if (t.isBlank()) t else lines[Dub.key(t)] ?: fromVi(t) ?: fromNear(t)
+            val tr = if (t.isBlank()) t else line(Dub.key(t)) ?: fromVi(t) ?: fromNear(t)
             if (tr != null) out[i] = tr else miss.add(i)
         }
         // 0.4.62 (a player 2026-11-23: "offline mostly brings the English"; the packs have about half the lines players see):
@@ -889,6 +1090,7 @@ object Offline {
         if (miss.isNotEmpty()) {
             val fwd = JSONObject(req.toString()).put("q", JSONArray(miss.map { texts[it] }))
             val c = URL(app.vitranslator.phone.Gtr.url + "/translate").openConnection() as HttpURLConnection
+            val t0 = System.currentTimeMillis()
             try {
                 c.requestMethod = "POST"
                 c.doOutput = true
@@ -905,6 +1107,7 @@ object Offline {
                     JSONObject(text).optString("notice").takeIf { it.isNotEmpty() }?.let { capNotice(it) }
                 } catch (_: Exception) {
                 }
+                noteAsk(t0, "${miss.size} lines HTTP $code")
                 if (code != 200) return code to text.ifEmpty { JSONObject().put("error", "HTTP $code").toString() }
                 val arr = JSONObject(text).getJSONArray("translatedText")
                 for ((j, i) in miss.withIndex()) {
@@ -912,6 +1115,9 @@ object Offline {
                     out[i] = tr
                     if (tr != texts[i]) lines[Dub.key(texts[i])] = tr
                 }
+            } catch (e: Exception) {
+                noteAsk(t0, "${miss.size} lines " + e.javaClass.simpleName + ": " + (e.message ?: ""))
+                throw e
             } finally {
                 c.disconnect()
             }

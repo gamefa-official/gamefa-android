@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -18,7 +19,9 @@ import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -183,6 +186,25 @@ class LoginActivity : Activity() {
                     return true
                 }
 
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (!request.isForMainFrame || web !== view) return
+                    val message = when (error.errorCode) {
+                        ERROR_HOST_LOOKUP -> LoginErrors.dns
+                        ERROR_CONNECT -> LoginErrors.connect
+                        ERROR_TIMEOUT -> LoginErrors.timeout
+                        ERROR_FAILED_SSL_HANDSHAKE -> LoginErrors.tls
+                        else -> "صفحهٔ ورود باز نشد (کد مرورگر ${error.errorCode})."
+                    }
+                    close()
+                    show(if (noActiveNetwork()) LoginErrors.offline else message)
+                }
+
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                    if (!request.isForMainFrame || web !== view) return
+                    close()
+                    show(LoginErrors.http(response.statusCode))
+                }
+
                 override fun onPageFinished(view: WebView, url: String) {
                     // logged in: the site's «ورود و بازگشت به برنامه» page; this WebView presses it (once a page)
                     if (url.contains("gfapp_login=1")) {
@@ -343,7 +365,119 @@ class LoginActivity : Activity() {
             if (phone.isNotEmpty()) num.setText(local.ifEmpty { phone })
             main("ادامه") { step("phone", mapOf("phone" to num.text.toString())) }
             link("ورود با نام کاربری یا ایمیل") { passScreen(byName = true) }
+            link("ورود از طریق سایت (اگر در سایت گیمفا وارد شده‌اید)") { siteLogin() }
         }
+    }
+
+    // ---- 0.4.97 (owner 2026-12-04: "a login through the site too: whoever is logged in on the site gets into the app
+    // without typing the number and password"): the site's own page in the phone's browser, where the member is already
+    // logged in (gft-app-login: gfapp_login=1&state=&port=); its «ورود و بازگشت به برنامه» sends the key to this app's
+    // 127.0.0.1 page, which hands it back to this very app (its own package: Gamefa or testgamefa) by an intent; the
+    // site's /claim is asked as well (every 2 s, 10 minutes), for a browser that does not open 127.0.0.1.
+    private var siteGen = 0
+    private var siteServer: java.net.ServerSocket? = null
+    private var siteToken: Pair<String, String>? = null
+
+    private fun siteLogin() {
+        val b = ByteArray(18).also { SecureRandom().nextBytes(it) }
+        val state = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        getSharedPreferences("gamefa", MODE_PRIVATE).edit().putString("login_state", state).apply()
+        val gen = ++siteGen
+        try { siteServer?.close() } catch (e: Exception) {}
+        val srv = try {
+            java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1")).also { it.soTimeout = 2000 }
+        } catch (e: Exception) { null }
+        siteServer = srv
+        val until = System.currentTimeMillis() + 10 * 60_000L
+        val pkg = packageName
+        if (srv != null) Thread {
+            while (gen == siteGen && System.currentTimeMillis() < until) {
+                val c = try { srv.accept() } catch (e: java.net.SocketTimeoutException) { continue } catch (e: Exception) { break }
+                try {
+                    c.soTimeout = 5000
+                    val line = c.getInputStream().bufferedReader().readLine() ?: ""
+                    val path = line.split(" ").getOrNull(1) ?: ""
+                    val q = if (path.startsWith("/gfapp-login?")) path.substringAfter("?") else ""
+                    val back = "intent://login?$q#Intent;scheme=gamefatranslator;package=$pkg;end"
+                    val html = if (q.isEmpty()) "<!DOCTYPE html><meta charset=utf-8>" else
+                        "<!DOCTYPE html><html dir=rtl><head><meta charset=utf-8><meta name=viewport content='width=device-width'></head>" +
+                        "<body style='background:#0f1115;color:#e9ecf1;font-family:sans-serif;text-align:center;padding:40px 18px'>" +
+                        "<p>ورود انجام شد. اگر برنامه خودش باز نشد، روی دکمه بزنید.</p>" +
+                        "<a href='" + back.replace("'", "%27") + "' style='display:block;background:#e4002b;color:#fff;padding:14px;border-radius:12px;text-decoration:none'>بازگشت به برنامه</a>" +
+                        "<script>setTimeout(function(){location.href=document.querySelector('a').href},300)</script></body></html>"
+                    val body = html.toByteArray()
+                    c.getOutputStream().apply {
+                        write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n").toByteArray())
+                        write(body)
+                        flush()
+                    }
+                } catch (e: Exception) {
+                } finally {
+                    try { c.close() } catch (e: Exception) {}
+                }
+            }
+            try { srv.close() } catch (e: Exception) {}
+        }.start()
+        Thread {
+            Thread.sleep(3000)
+            while (gen == siteGen && System.currentTimeMillis() < until) {
+                try {
+                    val k = URL("${Gamefa.SITE}/wp-json/gfapp/v1/claim").openConnection() as HttpURLConnection
+                    k.connectTimeout = 15000; k.readTimeout = 15000
+                    k.requestMethod = "POST"; k.doOutput = true
+                    k.setRequestProperty("Content-Type", "application/json")
+                    k.outputStream.use { it.write(JSONObject().put("state", state).toString().toByteArray()) }
+                    if (k.responseCode == 200) {
+                        val j = JSONObject(k.inputStream.bufferedReader().readText())
+                        val t = j.optString("token")
+                        if (Regex("gfa_[0-9a-f]{48}").matches(t)) {
+                            ui.post { if (gen == siteGen) siteDone(t, j.optString("name")) }
+                            return@Thread
+                        }
+                    }
+                } catch (e: Exception) {}
+                Thread.sleep(2000)
+            }
+        }.start()
+        val port = srv?.localPort ?: 0
+        val url = "${Gamefa.SITE}/?gfapp_login=1&state=$state" + (if (port > 0) "&port=$port" else "")
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+            show("در مرورگر، اگر در سایت گیمفا وارد شده‌اید «ورود و بازگشت به برنامه» را بزنید؛ اگر نه، اول در سایت وارد شوید. بعد به برنامه برگردید.", error = false)
+        } catch (e: Exception) {
+            siteGen++
+            show("مرورگری برای باز کردن سایت پیدا نشد؛ با شماره یا نام کاربری وارد شوید.")
+        }
+    }
+
+    /** the key from /claim: kept, and the app goes on (now, or when it comes back from the browser) */
+    private fun siteDone(token: String, name: String) {
+        siteGen++
+        try { siteServer?.close() } catch (e: Exception) {}
+        if (Gamefa.token(this).isNotEmpty()) return
+        getSharedPreferences("gamefa", MODE_PRIVATE).edit().remove("login_state").apply()
+        Gamefa.save(this, token, name.take(80))
+        siteToken = token to name
+        if (resumed) toMain()
+    }
+
+    private var resumed = false
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (siteToken != null && !isFinishing) toMain()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        resumed = false
+    }
+
+    override fun onDestroy() {
+        siteGen++
+        try { siteServer?.close() } catch (e: Exception) {}
+        super.onDestroy()
     }
 
     private fun passScreen(byName: Boolean = false) {
@@ -437,11 +571,14 @@ class LoginActivity : Activity() {
         show("…", error = false)
         Thread {
             var code = 0
+            var failure: String? = null
+            var connection: HttpURLConnection? = null
             var j = JSONObject()
             try {
                 val body = JSONObject().put("step", name)
                 fields.forEach { (k, v) -> body.put(k, v) }
                 val c = URL("${Gamefa.SITE}/wp-json/gfapp/v1/native").openConnection() as HttpURLConnection
+                connection = c
                 c.requestMethod = "POST"
                 c.doOutput = true
                 c.connectTimeout = 15000
@@ -453,22 +590,29 @@ class LoginActivity : Activity() {
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
                 code = c.responseCode
                 val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-                c.disconnect()
                 j = try { JSONObject(text) } catch (e: Exception) { JSONObject() }
+            } catch (e: java.io.IOException) {
+                failure = if (code >= 300) LoginErrors.http(code) else LoginErrors.transport(e, noActiveNetwork())
             } catch (e: Exception) {
-                code = -1
+                failure = "برنامه نتوانست درخواست ورود را کامل کند. دوباره امتحان کنید."
+            } finally {
+                connection?.disconnect()
             }
             ui.post {
                 busy = false
                 if (isFinishing) return@post
-                answer(code, j, err)
+                val message = failure
+                if (message != null) show(message) else answer(code, j, err)
             }
         }.start()
     }
 
+    private fun noActiveNetwork(): Boolean =
+        getSystemService(ConnectivityManager::class.java)?.let { it.activeNetwork == null } == true
+
     private fun answer(code: Int, j: JSONObject, err: Map<String, TextView>?) {
-        if (code == -1) {
-            show("به سایت گیمفا وصل نشد؛ اینترنت را بررسی کنید و دوباره بزنید.")
+        if (code < 100) {
+            show(LoginErrors.invalid)
             return
         }
         // a site without gft-app-login 1.9.8 yet: the site's own page, as before
@@ -483,7 +627,7 @@ class LoginActivity : Activity() {
             }
             val w = j.optInt("wait", 0)
             if (w > 0) waitUntil = System.currentTimeMillis() + w * 1000L
-            show(j.optString("message").ifEmpty { "ورود ممکن نشد (خطای $code)؛ کمی بعد دوباره امتحان کنید." })
+            show(LoginErrors.http(code, j.optString("message")))
             return
         }
         j.optString("phone").takeIf { it.isNotEmpty() }?.let { phone = it }
@@ -512,6 +656,7 @@ class LoginActivity : Activity() {
                 Gamefa.save(this, token, j.optString("name").take(80))
                 toMain()
             }
+            "" -> show(LoginErrors.invalid)
             // addphone, confirmphone, mainphone: the site's page does these
             else -> open()
         }
@@ -536,6 +681,8 @@ class LoginActivity : Activity() {
     private fun handle(i: Intent?) {
         val u = i?.data ?: return
         if (u.scheme != "gamefatranslator" || u.host != "login") return
+        // (0.4.97: the site's login already came by /claim; the browser's answer is the same login)
+        if (Gamefa.token(this).isNotEmpty()) { toMain(); return }
         val p = getSharedPreferences("gamefa", MODE_PRIVATE)
         val want = p.getString("login_state", "") ?: ""
         val token = u.getQueryParameter("token") ?: ""

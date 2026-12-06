@@ -66,6 +66,8 @@ class PsStream(
             out = yuvSurface(profile.width, profile.height)
         }
 
+        // 0.5.3: the game's sound on the phone, as «صدای بازی روی گوشی» says (the PS5 mutes the TV meanwhile)
+        app.vitranslator.phone.ps.chiaki.Chiaki.gameAudio(app.vitranslator.phone.ps.chiaki.Chiaki.soundOn)
         val s = try {
             Session(ConnectInfo(true, console.host, console.registKey, console.rpKey, profile), logFile, false)
         } catch (e: CreateError) {
@@ -116,15 +118,30 @@ class PsStream(
     fun stop() {
         val s = session
         session = null
-        if (s != null) {
-            s.stop()
-            s.dispose()
-        }
-        images?.close()
+        val ir = images
         images = null
-        gl?.release()
+        val g = gl
         gl = null
-        thread.quitSafely()
+        // 0.5.0 (crashes: "Hang: ChiakiNative.sessionStop/sessionFree", 38 times, 32 players): the session's stop waits for
+        // its threads (seconds with a PS5 gone from the network) and ran on the main thread (Android: app not answering).
+        // All of it on a thread of its own, in the same order: the session first, then what it drew into.
+        Thread({
+            try {
+                if (s != null) {
+                    s.stop()
+                    s.dispose()
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "stop", e)
+            }
+            try {
+                ir?.close()
+                g?.release()
+            } catch (e: Throwable) {
+                Log.w(TAG, "stop release", e)
+            }
+            thread.quitSafely()
+        }, "ps-stop").start()
     }
 
     companion object {

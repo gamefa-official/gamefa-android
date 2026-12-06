@@ -41,7 +41,7 @@ jobs:
       # its commit in native/gamefa-core/FROM); VI Translator's updates come through the PC repository
       - name: Rust for the shared core
         run: |
-          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup target add aarch64-linux-android armv7-linux-androideabi
           cargo install cargo-ndk --version 4.1.2 --locked
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libclang-dev
           echo "VIT_CORE_DIR=$GITHUB_WORKSPACE/native/gamefa-core" >> "$GITHUB_ENV"

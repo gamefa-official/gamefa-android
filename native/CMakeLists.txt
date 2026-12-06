@@ -30,7 +30,9 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third-party/chiaki-ng chiaki-ng)
 add_library(chiaki-jni SHARED
         jni/chiaki-jni.c
         jni/log.c
-        jni/video-decoder.c)
-target_link_libraries(chiaki-jni chiaki-lib log mediandk android)
+        jni/video-decoder.c
+        jni/audio-decoder.c
+        jni/audio-output.c)
+target_link_libraries(chiaki-jni chiaki-lib log mediandk android aaudio)
 # 16 KB pages (Android 15 devices may use them)
 target_link_options(chiaki-jni PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")

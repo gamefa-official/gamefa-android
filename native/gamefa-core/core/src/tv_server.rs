@@ -74,6 +74,9 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("fonts/Tajawal-Bold.ttf", "font/ttf", include_bytes!("../web/fonts/Tajawal-Bold.ttf")),
     ("fonts/Tajawal-ExtraBold.ttf", "font/ttf", include_bytes!("../web/fonts/Tajawal-ExtraBold.ttf")),
     ("fonts/Tajawal-Regular.ttf", "font/ttf", include_bytes!("../web/fonts/Tajawal-Regular.ttf")),
+    // (the phone's emojis, drawn sharp: common.js declares it — not a font for the translations)
+    ("fonts/NotoColorEmoji-COLRv1.ttf", "font/ttf", include_bytes!("../web/fonts/NotoColorEmoji-COLRv1.ttf")),
+    ("fonts/NotoColorEmoji-OFL.txt", "text/plain", include_bytes!("../web/fonts/NotoColorEmoji-OFL.txt")),
     ("fonts/Cairo-OFL.txt", "text/plain", include_bytes!("../web/fonts/Cairo-OFL.txt")),
     ("fonts/Changa-OFL.txt", "text/plain", include_bytes!("../web/fonts/Changa-OFL.txt")),
     ("fonts/Lalezar-OFL.txt", "text/plain", include_bytes!("../web/fonts/Lalezar-OFL.txt")),

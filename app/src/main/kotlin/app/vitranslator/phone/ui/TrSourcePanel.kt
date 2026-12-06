@@ -22,6 +22,7 @@ class TrSourcePanel(h: Host) : Panel(h) {
             srcMsg.text = when {
                 !off.isOffline(h.act) -> "آنلاین: جمله‌های بستهٔ روی گوشی فوری می‌آیند و فقط جملهٔ تازه از سرور گیمفا پرسیده می‌شود." +
                     (if (off.fullLines > 0) " نسخهٔ کامل آفلاین هم روی گوشی مانده (${off.fullLines} جمله)؛ با «ترجمهٔ آفلاین» دوباره دانلود نمی‌شود." else "")
+                off.fullRefused.isNotEmpty() && !off.fullBusy -> "⚠ " + off.fullRefused
                 off.isOffline(h.act) && off.lowRoom -> "جای خالی گوشی کم است: نسخهٔ کامل آفلاین حدود ${off.needMb(h.act)} مگابایت جا می‌خواهد و گوشی ${off.freeMb(h.act)} مگابایت دارد. کمی جا خالی کنید و دوباره «ترجمهٔ آفلاین» را بزنید؛ تا آن موقع ترجمه آنلاین می‌آید."
                 off.fullBusy -> "در حال دریافت بستهٔ کامل… " + (if (off.fullTotal > 0) "${off.fullPercent}٪ " else "") + "(یک بار؛ بهتر است با وای‌فای)"
                 // (0.4.64: «نسخهٔ کامل آفلاین» and its version, from 2 the complete one)
@@ -32,11 +33,11 @@ class TrSourcePanel(h: Host) : Panel(h) {
                 else -> "بستهٔ کامل هنوز دریافت نشده؛ دوباره «ترجمهٔ آفلاین» را بزنید (اینترنت لازم است)."
             }
         }
-        fun startFull() {
+        fun startFull(again: Boolean = false) {
             srcStatus()
-            off.downloadFull(h.act, { n -> h.ui { srcMsg.text = "در حال دریافت نسخهٔ کامل آفلاین… " + (if (off.fullTotal > 0) "${off.fullPercent}٪ ($n از ${off.fullTotal} جمله)" else "$n جمله") } }) { ok ->
+            off.downloadFull(h.act, again, { n -> h.ui { srcMsg.text = "در حال دریافت نسخهٔ کامل آفلاین… " + (if (off.fullTotal > 0) "${off.fullPercent}٪ ($n از ${off.fullTotal} جمله)" else "$n جمله") } }) { ok ->
                 h.ui {
-                    if (ok || off.lowRoom) {
+                    if (ok || off.lowRoom || off.fullRefused.isNotEmpty()) {
                         srcStatus()
                     } else {
                         srcMsg.text = "دریافت انجام نشد؛ اینترنت را بررسی کنید و دوباره «ترجمهٔ آفلاین» را بزنید."
@@ -75,6 +76,18 @@ class TrSourcePanel(h: Host) : Panel(h) {
                 srcRow.addView(k.link("حذف نسخهٔ کامل آفلاین از گوشی (آزاد شدن حدود ${off.fullMb(h.act)} مگابایت)") {
                     off.dropFull(h.act)
                     drawSrc()
+                }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = k.dp(8) } })
+            }
+            // 0.4.99 (owner 2026-12-04: "a «دریافت مجدد» for the offline pack, with a yes first, for whoever's pack has a
+            // problem or wants it again"): the whole pack downloaded once more (the one here stays until it is all in)
+            if (!off.fullBusy) {
+                srcRow.addView(k.link("دریافت دوبارهٔ بستهٔ ترجمهٔ آفلاین") {
+                    android.app.AlertDialog.Builder(h.act)
+                        .setTitle("دریافت دوبارهٔ بستهٔ آفلاین")
+                        .setMessage("کل بستهٔ ترجمهٔ آفلاین (حدود ۱۵ مگابایت دانلود) دوباره از سرور گیمفا گرفته می‌شود. اگر بسته مشکل دارد یا ترجمهٔ آفلاین درست نمی‌آید، این کار را بکنید. بستهٔ فعلی تا تمام شدن دانلود سر جایش می‌ماند. بهتر است با وای‌فای باشد.\n\nدوباره دریافت شود؟")
+                        .setPositiveButton("بله، دوباره بگیر") { _, _ -> startFull(true); drawSrc() }
+                        .setNegativeButton("نه", null)
+                        .show()
                 }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = k.dp(8) } })
             }
             srcStatus()

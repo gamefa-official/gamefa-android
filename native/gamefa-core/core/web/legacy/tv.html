@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 2cf19ac6f5e611e95bef4fb8fe8f8c6b3e6d63228273a4a1ba2d2101d57cc55a): don't edit by hand -->
+<!-- Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 0d937fed626ff0cc88130414b86386e6fa4a19eaf8aba7cfcc1b1b8477df8dc1): don't edit by hand -->
 <html lang="ar">
   <head>
     <meta charset="utf-8" />
@@ -49,49 +49,53 @@ function draw() {
     screenEl.innerHTML = "";
     return;
   }
-  if (!state.screen) {
+  var keep = state.screen ? state.screen.keep_areas || [] : null;
+  if (!state.screen || keep.length) {
     var _iterator = _createForOfIteratorHelper(state.areas),
       _step;
     try {
       var _loop = function _loop() {
-        var a = _step.value;
-        var ev = state.shown[a.id];
-        var cover = (state.covers || {})[a.id] || null;
-        if (!a.enabled || (!ev || !ev.segments || !ev.segments.length) && !cover) return 1;
-        var px = {
-          x: a.x * W,
-          y: a.y * H,
-          w: a.w * W,
-          h: a.h * H
-        };
-        var r = AS.rectFor(a.placement, px, W, H, a);
-        var band = document.createElement("div");
-        band.className = "band";
-        Object.assign(band.style, {
-          left: "".concat(r.x, "px"),
-          top: "".concat(r.y, "px"),
-          width: "".concat(r.w, "px"),
-          height: "".concat(r.h, "px")
-        });
-        var box = document.createElement("div");
-        band.appendChild(box);
-        areasEl.appendChild(band);
-        AS.anchor(band, a.placement, a);
-        var ride = AS.ridePlace(a, state.areas, state.area_fx, state.profile_opts, state.shown || {}, state.covers || {}, W, H, function (f, e) {
-          return AS.measureBox(probe, f, state.style, state.profile_opts, e, k, H, a.w * W);
-        });
-        AS.drawLine(box, a, state.style, state.profile_opts, state.area_fx, ev, cover, k, H, {
-          W: W,
-          H: H,
-          ox: r.x,
-          oy: r.y,
-          areaW: px.w,
-          areaH: px.h,
-          ride: ride
-        });
-      };
+          var a = _step.value;
+          if (keep && !keep.includes(a.id)) return 0;
+          var ev = state.shown[a.id];
+          var cover = (state.covers || {})[a.id] || null;
+          if (!a.enabled || (!ev || !ev.segments || !ev.segments.length) && !cover) return 0;
+          var px = {
+            x: a.x * W,
+            y: a.y * H,
+            w: a.w * W,
+            h: a.h * H
+          };
+          var r = AS.rectFor(a.placement, px, W, H, a);
+          var band = document.createElement("div");
+          band.className = "band";
+          Object.assign(band.style, {
+            left: "".concat(r.x, "px"),
+            top: "".concat(r.y, "px"),
+            width: "".concat(r.w, "px"),
+            height: "".concat(r.h, "px")
+          });
+          var box = document.createElement("div");
+          band.appendChild(box);
+          areasEl.appendChild(band);
+          AS.anchor(band, a.placement, a);
+          var ride = AS.ridePlace(a, state.areas, state.area_fx, state.profile_opts, state.shown || {}, state.covers || {}, W, H, function (f, e) {
+            return AS.measureBox(probe, f, state.style, state.profile_opts, e, k, H, a.w * W);
+          });
+          AS.drawLine(box, a, state.style, state.profile_opts, state.area_fx, ev, cover, k, H, {
+            W: W,
+            H: H,
+            ox: r.x,
+            oy: r.y,
+            areaW: px.w,
+            areaH: px.h,
+            ride: ride
+          });
+        },
+        _ret;
       for (_iterator.s(); !(_step = _iterator.n()).done;) {
-        if (_loop()) continue;
+        _ret = _loop();
+        if (_ret === 0) continue;
       }
     } catch (err) {
       _iterator.e(err);
@@ -111,6 +115,30 @@ function draw() {
     });
     areasEl.appendChild(ph);
     AS.renderPhone(ph, state.phone);
+  }
+  if (!state.screen && state.help) {
+    var hp = document.createElement("div");
+    Object.assign(hp.style, {
+      position: "absolute",
+      left: "0",
+      top: "0",
+      width: W + "px",
+      height: H + "px"
+    });
+    areasEl.appendChild(hp);
+    AS.renderHelp(hp, state.help);
+  }
+  if (state.buttons) {
+    var bt = document.createElement("div");
+    Object.assign(bt.style, {
+      position: "absolute",
+      left: "0",
+      top: "0",
+      width: W + "px",
+      height: H + "px"
+    });
+    areasEl.appendChild(bt);
+    AS.renderButtons(bt, state.buttons, state.profile_opts);
   }
 }
 var timed = function timed(p, ms) {

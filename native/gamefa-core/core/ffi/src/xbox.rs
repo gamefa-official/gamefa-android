@@ -232,7 +232,8 @@ pub struct XboxHomeCheck {
     /// milliseconds until the next check
     pub next_ms: u32,
     /// this check, for the status line: the app in front, "none" when the console names none, or the
-    /// error asking for it (e.g. "HTTP 403 from xccs.xboxlive.com")
+    /// error asking for it (e.g. "HTTP 403 from xccs.xboxlive.com"); "presence: …" once asked
+    /// through Xbox Live presence (a console whose status names no app)
     pub result: String,
 }
 
@@ -246,18 +247,28 @@ pub struct XboxHomeWatch {
     account: Arc<auth::Account>,
     console: String,
     watch: std::sync::Mutex<xb::focus::HomeWatch>,
+    /// where the app in front is asked (the console's status, else presence)
+    front: std::sync::Mutex<xb::focus::Front>,
 }
 
 #[uniffi::export]
 impl XboxHomeWatch {
     #[uniffi::constructor]
     pub fn new(account: Arc<XboxAccount>, console_id: String) -> Arc<Self> {
-        Arc::new(XboxHomeWatch { account: account.account.clone(), console: console_id, watch: std::sync::Mutex::new(xb::focus::HomeWatch::new()) })
+        Arc::new(XboxHomeWatch {
+            account: account.account.clone(),
+            console: console_id,
+            watch: std::sync::Mutex::new(xb::focus::HomeWatch::new()),
+            front: std::sync::Mutex::new(xb::focus::Front::new()),
+        })
     }
 
     /// Asks the console which app is in front (blocking: up to 20 s) and decides.
     pub fn check(&self) -> XboxHomeCheck {
-        let focus = RT.block_on(self.account.focus(&self.console));
+        let mut front = self.front.lock().unwrap_or_else(|e| e.into_inner());
+        let focus = RT.block_on(front.ask(&self.account, &self.console));
+        let by_presence = front.by_presence();
+        drop(front);
         let mut w = self.watch.lock().unwrap_or_else(|e| e.into_inner());
         let action = match w.on_check(focus.as_ref().map(|f| f.as_deref()), Instant::now()) {
             xb::focus::Action::Keep => XboxHomeAction::Keep,
@@ -269,7 +280,9 @@ impl XboxHomeWatch {
             Ok(None) => "none".into(),
             Err(e) => e.to_string().chars().take(120).collect(),
         };
-        XboxHomeCheck { action, paused: w.paused(), focus: w.last().map(String::from), next_ms: w.wait().as_millis() as u32, result }
+        let (result, wait) =
+            if by_presence { (format!("presence: {result}"), w.wait().max(xb::focus::CHECK_PRESENCE)) } else { (result, w.wait()) };
+        XboxHomeCheck { action, paused: w.paused(), focus: w.last().map(String::from), next_ms: wait.as_millis() as u32, result }
     }
 
     /// The stream was started again by the app itself (not on `Resume`).

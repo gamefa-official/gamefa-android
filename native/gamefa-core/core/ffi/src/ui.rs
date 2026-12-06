@@ -46,5 +46,18 @@ pub fn ui_font(file: String) -> Option<Vec<u8>> {
 /// settings_schema.rs. The apps draw their settings screens from it.
 #[uniffi::export]
 pub fn settings_schema(platform: String) -> String {
-    settings_schema::schema(Platform::from_name(&platform)).to_string()
+    let mut s = settings_schema::schema(Platform::from_name(&platform));
+    // (no PaddleOCR in this build — 32-bit Android, where ONNX Runtime has no ready-made build: not offered)
+    if !vi_translator_core::ocr::HAS_PAGES_READER {
+        // (nothing to choose: every reader is the phone's)
+        if let Some(o) = s.as_object_mut() {
+            o.remove("readers");
+        }
+        for sec in s["sections"].as_array_mut().into_iter().flatten() {
+            if let Some(items) = sec["items"].as_array_mut() {
+                items.retain(|i| i["key"] != "paddle_pages");
+            }
+        }
+    }
+    s.to_string()
 }
