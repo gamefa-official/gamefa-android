@@ -48,6 +48,71 @@ class About(private val act: Activity, private val k: Kit) {
     }
     val supportCol = col()
     val moreCol = col()
+    /** 0.5.18 (owner 2026-12-06): «نظرسنجی»: the server's poll (gtr /poll), one vote a member, the results after voting */
+    val pollCol = col()
+
+    fun loadPoll() {
+        pollCol.removeAllViews()
+        pollCol.addView(k.h3("نظرسنجی").apply { gravity = Gravity.CENTER })
+        val wait = k.muted("در حال گرفتن…", small = true).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(10), 0, k.dp(10)) }
+        pollCol.addView(wait)
+        pollAsk("") { j -> if (j == null) wait.text = "گرفته نشد؛ اینترنت را بررسی کنید و دوباره همین زبانه را بزنید." else drawPoll(j) }
+    }
+
+    private fun pollAsk(vote: String, done: (org.json.JSONObject?) -> Unit) {
+        val u = app.vitranslator.phone.Gtr.url + "/poll?key=" + Gamefa.token(act) + "&v=" + BuildConfig.VERSION_NAME +
+            (if (vote.isNotEmpty()) "&vote=" + java.net.URLEncoder.encode(vote, "UTF-8") else "")
+        Api.get(u) { j -> done(j?.takeIf { it.has("options") }) }
+    }
+
+    private fun drawPoll(j: org.json.JSONObject) {
+        pollCol.removeAllViews()
+        pollCol.addView(k.h3("نظرسنجی").apply { gravity = Gravity.CENTER })
+        pollCol.addView(k.text(j.optString("q"), k.base, k.text, k.bold).apply {
+            gravity = Gravity.CENTER
+            setLineSpacing(0f, 1.35f)
+            setPadding(0, k.dp(6), 0, k.dp(4))
+        })
+        val opts = j.optJSONArray("options") ?: return
+        val mine = if (j.isNull("mine")) "" else j.optString("mine")
+        if (mine.isEmpty()) {
+            pollCol.addView(k.muted("هر عضو فقط یک بار می‌تواند رأی بدهد؛ بعد از رأی، نتیجه را می‌بینید.", small = true).apply { gravity = Gravity.CENTER })
+            for (i in 0 until opts.length()) {
+                val o = opts.getJSONObject(i)
+                val id = o.optString("id")
+                val name = o.optString("name")
+                pollCol.addView(k.button(name) {
+                    android.app.AlertDialog.Builder(act)
+                        .setTitle("رأی به «$name»؟")
+                        .setMessage("هر عضو فقط یک بار رأی می‌دهد و بعداً عوض نمی‌شود.")
+                        .setNegativeButton("نه", null)
+                        .setPositiveButton("رأی می‌دهم") { _, _ ->
+                            pollAsk(id) { r -> if (r != null) drawPoll(r) else android.widget.Toast.makeText(act, "ثبت نشد؛ اینترنت را بررسی کنید.", android.widget.Toast.LENGTH_LONG).show() }
+                        }
+                        .show()
+                }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
+            }
+            return
+        }
+        val counts = j.optJSONObject("counts")
+        val total = j.optInt("total").coerceAtLeast(1)
+        pollCol.addView(k.muted("رأی شما ثبت شد ✓ ممنون! نتیجه تا الان (" + j.optInt("total") + " رأی):", small = true).apply { gravity = Gravity.CENTER })
+        for (i in 0 until opts.length()) {
+            val o = opts.getJSONObject(i)
+            val id = o.optString("id")
+            val n = counts?.optInt(id) ?: 0
+            val pct = 100 * n / total
+            val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progress = pct
+                progressTintList = android.content.res.ColorStateList.valueOf(if (id == mine) Shell.RED else k.muted)
+            }
+            pollCol.addView(k.card(12,
+                k.text(o.optString("name") + (if (id == mine) "  (رأی شما)" else "") + "  ·  " + pct + "٪", k.base - 1f, k.text, if (id == mine) k.bold else k.regular),
+                bar,
+            ).apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
+        }
+    }
     private val status = k.text("", k.base - 0.5f, k.text).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.3f) }
     private val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 100

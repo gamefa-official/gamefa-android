@@ -230,6 +230,8 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                     g.aboutView = a.content()
                     g.supportView = a.supportCol
                     g.moreView = a.moreCol
+                    g.pollView = a.pollCol
+                    g.onShow = { id -> if (id == "poll") a.loadPoll() }
                     g.refresh()
                     val sv = ScrollView(act).apply {
                         setBackgroundColor(k.bg)

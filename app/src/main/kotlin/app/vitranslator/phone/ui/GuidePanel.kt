@@ -11,7 +11,7 @@ import android.widget.TextView
  */
 class GuidePanel(h: Host) : Panel(h) {
     private companion object {
-        val APP_PARTS = setOf("about", "support", "more")
+        val APP_PARTS = setOf("about", "support", "poll", "more")
     }
 
     /** section title -> its heading, for opening the guide at one section (the «؟» popups) */
@@ -27,11 +27,12 @@ class GuidePanel(h: Host) : Panel(h) {
     // (owner 2026-11-23: "PS5, Xbox and TV in English, so they take less room; only «درباره» in Persian")
     // 0.5.15 (owner 2026-12-06: "two tabs: the guide (PS5, Xbox, TV) and «درباره برنامه» (the information, the support and
     // its history, the rest)"): two groups over three tabs each
+    // (owner 2026-12-06, F137: «درباره برنامه» on the right, first; «راهنما» on the left)
     val parts = linkedMapOf(
+        "about" to "اطلاعات", "support" to "پشتیبانی", "poll" to "نظرسنجی", "more" to "سایر",
         "ps5" to "PS5", "xbox" to "Xbox", "tv" to "TV",
-        "about" to "اطلاعات", "support" to "پشتیبانی", "more" to "سایر موارد",
     )
-    private val groups = linkedMapOf("help" to "راهنما", "app" to "درباره برنامه")
+    private val groups = linkedMapOf("app" to "درباره برنامه", "help" to "راهنما")
     private fun groupOf(id: String) = if (id in APP_PARTS) "app" else "help"
     private val groupTabs = HashMap<String, TextView>()
     /** each part's own column (shown or not), and where its sections go */
@@ -48,6 +49,9 @@ class GuidePanel(h: Host) : Panel(h) {
     /** «پشتیبانی» (the message and its answers) and «سایر موارد» (memory, exit, log-out, licences), from About */
     var supportView: View? = null
     var moreView: View? = null
+    /** 0.5.18: «نظرسنجی» (About's poll) and what to do when a part is shown (the poll asks the server then) */
+    var pollView: View? = null
+    var onShow: ((String) -> Unit)? = null
 
     /** The two groups and the three tabs of the group shown, over the guide (outside its scroll); [picked] after one is pressed. */
     fun strip(picked: () -> Unit): View = LinearLayout(h.act).apply {
@@ -112,6 +116,7 @@ class GuidePanel(h: Host) : Panel(h) {
     fun show(id: String) {
         shown = if (id in parts) id else "about"
         if (groupOf(shown) == "app") lastApp = shown else lastHelp = shown
+        onShow?.invoke(shown)
         for ((p, b) in outer) b.visibility = if (p == shown) View.VISIBLE else View.GONE
         paint()
     }
@@ -148,7 +153,7 @@ class GuidePanel(h: Host) : Panel(h) {
             view.addView(b, LinearLayout.LayoutParams(-1, -2))
         }
         // «درباره برنامه»: About's three parts (their own margins), then this guide's sections for that part
-        for ((id, v) in listOf("about" to aboutView, "support" to supportView, "more" to moreView)) {
+        for ((id, v) in listOf("about" to aboutView, "support" to supportView, "poll" to pollView, "more" to moreView)) {
             v?.let { a ->
                 (a.parent as? android.view.ViewGroup)?.removeView(a)
                 boxes[id]?.addView(a, LinearLayout.LayoutParams(-1, -2))
@@ -556,6 +561,18 @@ class GuidePanel(h: Host) : Panel(h) {
         )
         part("tv")
         put(k.h3("راهنمای تلویزیون"))
+        // 0.5.16 (owner 2026-12-06, F137: "the small jobs too"; support #345 #364 #368 #376 #381 #384): the TV's own questions first
+        section(
+            "سؤال‌های متداول تلویزیون",
+            "زیرنویس روی تلویزیون نمی‌آید: اول در گوشی «زیرنویس» › «بازی» › «شروع ترجمه» را بزنید و ببینید فارسی روی خود گوشی می‌آید؛ تلویزیون فقط وقتی ترجمه دارد که گوشی در حال ترجمه باشد. بعد روی تلویزیون «بازی داخل برنامه» و ورودی HDMI که PS5 به آن وصل است.",
+            "تلویزیون می‌نویسد «در جستجوی گوشی»: برنامهٔ گوشی باز و در حال ترجمه باشد، «صرفه‌جویی باتری» گیمفا خاموش باشد، گوشی و تلویزیون روی یک وای‌فای (نه یکی ۲.۴ و دیگری ۵ گیگاهرتز با اسم جدا) و VPN گوشی خاموش. اگر مودم «AP Isolation» یا «شبکهٔ مهمان» دارد، خاموشش کنید.",
+            "تلویزیون در «اتصال یک تلویزیون» پیدا نمی‌شود: آدرس و کد ۶ رقمی‌ای را که روی تلویزیون نوشته شده دستی بزنید.",
+            "صدای بازی با برنامهٔ تلویزیون قطع می‌شود: PS5 وقتی ریموت پلی وصل است صدا را به گوشی می‌فرستد. «بازی» › «صدای بازی روی گوشی (PS5)» را روشن بگذارید، یا گوشی را به اسپیکر/هدفون وصل کنید.",
+            "پیام «موتور وب قدیمی» روی تلویزیون: از یک تلاش قبلی مانده است؛ گوشی خودش برای تلویزیون‌های قدیمی صفحهٔ مخصوص می‌فرستد. وقتی ترجمه یک بار روی تلویزیون بیاید، این پیام می‌رود.",
+            "«مشکل در تجزیهٔ بسته» هنگام نصب روی تلویزیون: برنامهٔ تلویزیون اندروید ۷ به بالا می‌خواهد. روی تلویزیون‌های قدیمی‌تر زیرنویس را روی گوشی ببینید.",
+            "سامسونگ (Tizen): برنامهٔ گیمفا برای سامسونگ در حال بررسی فروشگاه سامسونگ است و هنوز دانلود نمی‌شود؛ تا آن موقع زیرنویس روی گوشی.",
+            "ال‌جی: برنامهٔ جدای «Gamefa LG» از app.gamefa.com (بخش تلویزیون ال‌جی، با راهنمای نصب).",
+        )
         // (0.4.72, owner 2026-11-24: "each part apart with its own button"): the TV's guide in short sections
         section(
             "تلویزیون: چطور کار می‌کند و کدام تلویزیون؟",
@@ -563,7 +580,7 @@ class GuidePanel(h: Host) : Panel(h) {
             "گوشی تصویر بازی را با ریموت پلی PS5 می‌خواند و آن را ترجمه می‌کند.",
             "گوشی تصویر را به شما نشان نمی‌دهد؛ فقط متن فارسی را برای برنامه‌ای روی تلویزیون ارسال می‌کند.",
             "آن برنامه هم زیرنویس فارسی را دقیقا روی تصویر بازی و همان جایی که زیرنویس خود بازی هست نمایش می‌دهد.",
-            "تلویزیون‌هایی که پشتیبانی می‌شوند: تلویزیونی که خودش Android TV یا Google TV باشد (مثل TCL، سونی، شیائومی، فیلیپس، هایسنس جدید) یا تلویزیون سامسونگ با سیستم Tizen (از ۲۰۱۵ به بعد).",
+            "تلویزیون‌هایی که پشتیبانی می‌شوند: تلویزیونی که خودش Android TV یا Google TV باشد (مثل TCL، سونی، شیائومی، فیلیپس، هایسنس جدید) ؛ سامسونگ (Tizen) به‌زودی، بعد از تأیید فروشگاه سامسونگ.",
             "ال‌جی (webOS ۳ به بعد، مدل‌های ۲۰۱۶ به بعد؛ webOS ۳ و ۴ فقط با گوشی، نه ویندوز): با برنامهٔ جدای گیمفا برای ال‌جی (سؤال «تلویزیون ال‌جی» در سؤال‌های متداول).",
             "دستگاه‌هایی که پشتیبانی نمی‌شوند: ال‌جی‌های قبل از ۲۰۱۶ (webOS ۱ و ۲)، سامسونگ‌های قدیمی (مثل UA40E…) و اندروید باکس (دستگاه جدا).",
             "برای دستگاه‌هایی که پشتیبانی نمی‌شوند، روی گوشی گزینه «فقط زیرنویس فارسی (تمام‌صفحه)» را بزنید و گوشی را کنار تلویزیون بگذارید.",
@@ -638,7 +655,7 @@ class GuidePanel(h: Host) : Panel(h) {
             "پیام‌ها: پیام‌های خصوصی حساب گیمفای شما. می‌توانید بخوانید، جواب بدهید و با «+ پیام جدید» به دوستانتان پیام بدهید. عدد قرمز روی دکمه یعنی پیام خوانده‌نشده دارید.",
             "زیرنویس: ترجمه و دوبله. «راه‌اندازی» برای وصل کردن کنسول (یک بار)، «بازی» برای «شروع ترجمه» و «منبع ترجمه»، و «ظاهر زیرنویس» برای اندازه، فونت و رنگ.",
             "پشتیبانی: همین صفحه، با دو زبانه: «راهنما» (PS5، Xbox و TV، هر کدام با سؤال‌های متداول) و «درباره برنامه».",
-            "درباره برنامه: «اطلاعات» (نسخه، اشتراک، به‌روزرسانی و تغییرات نسخه‌ها)، «پشتیبانی» (پیام به پشتیبانی و تاریخچهٔ جواب‌ها) و «سایر موارد» (حافظه، خروج، مجوزها و همین توضیح‌ها).",
+            "درباره برنامه: «اطلاعات» (نسخه، اشتراک، به‌روزرسانی و تغییرات نسخه‌ها)، «پشتیبانی» (پیام به پشتیبانی و تاریخچهٔ جواب‌ها)، «نظرسنجی» (رأی به بازی بعدی ترجمه) و «سایر» (حافظه، خروج، مجوزها و همین توضیح‌ها).",
         )
         section(
             "به‌روزرسانی برنامه",

@@ -5,6 +5,7 @@ import android.app.ApplicationExitInfo
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import app.vitranslator.phone.App
 import app.vitranslator.phone.BuildConfig
 import app.vitranslator.phone.run.Live
 import org.json.JSONObject
@@ -188,6 +189,14 @@ object Reports {
             for (c in Setup.checks(ctx)) s.append(if (c.ok) "OK   " else "FAIL ").append(c.title).append('\n')
             s.append("Offline mode: ").append(app.vitranslator.phone.run.Offline.isOffline(ctx)).append('\n')
             for (a in app.vitranslator.phone.run.Offline.lastAsks) s.append("Ask: ").append(a).append('\n')
+            // 0.5.16 (#357 #364 #368): the TVs paired with this phone and whether they show the translation, for TV questions
+            try {
+                val tvs = App.core.pairedTvs()
+                s.append("TVs: ").append(tvs.size).append(if (tvShowing) " (showing)" else "").append('\n')
+                for (t in tvs) s.append("TV: ").append(t.name).append(when (t.online) { true -> " online"; false -> " offline"; null -> "" }).append('\n')
+            } catch (e: Exception) {
+                s.append("TVs: ? ").append(e.javaClass.simpleName).append('\n')
+            }
             val id = try {
                 send(ctx, if (message.isNotEmpty()) "support" else "manual", s.toString(), message)
             } catch (e: Exception) {
