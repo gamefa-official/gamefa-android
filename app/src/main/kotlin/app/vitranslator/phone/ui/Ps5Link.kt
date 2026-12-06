@@ -212,8 +212,12 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
                 psnMsg.text = "آیدی PSN را بنویسید."
                 return@button
             }
-            psnMsg.text = "در حال جستجو…"
-            Api.post(h.act, "psn", org.json.JSONObject().put("online_id", v)) { code, j ->
+            if (psnBusy) return@button
+            psnBusy = true
+            psnMsg.text = "در حال جستجو در PSN… (گاهی تا یک دقیقه طول می‌کشد؛ صبر کنید)"
+            // (F138: the site asks Sony through its relay, up to 30 s a call (60 with a new Sony token): wait 75 s, not 15)
+            Api.post(h.act, "psn", org.json.JSONObject().put("online_id", v), readMs = 75000) { code, j ->
+                psnBusy = false
                 if (code == 401) return@post Gamefa.logout(h.act)
                 val id = j?.optString("account_id") ?: ""
                 if (code == 200 && id.isNotEmpty()) {
@@ -229,13 +233,20 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
                         psnMsg.text = "شمارهٔ حساب درست نبود: " + (e.message ?: "")
                     }
                 } else {
-                    psnMsg.text = j?.optString("message")?.ifEmpty { null } ?: if (code == 0) "اینترنت در دسترس نیست." else "پیدا نشد (کد $code)."
+                    psnMsg.text = j?.optString("message")?.ifEmpty { null } ?: when (code) {
+                        Api.LATE -> "جواب سونی دیر آمد (اینترنت شما وصل است). یک دقیقه بعد دوباره «پیدا کردن حساب» را بزنید."
+                        Api.NO_NET -> Api.failText(code)
+                        else -> "پیدا نشد (کد $code)."
+                    }
                 }
             }
         }.apply { layoutParams = lp(8) })
         c.addView(psnMsg.apply { setPadding(0, k.dp(6), 0, 0) })
         return c
     }
+
+    /** 0.5.20 (F138): one search at a time (each counts in the site's 10 an hour) */
+    private var psnBusy = false
 
     // ---- 3. the PIN, and Link
 

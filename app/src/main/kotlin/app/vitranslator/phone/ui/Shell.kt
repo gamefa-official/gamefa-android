@@ -963,8 +963,19 @@ object Api {
     private val main = Handler(Looper.getMainLooper())
     private const val BASE = Gamefa.SITE + "/wp-json/gfapp/v1/msg/"
 
-    /** [done] gets the HTTP status (0 = no answer) and the JSON (null when none). */
-    fun post(act: Activity, route: String, body: JSONObject, done: (Int, JSONObject?) -> Unit) {
+    /** 0.5.20 (F138): no answer at all (no connection to gamefa.com) */
+    const val NO_NET = 0
+    /** 0.5.20 (F138): connected, but the answer didn't come in time (the site still busy, e.g. asking Sony) */
+    const val LATE = -1
+
+    /** What to tell when [code] is [NO_NET] or [LATE] (F138: «اینترنت در دسترس نیست» while the site opened was wrong). */
+    fun failText(code: Int): String = if (code == LATE)
+        "سایت گیمفا دیر جواب داد (اینترنت شما وصل است). چند ثانیه بعد دوباره امتحان کنید."
+    else "به سایت گیمفا وصل نشد. اینترنت را بررسی کنید؛ اگر VPN یا پراکسی روشن است، یک بار خاموشش کنید و دوباره امتحان کنید."
+
+    /** [done] gets the HTTP status ([NO_NET] = no answer, [LATE] = too late) and the JSON (null when none).
+     *  [readMs]: how long to wait for the answer (the PSN search waits for Sony through the site: up to a minute). */
+    fun post(act: Activity, route: String, body: JSONObject, readMs: Int = 15000, done: (Int, JSONObject?) -> Unit) {
         val token = Gamefa.token(act)
         pool.execute {
             var code = 0
@@ -974,7 +985,7 @@ object Api {
                 c.requestMethod = "POST"
                 c.doOutput = true
                 c.connectTimeout = 10000
-                c.readTimeout = 15000
+                c.readTimeout = readMs
                 c.setRequestProperty("Content-Type", "application/json")
                 c.setRequestProperty("X-Gfapp-Token", token)
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -982,8 +993,11 @@ object Api {
                 val s = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
                 json = try { JSONObject(s) } catch (e: Exception) { null }
                 c.disconnect()
+            } catch (e: java.net.SocketTimeoutException) {
+                // (connected, or the connect itself was slow: "late" only when the request had gone out)
+                code = if (code == 0 && e.message?.contains("connect", true) == true) NO_NET else LATE
             } catch (e: Exception) {
-                code = 0
+                code = NO_NET
             }
             main.post { if (!act.isFinishing) done(code, json) }
         }
@@ -1161,7 +1175,7 @@ class Messages(private val act: Activity, private val k: Kit, private val logged
         Api.post(act, "list", JSONObject().put("page", page)) { code, j ->
             if (code == 401) return@post loggedOut()
             if (first) body.removeAllViews()
-            if (j == null) return@post note(body, if (code == 0) "اینترنت در دسترس نیست." else "پیام‌ها باز نشد (کد $code).")
+            if (j == null) return@post note(body, if (code <= 0) Api.failText(code) else "پیام‌ها باز نشد (کد $code).")
             val threads = j.optJSONArray("threads") ?: JSONArray()
             if (first && threads.length() == 0) return@post note(body, "هنوز پیامی ندارید.")
             for (i in 0 until threads.length()) body.addView(row(threads.getJSONObject(i)))

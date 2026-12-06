@@ -43,7 +43,7 @@ class Groups(private val act: Activity, private val k: Kit, private val loggedOu
     /** Why a list or a group didn't open: the site's word, or ours (the site without 1.9.12: its English «no route»). */
     private fun why(code: Int, j: JSONObject?, what: String): String = when {
         j?.optString("code") == "rest_no_route" -> "گروه‌ها در برنامه به‌زودی باز می‌شود؛ فعلاً از سایت گیمفا (gamefa.com) ببینید."
-        code == 0 -> "اینترنت در دسترس نیست."
+        code <= 0 -> Api.failText(code)
         else -> j?.optString("message")?.ifEmpty { null } ?: "$what (کد $code)."
     }
 
@@ -279,7 +279,7 @@ class Groups(private val act: Activity, private val k: Kit, private val loggedOu
     private fun join(id: Int, yes: Boolean) {
         Api.post(act, "group_join", JSONObject().put("id", id).put("join", if (yes) 1 else 0)) { code, j ->
             if (code == 401) return@post loggedOut()
-            toast(j, if (code == 0) "اینترنت در دسترس نیست." else "انجام نشد.")
+            toast(j, if (code <= 0) Api.failText(code) else "انجام نشد.")
             if (code == 200 && groupId == id) group(id)
         }
     }
@@ -287,7 +287,7 @@ class Groups(private val act: Activity, private val k: Kit, private val loggedOu
     private fun write(body: JSONObject, ok: () -> Unit) {
         Api.post(act, "group_write", body) { code, j ->
             if (code == 401) return@post loggedOut()
-            if (code == 200) ok() else toast(j, if (code == 0) "اینترنت در دسترس نیست." else "فرستاده نشد.")
+            if (code == 200) ok() else toast(j, if (code <= 0) Api.failText(code) else "فرستاده نشد.")
         }
     }
 
