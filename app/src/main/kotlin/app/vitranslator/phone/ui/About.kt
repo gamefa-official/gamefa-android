@@ -346,7 +346,7 @@ class About(private val act: Activity, private val k: Kit) {
             setOnClickListener {
                 android.app.AlertDialog.Builder(act)
                     .setTitle("مجوزهای متن‌باز")
-                    .setMessage("این برنامه بر پایهٔ نرم‌افزارهای متن‌باز ساخته شده و با همان مجوز منتشر می‌شود (GNU AGPL-3.0؛ بدون هیچ ضمانتی):\n\n• VI Translator (AGPL-3.0)\n• chiaki-ng (AGPL-3.0)")
+                    .setMessage("این برنامه بر پایهٔ نرم‌افزارهای متن‌باز ساخته شده و با همان مجوز منتشر می‌شود (GNU AGPL-3.0؛ بدون هیچ ضمانتی):\n\n• VI Translator (AGPL-3.0)\n• chiaki-ng (AGPL-3.0)\n\nکد این برنامه: github.com/gamefa-official/gamefa-android")
                     .setPositiveButton("باشه", null)
                     .show()
             }
