@@ -246,6 +246,9 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                     panes.addView(guideBox, FrameLayout.LayoutParams(-1, -1))
                 }
                 guideBox?.visibility = View.VISIBLE
+                // 0.5.16 (owner 2026-12-06): «پشتیبانی» opens on «درباره برنامه» › «اطلاعات» (a guide link then opens its own part)
+                guidePanel?.show("about")
+                guide?.scrollTo(0, 0)
                 me()
             }
             "messages" -> {

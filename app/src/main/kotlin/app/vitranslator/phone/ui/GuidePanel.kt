@@ -39,7 +39,8 @@ class GuidePanel(h: Host) : Panel(h) {
     private val boxes = HashMap<String, LinearLayout>()
     private val tabs = HashMap<String, TextView>()
     private var into = "ps5"
-    var shown = "ps5"
+    // (owner 2026-12-06: "the support tab opens on «درباره برنامه»")
+    var shown = "about"
         private set
 
     /** «درباره» (the version and the update), drawn by Shell: the top of the first part */
