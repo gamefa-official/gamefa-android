@@ -11,7 +11,9 @@ import java.net.URL
  */
 object Gtr {
     const val MAIN = BuildConfig.GTR_URL
-    const val BACKUP = "https://app.diginoy.com"
+    // (owner 2026-12-07: "the app's data from app.diginoy.com, gamefa.com out of it"): app.diginoy.com first (MAIN,
+    // build.gradle's GTR_URL), app.gamefa.com only when it does not answer
+    const val BACKUP = "https://app.gamefa.com"
     private const val HOLD_MS = 60 * 60_000L
 
     @Volatile
@@ -35,7 +37,7 @@ object Gtr {
     }
 
     /** a play.gamefa.com / app.gamefa.com address as it is now (the APK's mirror, a voice) */
-    fun swap(u: String): String = if (url == BACKUP) u.replace(MAIN, BACKUP) else u
+    fun swap(u: String): String = if (url == BACKUP) u.replace(MAIN, BACKUP) else u.replace(BACKUP, MAIN)
 
     fun start() {
         if (started) return

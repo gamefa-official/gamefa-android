@@ -33,7 +33,8 @@ object Offline {
      * every voice (filled from Amsterdam within a minute of its making); app.gamefa.com when it fails.
      */
     // (0.4.79: the second one is gamefa's server as it is now - app.diginoy.com while app.gamefa.com does not answer)
-    val AUDIO get() = listOf("https://play.gamefa.com/gtr/audio/", app.vitranslator.phone.Gtr.url + "/audio/")
+    // (owner 2026-12-07: gamefa.com out of the app): app.diginoy.com first, play.gamefa.com when it fails
+    val AUDIO get() = listOf(app.vitranslator.phone.Gtr.url + "/audio/", "https://play.gamefa.com/gtr/audio/")
     private const val TAG = "Offline"
     private val lines = ConcurrentHashMap<String, String>()
     /**

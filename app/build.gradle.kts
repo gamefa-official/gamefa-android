@@ -34,7 +34,7 @@ android {
         // gamefa: its own package, so it installs next to the original app
         applicationId = "com.gamefa.translator"
         // gamefa: the translation server (gtr, Amsterdam); each member's own key comes from the login
-        buildConfigField("String", "GTR_URL", "\"https://app.gamefa.com\"")
+        buildConfigField("String", "GTR_URL", "\"https://app.diginoy.com\"")
         // Android 8.0: PixelCopy of a window (the Xbox player) and the decoder writing to an ImageReader
         minSdk = 26
         targetSdk = 36
