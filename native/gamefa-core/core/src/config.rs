@@ -1196,7 +1196,8 @@ fn cover_shown() -> std::collections::BTreeMap<String, Shown> {
 /// «خیلی بالاتر» 15%).
 fn gamefa_above_subtitles(a: &mut Area) {
     a.placement = "custom".into();
-    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, 0.42, 0.80, 0.20);
+    // (2026-12-07 later, owner F144: "a bit lower: where I drew the line"): its bottom at 0.73
+    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, 0.53, 0.80, 0.20);
     a.out_valign = "bottom".into();
     a.out_halign = "center".into();
 }
@@ -1716,6 +1717,21 @@ impl Config {
             let style = self.style.clone();
             for a in self.areas.iter_mut().filter(|a| a.id == "subtitles") {
                 look.apply(a, &style);
+            }
+        }
+        // Gamefa (owner 2026-12-07, F144: "the mission written like the game's own by default, and always under the
+        // subtitles"): GTA VI's bottom instructions' Persian with no box, like the game (white, its words coloured),
+        // right under the subtitles' Persian wherever that is (their place, «بالا / پایین» included)
+        if active.game == "gta6" {
+            let sub = self.areas.iter().find(|a| a.id == "subtitles").map(|a| (a.out_y + a.out_h).clamp(0.0, 0.93));
+            if let Some(bottom) = sub {
+                for a in self.areas.iter_mut().filter(|a| a.id == "instructions") {
+                    a.placement = "custom".into();
+                    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, bottom + 0.005, 0.80, 0.06);
+                    a.out_valign = "top".into();
+                    a.out_halign = "center".into();
+                    a.background = "none".into();
+                }
             }
         }
         self.fx_view = self.fx_all();
@@ -2635,10 +2651,10 @@ mod gamefa_look_tests {
         let mut a = Area::default();
         GamefaLook { place: "game".into(), shift: -5, ..Default::default() }.apply(&mut a, &Style::default());
         assert_eq!(a.placement, "custom");
-        assert!((a.out_y - 0.47).abs() < 1e-9, "{}", a.out_y);
+        assert!((a.out_y - 0.58).abs() < 1e-9, "{}", a.out_y);
         let mut b = Area::default();
         GamefaLook { place: "game".into(), shift: -90, ..Default::default() }.apply(&mut b, &Style::default());
-        assert!((b.out_y - 0.62).abs() < 1e-9, "at most 20 down: {}", b.out_y);
+        assert!((b.out_y - 0.73).abs() < 1e-9, "at most 20 down: {}", b.out_y);
     }
 
     #[test]
