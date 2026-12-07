@@ -1,10 +1,7 @@
 package app.vitranslator.phone.ps
 
-import android.graphics.ImageFormat
-import android.media.ImageReader
-import android.os.Handler
-import android.os.HandlerThread
 import android.util.Log
+import app.vitranslator.phone.ps.chiaki.CantDisplayEvent
 import app.vitranslator.phone.ps.chiaki.Codec
 import app.vitranslator.phone.ps.chiaki.ConnectInfo
 import app.vitranslator.phone.ps.chiaki.ConnectVideoProfile
@@ -16,13 +13,22 @@ import app.vitranslator.phone.ps.chiaki.RumbleEvent
 import app.vitranslator.phone.ps.chiaki.Session
 import app.vitranslator.phone.ps.chiaki.VideoFPSPreset
 import app.vitranslator.phone.ps.chiaki.VideoResolutionPreset
+import app.vitranslator.phone.read.Levels
 import app.vitranslator.phone.read.Reader
-import app.vitranslator.phone.read.YuvFrame
+import app.vitranslator.phone.read.StreamOptions
+import app.vitranslator.phone.read.StreamStats
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 /**
  * PS Remote Play from the PS5, for reading only: chiaki-ng's session decodes the video with
- * MediaCodec straight into an ImageReader (no screen), no sound. Every frame is taken from the
- * reader at once and given back (so the decoder never waits); about 4 a second are read.
+ * MediaCodec straight into a GPU texture (GlFrames: no screen), no sound. Every frame is taken at
+ * once (so the decoder never waits); about 4 a second are copied and read.
+ *
+ * The stream's options (StreamOptions, the core's Streaming settings) choose the codec, the frame
+ * rate, the bitrate, the decoder, the copy off the GL thread's way (threaded), a keyframe at once
+ * after lost frames (fast recovery), and the numbers for the stream line.
  */
 class PsStream(
     private val console: PsConsole,
@@ -35,41 +41,53 @@ class PsStream(
 
         /** The PS5 asks for the user's login passcode (the PSN account has one). */
         fun onLoginPin(incorrect: Boolean)
+
+        /** The PS5 can't stream what it shows (true), or can again (false); the stream stays up. On chiaki's thread. */
+        fun onCantDisplay(cantDisplay: Boolean) {}
     }
 
     enum class State { CONNECTING, STREAMING, ENDED, FAILED }
 
-    private val thread = HandlerThread("ps-frames").apply { start() }
-    private val handler = Handler(thread.looper)
-    private var images: ImageReader? = null
     private var gl: GlFrames? = null
     private var session: Session? = null
+    private var poller: ScheduledExecutorService? = null
 
     /** frames the decoder gave (all of them, read or not) */
     @Volatile
     var frames = 0L
         private set
 
-    fun start(resolution: VideoResolutionPreset = VideoResolutionPreset.RES_1080P) {
-        val profile = ConnectVideoProfile.preset(resolution, VideoFPSPreset.FPS_30, Codec.CODEC_H264)
-        // gamefa: the decoder draws into the GPU (GlFrames), which converts any decoder's picture; the
-        // CPU's YUV ImageReader aborted the app on a Mali phone. YUV stays as the fallback when GL can't start.
-        val g = GlFrames(profile.width, profile.height, handler) { f ->
-            frames++
-            reader.offer(f)
+    /** The numbers for the stream line, while it's on (StreamOptions.stats). */
+    var stats: StreamStats? = null
+        private set
+
+    fun start(resolution: VideoResolutionPreset = VideoResolutionPreset.RES_1080P, options: StreamOptions = StreamOptions()) {
+        val profile = profile(resolution, options)
+        // (through the GPU: the decoder's own buffers can't be read by the CPU on every phone, see GlFrames)
+        val glFrames = GlFrames(profile.width, profile.height, options.threaded, Levels.ps5()) { frame ->
+            this.frames++
+            try {
+                reader.offer(frame)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "frame", e)
+            }
         }
-        val out: android.view.Surface
-        if (g.start()) {
-            gl = g
-            out = g.surface
-        } else {
-            out = yuvSurface(profile.width, profile.height)
+        val surface = if (glFrames.start()) glFrames.surface else null
+        if (surface == null) {
+            glFrames.stop()
+            listener.onState(State.FAILED, "video: the phone's GPU could not be used")
+            return
         }
+        gl = glFrames
 
         // 0.5.3: the game's sound on the phone, as «صدای بازی روی گوشی» says (the PS5 mutes the TV meanwhile)
         app.vitranslator.phone.ps.chiaki.Chiaki.gameAudio(app.vitranslator.phone.ps.chiaki.Chiaki.soundOn)
+        val info = ConnectInfo(
+            true, console.host, console.registKey, console.rpKey, profile,
+            decoder = if (options.software) 1 else 0, lowLatency = options.lowLatency, fastRecovery = options.fastRecovery,
+        )
         val s = try {
-            Session(ConnectInfo(true, console.host, console.registKey, console.rpKey, profile), logFile, false)
+            Session(info, logFile, false)
         } catch (e: CreateError) {
             listener.onState(State.FAILED, e.errorCode.toString())
             return
@@ -80,35 +98,43 @@ class PsStream(
                 is LoginPinRequestEvent -> listener.onLoginPin(ev.pinIncorrect)
                 is QuitEvent -> listener.onState(if (ev.reason.isError) State.FAILED else State.ENDED, ev.reasonString ?: ev.reason.toString())
                 is RumbleEvent -> Unit
+                is CantDisplayEvent -> listener.onCantDisplay(ev.cantDisplay)
             }
         }
-        s.setSurface(out)
+        s.setSurface(surface)
         session = s
+        if (options.stats) pollStats(s, profile)
         listener.onState(State.CONNECTING, null)
         val err = s.start()
         if (!err.isSuccess) listener.onState(State.FAILED, err.toString())
     }
 
-    /** The old way: the decoder into a YUV ImageReader the CPU reads. */
-    private fun yuvSurface(w: Int, h: Int): android.view.Surface {
-        val ir = ImageReader.newInstance(w, h, ImageFormat.YUV_420_888, 3)
-        ir.setOnImageAvailableListener({ r ->
-            val img = try {
-                r.acquireLatestImage()
-            } catch (e: IllegalStateException) {
-                null
-            } ?: return@setOnImageAvailableListener
+    /** The stream line's numbers from chiaki's decoder, once a second. */
+    private fun pollStats(s: Session, profile: ConnectVideoProfile) {
+        val st = StreamStats().apply {
+            width = profile.width
+            height = profile.height
+            codec = if (profile.codec == Codec.CODEC_H264) "H.264" else "H.265"
+        }
+        stats = st
+        val p = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "ps-stats").apply { isDaemon = true } }
+        poller = p
+        p.scheduleWithFixedDelay({
             try {
-                frames++
-                reader.offer(YuvFrame(img))
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "frame", e)
-            } finally {
-                img.close()
+                val v = s.videoStats() ?: return@scheduleWithFixedDelay
+                st.received = v[0]
+                st.bytes = v[1]
+                st.lost = v[2]
+                st.bad = v[3]
+                st.decoded = v[4]
+                st.decodeUs = v[5]
+                st.decodeCount = v[6]
+                st.keyframes = v[7]
+                if (st.decoder.isEmpty()) st.decoder = s.decoderName()
+            } catch (e: Throwable) {
+                Log.w(TAG, "stats", e)
             }
-        }, handler)
-        images = ir
-        return ir.surface
+        }, 0, 1, TimeUnit.SECONDS)
     }
 
     fun setLoginPin(pin: String) {
@@ -116,10 +142,10 @@ class PsStream(
     }
 
     fun stop() {
+        poller?.shutdownNow()
+        poller = null
         val s = session
         session = null
-        val ir = images
-        images = null
         val g = gl
         gl = null
         // 0.5.0 (crashes: "Hang: ChiakiNative.sessionStop/sessionFree", 38 times, 32 players): the session's stop waits for
@@ -135,16 +161,24 @@ class PsStream(
                 Log.w(TAG, "stop", e)
             }
             try {
-                ir?.close()
-                g?.release()
+                g?.stop()
             } catch (e: Throwable) {
                 Log.w(TAG, "stop release", e)
             }
-            thread.quitSafely()
         }, "ps-stop").start()
     }
 
     companion object {
         private const val TAG = "PsStream"
+
+        /**
+         * The video profile chiaki asks the PS5 for: the resolution's preset, at the options' frame rate,
+         * in H.264 or H.265, at the options' bitrate (else the preset's).
+         */
+        fun profile(resolution: VideoResolutionPreset, options: StreamOptions): ConnectVideoProfile {
+            val fps = if (options.fps == 60) VideoFPSPreset.FPS_60 else VideoFPSPreset.FPS_30
+            val p = ConnectVideoProfile.preset(resolution, fps, if (options.h265) Codec.CODEC_H265 else Codec.CODEC_H264)
+            return if (options.bitrateKbps > 0) p.copy(bitrate = options.bitrateKbps) else p
+        }
     }
 }

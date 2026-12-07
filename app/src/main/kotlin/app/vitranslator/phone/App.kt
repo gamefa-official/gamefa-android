@@ -18,6 +18,13 @@ class App : Application() {
         // gamefa: crash and problem reports (next start sends what went wrong)
         app.vitranslator.phone.ui.Reports.install(this)
         core = Cores.create(this, MlKitRecognizer())
+        // (the stream resolutions this app kept itself before the core had them: moved in, once)
+        try {
+            val prefs = Prefs(this)
+            core.adoptStreamResolutions(prefs.savedPsResolution, prefs.savedXboxResolution)
+        } catch (e: Exception) {
+            android.util.Log.w("App", "stream resolutions", e)
+        }
         gamefaDefaults()
         app.vitranslator.phone.ui.Reports.onStart(this)
         // gamefa: translations kept on the phone; the core asks this phone's own server first
@@ -60,8 +67,8 @@ class App : Application() {
             p.edit().putInt("defaults", 1).apply()
             // (0.4.95, owner 2026-11-29: "from now on only the game's subtitles": once more for everyone, every area but
             // the subtitles off, also those a player turned on after 0.4.93)
+            // (b196, owner 2026-12-06: "by default everything translated ticked": no more; the core turns every area on once)
             if (!p.getBoolean("lite_areas2", false)) {
-                subtitlesOnly()
                 p.edit().putBoolean("lite_areas", true).putBoolean("lite_areas2", true).apply()
             }
             // 0.4.97 (owner 2026-12-04: "the subtitles and the mission written under them", as Windows 0.1.61): once,
@@ -135,5 +142,9 @@ class App : Application() {
         /** Reading the game, while translating (TranslateService sets it). */
         @Volatile
         var reader: Reader? = null
+
+        /** The Remote Play stream's numbers, while it runs with the stream line on (stream_stats). */
+        @Volatile
+        var streamStats: app.vitranslator.phone.read.StreamStats? = null
     }
 }

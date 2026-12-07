@@ -690,7 +690,23 @@ class PlayPanel(h: Host) : Panel(h) {
                 TranslateService.start(h.act, TranslateService.Source.PS5)
                 if (showMode(h.act) == "sub" || showMode(h.act) == "both") subtitleScreen()
             }
-            "xbox" -> XboxActivity.open(h.act)
+            // AV3: VI's own Xbox player (sign-in with a code) or Microsoft's web player, as chosen in «منبع»
+            "xbox" -> if (Prefs(h.act).xboxWebPlayer) XboxActivity.open(h.act) else TranslateService.start(h.act, TranslateService.Source.XBOX)
+            // AV4: a USB capture card (the card is a camera to Android: its permission first, then MainActivity starts it;
+            // the microphone's for its sound asked once with it: without it, the picture alone)
+            "card" -> {
+                val ask = listOfNotNull(
+                    android.Manifest.permission.CAMERA.takeIf { h.act.checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED },
+                    android.Manifest.permission.RECORD_AUDIO.takeIf {
+                        Prefs(h.act).cardSound && !Prefs(h.act).cardSoundAsked && h.act.checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    },
+                )
+                if (ask.isEmpty()) TranslateService.start(h.act, TranslateService.Source.CARD)
+                else {
+                    if (android.Manifest.permission.RECORD_AUDIO in ask) Prefs(h.act).cardSoundAsked = true
+                    h.act.requestPermissions(ask.toTypedArray(), MainActivity.ASK_CAMERA)
+                }
+            }
             else -> h.go("source")
         }
     }
@@ -729,6 +745,23 @@ class PlayPanel(h: Host) : Panel(h) {
             visibility = View.GONE
         }
         val diag = line(9.5f, Color.argb(80, 255, 255, 255)).apply { setPadding(k.dp(12), 0, k.dp(12), k.dp(6)) }
+        // Gamefa (owner 2026-12-07: "when the game's phone opens or a message is read, the screen in two: the subtitles
+        // and the dub on top, the messages below; sideways left and right. Now the messages fall on the subtitles"): the
+        // phone's messages in their own half while the game's phone is up (and 3 s after), the subtitles in the other
+        val phoneBox = TextView(h.act).apply {
+            setTextColor(Color.WHITE)
+            textDirection = View.TEXT_DIRECTION_RTL
+            gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+            setLineSpacing(0f, 1.25f)
+            background = k.round(Color.argb(170, 28, 28, 34), 14)
+            setPadding(k.dp(18), k.dp(12), k.dp(18), k.dp(12))
+            visibility = View.GONE
+        }
+        val phoneHalf = FrameLayout(h.act).apply {
+            setPadding(k.dp(12), k.dp(12), k.dp(12), k.dp(12))
+            addView(phoneBox, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+            visibility = View.GONE
+        }
         // owner 2026-11-22: until the translation runs, never a black screen with nothing on it: what is
         // happening and what to do, large, in the middle; a start button when it is not running
         val noticeTitle = line(28f, Color.WHITE)
@@ -822,6 +855,7 @@ class PlayPanel(h: Host) : Panel(h) {
         val root = FrameLayout(h.act).apply {
             setBackgroundColor(Color.BLACK)
             addView(center, FrameLayout.LayoutParams(-1, -1))
+            addView(phoneHalf, FrameLayout.LayoutParams(-1, -1))
             addView(notice, FrameLayout.LayoutParams(-1, -1))
             addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             addView(icon("✕") { d.dismiss() }.apply { tag = "top" }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.RIGHT))
@@ -1005,6 +1039,11 @@ class PlayPanel(h: Host) : Panel(h) {
         val infoSeen = HashMap<String, Pair<Long, String>>()
         val infoLast = HashMap<String, Long>()
         var infoNewAt = 0L
+        // (the split: when the phone was last up, since when, and the layout drawn: 0 none, 1 top/bottom, 2 side by side)
+        var phoneLastAt = 0L
+        var phoneSince = 0L
+        var splitDrawn = 0
+        var splitW = 0
         var lookSz = -1f
         var lookFace: android.graphics.Typeface? = null
         var shownAt = 0L
@@ -1082,7 +1121,41 @@ class PlayPanel(h: Host) : Panel(h) {
                         // them), and one that left the game's screen kept 30 s - unless new information came after it left
                         // (0.4.91: the game's cards and the phone's messages too, unless shown in their places)
                         val tips = SubStyle.tips(h.act)
-                        val boxAreas = BOX_AREAS.filter { a -> if (a in INFO_AREAS) tips else !(inPlace && rects.containsKey(a)) }
+                        // (the phone's messages: their own half, not the box under the subtitles)
+                        val phoneOn = all.lastOrNull { it.areaId == "phone" && it.translated.isNotBlank() }
+                            ?.let { la -> shownAreas?.contains("phone") ?: (System.currentTimeMillis() - la.timeMs < 15000) } == true
+                        if (phoneOn) {
+                            if (t - phoneLastAt > 3000) phoneSince = t - 1000
+                            phoneLastAt = t
+                        }
+                        val split = !(inPlace && rects.containsKey("phone")) && t - phoneLastAt < 3000
+                        val mode = if (!split) 0 else if (root.width > root.height) 2 else 1
+                        if (mode != splitDrawn || (mode != 0 && root.width != splitW)) {
+                            splitDrawn = mode
+                            splitW = root.width
+                            val W = root.width
+                            val Hh = root.height
+                            center.layoutParams = when (mode) {
+                                1 -> FrameLayout.LayoutParams(-1, Hh / 2, Gravity.TOP)
+                                2 -> FrameLayout.LayoutParams(W / 2, -1, Gravity.LEFT)
+                                else -> FrameLayout.LayoutParams(-1, -1)
+                            }
+                            phoneHalf.layoutParams = when (mode) {
+                                1 -> FrameLayout.LayoutParams(-1, Hh / 2, Gravity.BOTTOM)
+                                else -> FrameLayout.LayoutParams(W / 2, -1, Gravity.RIGHT)
+                            }
+                            phoneHalf.visibility = if (mode == 0) View.GONE else View.VISIBLE
+                        }
+                        if (mode != 0) {
+                            // (the messages read since the phone came up, each once, the newest last: at most 5)
+                            val msgs = all.filter { it.areaId == "phone" && it.translated.isNotBlank() && it.timeMs >= phoneSince - 60000 }
+                                .map { it.translated.replace("🎮", "⌨").trim() }.distinct().takeLast(5)
+                            phoneBox.text = msgs.joinToString("\n\n")
+                            phoneBox.textSize = SubStyle.size(h.act) * 0.7f
+                            phoneBox.typeface = SubStyle.face(h.act)
+                            phoneBox.visibility = if (msgs.isEmpty()) View.GONE else View.VISIBLE
+                        }
+                        val boxAreas = BOX_AREAS.filter { a -> if (a in INFO_AREAS) tips else !(inPlace && rects.containsKey(a)) && a != "phone" }
                         for (a in boxAreas) {
                             val la = all.lastOrNull { it.areaId == a && it.translated.isNotBlank() } ?: continue
                             val on = shownAreas?.contains(a) ?: (System.currentTimeMillis() - la.timeMs < 15000)

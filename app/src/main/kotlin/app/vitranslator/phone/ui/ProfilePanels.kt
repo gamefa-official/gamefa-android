@@ -9,7 +9,7 @@ import app.vitranslator.phone.R
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** The fonts bundled with the app (the desktop's BUNDLED_FONTS, SIL Open Font License). */
+/** The fonts bundled with the shared core (the desktop's BUNDLED_FONTS, SIL Open Font License): the core's settings schema. */
 object Fonts {
     /** the core's own list (fontList), read once */
     private val core: List<String> by lazy {
@@ -20,31 +20,24 @@ object Fonts {
         }
     }
 
-    val BUNDLED = listOf(
-        "Lalezar" to "heavy display, great for game titles",
-        "Changa" to "bold geometric",
-        "Cairo" to "clean, many weights",
-        "Tajawal" to "clean text",
-        "Noto Sans Arabic Medium" to "like GTA VI's subtitles",
-    )
+    /** name, what it's good for, its file */
+    private val bundled get() = Schema.list("fonts")
 
     fun options(withDefault: String?): List<Pair<String, String>> {
         val o = mutableListOf<Pair<String, String>>()
         if (withDefault != null) o += "" to withDefault
         o += (Kit.GROUP + "bundled") to T("Included with the app")
-        for ((n, note) in BUNDLED) o += n to "$n — ${T(note)}"
+        for (f in bundled) o += f.optString("name") to "${f.optString("name")} — ${T(f.optString("note"))}"
         // (any other font the core bundles)
-        for (n in core) if (BUNDLED.none { it.first == n }) o += n to n
+        for (n in core) if (bundled.none { it.optString("name") == n }) o += n to n
         return o
     }
 
-    fun face(k: Kit, name: String): Typeface? = when {
-        name.startsWith("Lalezar") -> k.font("Lalezar-Regular.ttf")
-        name.startsWith("Changa") -> k.font("Changa.ttf")
-        name.startsWith("Cairo") -> k.font("Cairo.ttf")
-        name.startsWith("Tajawal") -> k.font("Tajawal-Regular.ttf")
-        name.startsWith("Noto Sans Arabic") -> k.font("NotoSansArabic.ttf")
-        else -> null
+    /** a font's look ("Noto Sans Arabic" is drawn from "Noto Sans Arabic Medium"'s file too) */
+    fun face(k: Kit, name: String): Typeface? {
+        if (name.isEmpty()) return null
+        val f = bundled.firstOrNull { name.startsWith(it.optString("name")) || it.optString("name").startsWith(name) } ?: return null
+        return f.optString("file").takeIf { it.isNotEmpty() }?.let { k.font(it) }
     }
 }
 
@@ -102,6 +95,26 @@ class ProfilePanel(h: Host) : Panel(h) {
             if (builtin) T("Built-in profiles get updates for the game automatically. A copy keeps your changes and stays yours.")
             else T("Your changes to read areas, text style and game pages are saved in this profile."), small = true,
         ).apply { setPadding(0, k.dp(10), 0, 0) })
+        // how translations look (every profile, your own too: a copy kept the look it was copied with, and had nowhere
+        // to change it)
+        run {
+            add(k.h3(T("How translations look")))
+            val cover = cfg.coverLook()
+            for ((on, label) in listOf(false to T("Above the game's text"), true to T("Over the game's text, on a black box that hides it"))) {
+                add(k.card(12, k.switch(label, cover == on) {
+                    if (it != (cover == on)) {
+                        cfg.setCoverLook(if (it) on else !on)
+                        h.rerender()
+                    }
+                }).apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
+                // (under "Above the game's text", while it's the look: the translation following the game's lines)
+                if (!on && !cover) {
+                    add(k.card(12, k.switch(T("Follow the game's lines up and down"), cfg.followLook()) {
+                        cfg.setFollowLook(it)
+                    }).apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(4); marginStart = k.dp(16) } })
+                }
+            }
+        }
     }
 }
 
@@ -122,6 +135,12 @@ private val AREA_FA = mapOf(
     "car_card" to "کارت ماشین (پایین راست)",
 )
 
+/** b197 (owner 2026-12-06: "with the phone's messages, the menus and the notices on, the subtitles go wrong; take them out"):
+ * on the phone always off (the core) and not shown: these read areas, these What's-translated groups and switches */
+private val OFF_AREAS = setOf("notices")
+private val OFF_GROUPS = setOf("menus")
+private val OFF_SWITCHES = setOf("game_notices")
+
 class AreasPanel(h: Host) : Panel(h) {
     private val preview = PreviewView(k, cfg)
     private var selected: String? = null
@@ -139,6 +158,9 @@ class AreasPanel(h: Host) : Panel(h) {
             selected = id
             drawList()
         }
+        // (its card then shows the custom position)
+        preview.madeCustom = { drawList() }
+        preview.editAreas = true
     }
 
     /** an area's percentage fields, refreshed when it is dragged */
@@ -153,6 +175,9 @@ class AreasPanel(h: Host) : Panel(h) {
         add(k.muted("بخش‌هایی از صفحهٔ بازی که برنامه می‌خواند. کلید هر بخش همان دو گزینهٔ «بازی» است: «هدف مأموریت و راهنمای بازی» و «پیام‌های گوشی، منوها و اعلان‌ها». اندازه، فونت و رنگ متن در «ظاهر زیرنویس».", small = true))
         if (!cfg.locked()) add(k.muted(T("Each area is read separately. Position and size are a percentage of the window, so they stay right if the window is resized.")))
         // the picture with the areas: drag a box to move it, its corner to resize
+        // (the same preview each time: out of the last refresh's stage first, or adding it again
+        // throws "The specified child already has a parent", as a header switch did here)
+        (preview.parent as? android.view.ViewGroup)?.removeView(preview)
         val stage = FrameLayout(h.act).apply {
             background = k.round(k.stage, 12, k.line)
             clipToOutline = true
@@ -187,7 +212,9 @@ class AreasPanel(h: Host) : Panel(h) {
         numbers.clear()
         preview.selected = selected
         val areas = cfg.areas()
-        for (i in 0 until areas.length()) list.addView(areaCard(areas.getJSONObject(i)))
+        // (not the game's parts the app reads by itself, GTA VI's help box: switched in Game pages)
+        // (b197, owner 2026-12-06: the phone's messages and the message notices are out of the phone app: not listed)
+        for (i in 0 until areas.length()) areas.getJSONObject(i).takeIf { !it.optBoolean("unlisted") && it.optString("id") !in OFF_AREAS }?.let { list.addView(areaCard(it)) }
     }
 
     private fun lp(top: Int) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(top) }
@@ -248,13 +275,13 @@ class AreasPanel(h: Host) : Panel(h) {
         card.addView(head)
         // (0.5.13: a built-in profile's look and place can't be changed here: no greyed copy of «ظاهر زیرنویس» either)
         if (!sel || locked) {
-            card.addView(k.muted(T("Translation: {where}", "where" to T(PLACEMENTS.firstOrNull { it.first == a.optString("placement") }?.second ?: "")), small = true).apply { setPadding(0, k.dp(6), 0, 0) })
+            card.addView(k.muted(T("Translation: {where}", "where" to (Schema.options("placements").firstOrNull { it.first == a.optString("placement") }?.second ?: "")), small = true).apply { setPadding(0, k.dp(6), 0, 0) })
             return card
         }
         val ctl = ArrayList<View>()
         fun c(v: View) = v.also { ctl.add(it); card.addView(it) }
 
-        c(k.field(T("Translation"), k.select(PLACEMENTS.map { it.first to T("Translation: {where}", "where" to T(it.second)) }, a.optString("placement", "over")) { v ->
+        c(k.field(T("Translation"), k.select(Schema.options("placements").map { it.first to T("Translation: {where}", "where" to it.second) }, a.optString("placement", "over")) { v ->
             if (v == "custom") toCustom(a) else a.put("placement", v)
             changed()
             drawList()
@@ -264,24 +291,24 @@ class AreasPanel(h: Host) : Panel(h) {
             a.put("font_family", it)
             changed()
         }))
-        c(k.field(T("Background"), k.select(listOf("" to T("Its text style's box"), "none" to T("None — outlined text, like game subtitles"), "game" to T("Game-style dark box")), a.optString("background")) {
+        c(k.field(T("Background"), k.select(Schema.options("backgrounds"), a.optString("background")) {
             a.put("background", it)
             changed()
         }))
-        c(k.check(T("Match the game's text size"), a.optBoolean("match_size", true)) {
-            a.put("match_size", it)
-            changed()
-            drawList()
-        })
+        // (the player's own, even with a built-in profile: not one of the area's controls)
+        readerField(k, cfg, listOf("area:$id"))?.let { card.addView(it) }
         c(k.check(T("Only text centred in the picture (subtitles)"), a.optBoolean("centered_only")) {
             a.put("centered_only", it)
             changed()
         })
-        c(k.field(if (a.optBoolean("match_size", true)) T("Fine-tune") else T("Text size"),
+        val sizeField = k.field(if (a.optBoolean("match_size", true)) T("Fine-tune") else T("Text size"),
             k.slider(0.5f, 2f, 0.05f, a.optDouble("font_scale", 1.0).toFloat(), { "${Math.round(it * 100)}%" }) {
                 a.put("font_scale", Math.round(it * 100) / 100.0)
                 changed()
-            }))
+            })
+        c(sizeField)
+        // (the slider's name: the game's size fine-tuned while matching it, the text's own size otherwise)
+        val sizeLabel = { (sizeField.getChildAt(0) as? android.widget.TextView)?.text = if (a.optBoolean("match_size", true)) T("Fine-tune") else T("Text size") }
         // its text style (the profile's until changed here)
         val open = id in styleOpen
         val styleHead = k.row(k.icon(R.drawable.ic_chevron, k.muted, 14).apply { rotation = if (open) 90f else 0f }, k.text(T("Text style"), k.base - 0.5f, k.text, k.bold), gap = 6).apply {
@@ -292,12 +319,12 @@ class AreasPanel(h: Host) : Panel(h) {
             }
         }
         card.addView(styleHead)
-        if (open) styleForm(a, card, ctl)
+        if (open) styleForm(a, card, ctl, sizeLabel)
 
         card.addView(k.label(T("Read area")).apply { setPadding(0, k.dp(14), 0, 0) })
         c(posGrid(a, listOf("x", "y", "w", "h")))
         if (a.optString("placement") != "custom") {
-            c(k.field(T("Text sits"), k.select(TEXT_POS.map { it.first to T(it.second) }, a.optString("text_pos")) {
+            c(k.field(T("Text sits"), k.select(Schema.options("text_pos"), a.optString("text_pos")) {
                 a.put("text_pos", it)
                 changed()
             }))
@@ -305,29 +332,41 @@ class AreasPanel(h: Host) : Panel(h) {
             card.addView(k.label(T("Translation region")).apply { setPadding(0, k.dp(14), 0, 0) })
             c(posGrid(a, listOf("out_x", "out_y", "out_w", "out_h")))
             c(k.row(
-                k.grow(k.select(listOf("top" to T("Text at the top"), "middle" to T("Text in the middle"), "bottom" to T("Text at the bottom")), a.optString("out_valign", "bottom")) {
+                k.grow(k.select(Schema.options("valign"), a.optString("out_valign", "bottom")) {
                     a.put("out_valign", it)
                     changed()
                 }),
-                k.grow(k.select(listOf("right" to T("Right"), "center" to T("Centre"), "left" to T("Left")), a.optString("out_halign", "center")) {
+                k.grow(k.select(Schema.options("halign"), a.optString("out_halign", "center")) {
                     a.put("out_halign", it)
                     changed()
                 }),
             ).apply { layoutParams = lp(8) })
         }
         if (locked) for (v in ctl) disable(v)
+        fxForm(id, card)
         return card
     }
 
-    private fun disable(v: View) {
-        v.isEnabled = false
-        v.alpha = 0.5f
-        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) disable(v.getChildAt(i))
+    /** How the area's translation comes on screen (the desktop's fxFields; the core's settings schema): the player's
+     *  own, a built-in profile's areas too. An item for one look of the profile is greyed out with the other, with its note. */
+    private fun fxForm(id: String, card: LinearLayout) {
+        val fx = cfg.fxOf(id)
+        val cover = cfg.coverLook()
+        card.addView(k.label(T("Showing the translation")).apply { setPadding(0, k.dp(14), 0, 0) })
+        for (i in Schema.items("fx")) {
+            val look = i.optString("look")
+            val off = (look == "cover" && !cover) || (look == "above" && cover)
+            card.addView(k.item(i, { fx.opt(it) }) { key, v ->
+                cfg.setFx(id, key, v)
+                preview.invalidate()
+            }.apply { if (off) disable(this) })
+            if (off) i.optString("off_note").takeIf { it.isNotEmpty() }?.let { card.addView(k.muted(T(it), small = true)) }
+        }
     }
 
     /** Four percentage fields for a rectangle kept as fractions (the desktop's posGrid). */
     private fun posGrid(a: JSONObject, keys: List<String>): View {
-        val labels = listOf("Left %", "Top %", "Width %", "Height %")
+        val labels = Schema.strings("pos_labels").ifEmpty { listOf("Left %", "Top %", "Width %", "Height %") }
         val row = k.row(gap = 6)
         val edits = ArrayList<android.widget.EditText>()
         keys.forEachIndexed { i, key ->
@@ -351,8 +390,8 @@ class AreasPanel(h: Host) : Panel(h) {
         return row.apply { layoutParams = lp(6) }
     }
 
-    /** The desktop's STYLE_FIELDS for one area: its own style from its first change on. */
-    private fun styleForm(a: JSONObject, card: LinearLayout, ctl: ArrayList<View>) {
+    /** The desktop's STYLE_FIELDS for one area (the core's settings schema): its own style from its first change on. */
+    private fun styleForm(a: JSONObject, card: LinearLayout, ctl: ArrayList<View>, sizeLabel: () -> Unit) {
         val s = Cfg.styleOf(a, cfg.style())
         fun set(key: String, v: Any) {
             if (!a.has("style") || a.isNull("style")) a.put("style", Cfg.clone(cfg.style()))
@@ -361,18 +400,28 @@ class AreasPanel(h: Host) : Panel(h) {
             preview.invalidate()
         }
         fun c(v: View) = v.also { ctl.add(it); card.addView(it) }
-        c(k.field(T("Text size (px at 1080p; scales with the game window)"), k.slider(10f, 96f, 1f, s.optDouble("font_size", 26.0).toFloat(), { "${it.toInt()} px" }) { set("font_size", it.toInt()) }))
-        c(k.check(T("Bold"), s.optBoolean("bold")) { set("bold", it) })
-        c(k.field(T("Line spacing"), k.slider(1f, 2.2f, 0.05f, s.optDouble("line_height", 1.5).toFloat(), { String.format(java.util.Locale.ROOT, "%.2f", it) }) { set("line_height", Math.round(it * 100) / 100.0) }))
-        c(k.field(T("Text colour"), k.colorPick(s.optString("text_color", "#ffffff")) { set("text_color", it) }))
-        c(k.check(T("Colour highlighted words like the game does"), s.optBoolean("keep_colors", true)) { set("keep_colors", it) })
-        c(k.field(T("Box colour"), k.colorPick(s.optString("bg_color", "#000000")) { set("bg_color", it) }))
-        c(k.field(T("Box opacity"), k.slider(0f, 1f, 0.05f, s.optDouble("bg_opacity", 0.65).toFloat(), { String.format(java.util.Locale.ROOT, "%.2f", it) }) { set("bg_opacity", Math.round(it * 100) / 100.0) }))
-        c(k.field(T("Box padding"), k.slider(0f, 30f, 1f, s.optDouble("padding", 10.0).toFloat(), { it.toInt().toString() }) { set("padding", it.toInt()) }))
-        c(k.field(T("Box corner roundness"), k.slider(0f, 30f, 1f, s.optDouble("radius", 10.0).toFloat(), { it.toInt().toString() }) { set("radius", it.toInt()) }))
-        c(k.field(T("Text outline colour"), k.colorPick(s.optString("outline_color", "#000000")) { set("outline_color", it) }))
-        c(k.field(T("Text outline width"), k.slider(0f, 6f, 0.5f, s.optDouble("outline_width", 0.0).toFloat(), { String.format(java.util.Locale.ROOT, "%.2f", it) }) { set("outline_width", it.toDouble()) }))
-        c(k.check(T("Text shadow"), s.optBoolean("shadow")) { set("shadow", it) })
+        // "Match the game's text size" just above the text size; a size picked there unticks it (the size picked is the
+        // one used from then on)
+        var match: SwitchRow? = null
+        for (i in Schema.items("style")) {
+            if (i.optString("key") == "font_size") {
+                match = k.check(T("Match the game's text size"), a.optBoolean("match_size", true)) {
+                    a.put("match_size", it)
+                    cfg.touched("areas")
+                    preview.invalidate()
+                    sizeLabel()
+                }
+                c(match)
+            }
+            c(k.item(i, { if (s.has(it) && !s.isNull(it)) s.opt(it) else null }) { key, v ->
+                if (key == "font_size" && a.optBoolean("match_size", true)) {
+                    a.put("match_size", false)
+                    match?.set(false)
+                    sizeLabel()
+                }
+                set(key, v)
+            })
+        }
         if (a.has("style") && !a.isNull("style")) {
             c(k.button(T("Reset to defaults")) {
                 a.put("style", org.json.JSONObject.NULL)
@@ -406,23 +455,34 @@ class AreasPanel(h: Host) : Panel(h) {
         preview.invalidate()
     }
 
-    companion object {
-        val PLACEMENTS = listOf(
-            "under_text" to "Below the game's text box (same left edge, at most its width)",
-            "above_text" to "Just above the game's text (centred on it)",
-            "above" to "Above the area", "below" to "Below the area", "right" to "To the right", "left" to "To the left",
-            "over" to "On top of the area", "custom" to "Custom position (drag it in the preview)",
-        )
-        val TEXT_POS = listOf(
-            "" to "Automatic for this placement",
-            "top-left" to "Top left", "top-center" to "Top centre", "top-right" to "Top right",
-            "middle-left" to "Middle left", "middle-center" to "Middle centre", "middle-right" to "Middle right",
-            "bottom-left" to "Bottom left", "bottom-center" to "Bottom centre", "bottom-right" to "Bottom right",
-        )
-    }
 }
 
 // ------------------------------------------------------------------------------------- Game pages
+
+/**
+ * What's translated (Game pages): the name and the note of each switch the core lists for a game (page_options
+ * "groups"; GTA VI's: the phone, the pause menu, the help and notices).
+ */
+/** What's translated: the headings the core's switches go under ("group"), in their order, and each switch's name and
+ *  note (the core's settings schema; the desktop's CONTENT_GROUPS and CONTENT_TEXT) */
+private fun contentGroups() = Schema.list("content_groups").map { it.optString("id") to it.optString("title") }
+private fun contentText(id: String) = Schema.obj("content_switches").optJSONObject(id)
+
+/**
+ * The text reader for one item's things ("area:<id>", "page:<switch id>", "chat", "bubble"): the phone's reader or
+ * PaddleOCR, saved in config.json's `readers`. Null where this build has only the phone's reader, or nothing to read.
+ */
+fun readerField(k: Kit, cfg: Cfg, keys: List<String>): View? {
+    val r = Schema.readers ?: return null
+    if (keys.isEmpty()) return null
+    val paddle = r.optJSONArray("paddle_by_default")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+    val cur = cfg.c.optJSONObject("readers")?.optString(keys[0]).takeUnless { it.isNullOrEmpty() } ?: if (keys[0] in paddle) "paddle" else "system"
+    return k.field(T(r.optString("label")), k.select(Schema.options(r.optJSONArray("options")), cur) { v ->
+        val m = cfg.c.optJSONObject("readers") ?: JSONObject().also { cfg.c.put("readers", it) }
+        for (key in keys) m.put(key, v)
+        cfg.touched("readers")
+    })
+}
 
 /** Game pages: the game's own pages that get a hand-made translation, in the game's look. */
 class PagesPanel(h: Host) : Panel(h) {
@@ -434,6 +494,11 @@ class PagesPanel(h: Host) : Panel(h) {
         val game = cfg.profileGame()
         val box = k.column()
         add(box)
+        // (an older core's one switch for how the pages are read; a newer one has a text reader on each item)
+        if (Schema.readers == null && Schema.items("pages_reader").isNotEmpty()) {
+            add(k.section(T("Reading the pages")))
+            configItems("pages_reader")
+        }
         h.io {
             val script = try {
                 App.core.pageOptions(game)?.let { JSONObject(it) }
@@ -452,6 +517,15 @@ class PagesPanel(h: Host) : Panel(h) {
 
     private fun draw(box: LinearLayout, script: JSONObject?, game: String) {
         box.removeAllViews()
+        val groups = script?.optJSONArray("groups")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }?.filter { contentText(it.optString("id")) != null && contentGroups().any { h -> h.first == it.optString("group") } && it.optString("group") !in OFF_GROUPS && it.optString("id") !in OFF_SWITCHES } ?: emptyList()
+        // (GTA VI's phone in the hand — its WhatUp chats translated on a second phone beside it: shown or not, the
+        // player's, whatever the profile; with a core that lists What's translated, it's one of those switches)
+        if (false && game == "gta6" && groups.isEmpty()) {
+            val card = k.card(12, k.switch(T("Phone translations"), cfg.bool("phone_text", true)) { cfg.put("phone_text", it) })
+            card.addView(k.muted(T("The phone's WhatUp chats, translated on a second phone beside it."), small = true))
+            card.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) }
+            box.addView(card)
+        }
         val pages = script?.optJSONArray("pages")
         if (script == null || pages == null || pages.length() == 0) {
             box.addView(k.callout(
@@ -464,10 +538,14 @@ class PagesPanel(h: Host) : Panel(h) {
         val o = cfg.profileOpts()
         val more = o.optJSONObject("more") ?: JSONObject().also { o.put("more", it) }
         val options = script.optJSONArray("options") ?: JSONArray()
+        if (groups.isNotEmpty()) contentCard(box, groups, options, more, script, game)
+        val covered = groups.flatMap { g -> g.optJSONArray("pages")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList() }.toSet()
         for (i in 0 until options.length()) {
             val opt = options.getJSONObject(i)
             val id = opt.optString("id")
-            val on = if (more.has(id)) more.optBoolean(id) else opt.optBoolean("on")
+            if (id in covered) continue // (one of What's translated above)
+            if (id.startsWith("pause_") || id in OFF_SWITCHES) continue // (b197: out of the phone app)
+            val on = optionOn(options, more, id)
             val card = k.card(12,
                 k.switch(scriptText(opt.opt("name")).ifEmpty { id }, on) {
                     more.put(id, it)
@@ -475,10 +553,98 @@ class PagesPanel(h: Host) : Panel(h) {
                     cfg.touched("profile_opts")
                 })
             scriptText(opt.opt("about")).takeIf { it.isNotEmpty() }?.let { card.addView(k.muted(it, small = true)) }
+            readerField(k, cfg, listOf("page:$id"))?.let { card.addView(it) }
             card.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
             box.addView(card)
         }
         fontsCard(box)
+    }
+
+    /**
+     * What's translated: the dialogue always; each of the game's switches (the core's list, page_options "groups")
+     * stands for read areas, pages of the game and the phone, shown on when any of them is on and switching them
+     * all; "Dialogue only" turns them and the game's other page switches off.
+     */
+    private fun contentCard(box: LinearLayout, groups: List<JSONObject>, options: JSONArray, more: JSONObject, script: JSONObject, game: String) {
+        fun strings(g: JSONObject, key: String) = g.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+        val areas = cfg.areas()
+        fun areaOn(id: String) = (0 until areas.length()).any { areas.getJSONObject(it).let { a -> a.optString("id") == id && a.optBoolean("enabled", true) } }
+        // each switch is one thing: a setting (the phone's), read areas, or pages of the game
+        fun groupOn(g: JSONObject): Boolean {
+            val setting = g.optString("setting")
+            // (the message bubble: as the phone in settings from before its own switch)
+            if (setting == "phone_bubble") return cfg.bool("phone_bubble", cfg.bool("phone_text", true))
+            if (setting.isNotEmpty()) return cfg.bool(setting, true)
+            val ids = strings(g, "areas")
+            if (ids.isNotEmpty()) return ids.any(::areaOn)
+            return strings(g, "pages").any { optionOn(options, more, it) }
+        }
+        fun setGroup(g: JSONObject, on: Boolean) {
+            g.optString("setting").takeIf { it.isNotEmpty() }?.let { cfg.put(it, on) }
+            val ids = strings(g, "areas")
+            for (i in 0 until areas.length()) areas.getJSONObject(i).takeIf { it.optString("id") in ids }?.let {
+                it.put("enabled", on)
+                cfg.setShown("area", it.optString("id"), on)
+            }
+            for (id in strings(g, "pages")) {
+                more.put(id, on)
+                cfg.setShown("page", id, on)
+            }
+            cfg.touched("areas", "profile_opts")
+        }
+        val card = k.card(12, k.text(T("What's translated"), k.base, k.text, k.bold))
+        val dialogue = k.switch(T("Dialogue and subtitles"), true) {}.apply { isEnabled = false }
+        card.addView(dialogue)
+        card.addView(k.muted(T("Always translated."), small = true))
+        // the switches under their headings
+        for ((heading, title) in contentGroups()) {
+            val under = groups.filter { it.optString("group") == heading }
+            if (under.isEmpty()) continue
+            card.addView(k.text(T(title), k.base, k.text, k.bold).apply { setPadding(0, k.dp(14), 0, 0) })
+            for (g in under) {
+                val words = contentText(g.optString("id")) ?: continue
+                card.addView(k.switch(T(words.optString("name")), groupOn(g)) { setGroup(g, it) })
+                card.addView(k.muted(T(words.optString("about")), small = true))
+                // (what its text reader is for: its pages, its read areas, or the phone's chats or message bubble)
+                val setting = g.optString("setting")
+                val keys = when (setting) {
+                    "phone_text" -> listOf("chat")
+                    "phone_bubble" -> listOf("bubble")
+                    "" -> strings(g, "areas").map { "area:$it" } + strings(g, "pages").map { "page:$it" }
+                    else -> emptyList()
+                }
+                readerField(k, cfg, keys)?.let { card.addView(it) }
+            }
+        }
+        card.addView(k.button(T("Dialogue only")) {
+            for (g in groups) setGroup(g, false)
+            for (i in 0 until options.length()) {
+                val id = options.getJSONObject(i).optString("id")
+                more.put(id, false)
+                cfg.setShown("page", id, false)
+            }
+            cfg.touched("profile_opts")
+            draw(box, script, game)
+        }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = k.dp(12) } })
+        card.addView(k.muted(T("Turns off everything here except the dialogue and subtitles."), small = true).apply { setPadding(0, k.dp(6), 0, 0) })
+        card.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) }
+        box.addView(card)
+    }
+
+    /**
+     * A page switch as the profile has it: as set; else, one split from an older switch ("inherits"), as that one
+     * is (down the chain, a few at most: the map's index from the map, the map from the pause menu); else the
+     * script's default (the core's pagescript::option_on).
+     */
+    private fun optionOn(options: JSONArray, more: JSONObject, id: String, depth: Int = 0): Boolean {
+        if (more.has(id)) return more.optBoolean(id)
+        val opt = (0 until options.length()).map { options.getJSONObject(it) }.firstOrNull { it.optString("id") == id } ?: return false
+        val old = opt.optString("inherits")
+        if (old.isNotEmpty() && old != id && depth < 4) {
+            if ((0 until options.length()).any { options.getJSONObject(it).optString("id") == old }) return optionOn(options, more, old, depth + 1)
+            if (more.has(old)) return more.optBoolean(old)
+        }
+        return opt.optBoolean("on")
     }
 
     private fun fontsCard(box: LinearLayout) {

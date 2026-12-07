@@ -76,7 +76,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
 
     fun font(file: String): Typeface = cache.getOrPut(file) {
         try {
-            Typeface.createFromAsset(ctx.assets, "fonts/$file")
+            Kit.fontFile(ctx, file)?.let { Typeface.createFromFile(it) } ?: Typeface.DEFAULT
         } catch (e: RuntimeException) {
             Typeface.DEFAULT
         }
@@ -388,6 +388,102 @@ class Kit(val ctx: Context, val dark: Boolean) {
         }
     }
 
+    // ---- the mobile screens' parts (the bottom bar's screens)
+
+    /** A screen's title: big, with what the screen is for under it. */
+    fun pageTitle(title: String, sub: String? = null, end: View? = null): View {
+        val col = column(text(title, base + 15f, text, heavy).apply { setLineSpacing(0f, 1f) })
+        if (!sub.isNullOrEmpty()) col.addView(text(sub, base - 0.5f, muted).apply { setPadding(0, dp(2), 0, 0) })
+        val r = if (end == null) column(col) else row(grow(col), end, gap = 12)
+        return r.apply { setPadding(0, dp(18), 0, dp(14)) }
+    }
+
+    /** A section's heading inside a screen (bold, a little bigger than the text). */
+    fun section(s: String) = text(s, base + 2.5f, text, heavy).apply { setPadding(0, dp(20), 0, dp(10)) }
+
+    /** An icon on a soft square of its colour (the More tiles, the cards' leading icons). */
+    fun iconChip(res: Int, color: Int, size: Int = 44, icon: Int = 22) = ImageView(ctx).apply {
+        setImageDrawable(tinted(res, color, icon))
+        scaleType = ImageView.ScaleType.CENTER
+        background = round((color and 0x00ffffff) or (if (dark) 0x2a000000 else 0x1f000000), 14)
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+    }
+
+    /** A rounded card of the mobile screens: a bigger radius than [card], no elevation. */
+    fun box(pad: Int = 16, vararg kids: View): LinearLayout = column(*kids).apply {
+        background = round(panel, 22, line)
+        setPadding(dp(pad), dp(pad), dp(pad), dp(pad))
+    }
+
+    /**
+     * A segmented choice (two or three short options side by side in a pill): [changed] gets the value
+     * picked. The chosen one is a lifted pill with an accent border, as the mockups' tabs.
+     */
+    fun segmented(options: List<Pair<String, String>>, value: String, changed: (String) -> Unit): LinearLayout {
+        val bar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            // (a two-line option would push the others down to its first line's baseline)
+            isBaselineAligned = false
+            background = round(panel, 999, line)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        var current = value
+        val items = ArrayList<TextView>()
+        fun paint() {
+            for ((i, t) in items.withIndex()) {
+                val on = options[i].first == current
+                t.background = if (on) round(panel3, 999, accentUi, 1) else null
+                t.setTextColor(if (on) text else muted)
+            }
+        }
+        for ((v, label) in options) {
+            val t = text(label, base - 1f, muted, bold).apply {
+                gravity = Gravity.CENTER
+                setLineSpacing(0f, 1f)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                minHeight = dp(42)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                isClickable = true
+                setOnClickListener {
+                    if (current == v) return@setOnClickListener
+                    current = v
+                    paint()
+                    changed(v)
+                }
+            }
+            items += t
+            bar.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        }
+        paint()
+        return bar
+    }
+
+    /** A settings line: an icon, its name, then [end] (a value, a switch, a chevron). */
+    fun settingRow(icon: Int, label: String, end: View?, click: (() -> Unit)? = null): LinearLayout {
+        val r = row(icon(icon, accentUi, 22), grow(text(label, base + 0.5f, text, bold)), gap = 14)
+        if (end != null) r.addView(end)
+        r.minimumHeight = dp(60)
+        r.setPadding(0, dp(8), 0, dp(8))
+        if (click != null) {
+            r.isClickable = true
+            r.setOnClickListener { click() }
+        }
+        return r
+    }
+
+    /** a chevron pointing to the screen's end (the direction a row leads to) */
+    fun chevron(): ImageView = icon(app.vitranslator.phone.R.drawable.ic_chevron, muted, 18).apply {
+        // (drawn pointing right: turned for right-to-left)
+        if (T.rtl) scaleX = -1f
+    }
+
+    /** a thin line between a box's rows */
+    fun divider() = View(ctx).apply {
+        setBackgroundColor(line)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+    }
+
     fun hscroll(content: View) = HorizontalScrollView(ctx).apply {
         isHorizontalScrollBarEnabled = false
         addView(content)
@@ -407,7 +503,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
         sw.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
         row.minimumHeight = dp(touch)
         row.setOnClickListener {
-            pick(T("Colour"), presets.map { it to it } + listOf("custom" to T("Custom…")), label.text.toString()) { c ->
+            pick(T("Color"), presets.map { it to it } + listOf("custom" to T("Custom…")), label.text.toString()) { c ->
                 if (c == "custom") {
                     val e = input(label.text.toString(), "#rrggbb", ltr = true) {}
                     var d: Dialog? = null
@@ -430,6 +526,28 @@ class Kit(val ctx: Context, val dark: Boolean) {
     }
 
     companion object {
+        /**
+         * A font bundled with the shared core (uiFont: the TV page's fonts, SIL Open Font License), as a
+         * file in the app's cache that Typeface can open; written once per core version. Null in a build
+         * without the core's library (the system's font is used).
+         */
+        fun fontFile(ctx: Context, file: String): java.io.File? = synchronized(this) {
+            try {
+                val f = java.io.File(ctx.cacheDir, "fonts/" + app.vitranslator.core.coreVersion() + "/" + file)
+                if (!f.exists()) {
+                    val bytes = app.vitranslator.core.uiFont(file) ?: return null
+                    f.parentFile?.mkdirs()
+                    // (whole or not at all: another screen may open it at once)
+                    val tmp = java.io.File(f.path + ".tmp")
+                    tmp.writeBytes(bytes)
+                    tmp.renameTo(f)
+                }
+                f
+            } catch (e: Throwable) {
+                null
+            }
+        }
+
         /** an option that is a heading in a select's list */
         const val GROUP = "\u0000group:"
 

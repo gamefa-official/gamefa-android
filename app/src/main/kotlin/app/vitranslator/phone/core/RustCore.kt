@@ -25,6 +25,9 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
     @Volatile
     private var listener: CoreListener? = null
 
+    /** each area's translation on screen now: set by each one, removed by the core's empty one when the text goes */
+    private val shown = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     private val engine = Engine(
         ctx.filesDir.resolve("vit").path,
         ctx.filesDir.resolve("vit-db").path,
@@ -39,6 +42,11 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
         },
         object : EngineListener {
             override fun onTranslation(line: TranslatedLine) {
+                if (line.area.isNotEmpty()) {
+                    // (an empty one: the area's text left the screen; an error keeps what was shown)
+                    if (line.en.isEmpty() && line.text.isEmpty()) shown.remove(line.area)
+                    else if (line.text.isNotEmpty()) shown[line.area] = line.text
+                }
                 listener?.linesChanged()
             }
 
@@ -52,6 +60,11 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
         },
     )
 
+    init {
+        // the free local translator ("local"): Google's on-device translation
+        app.vitranslator.core.setDeviceTranslator(app.vitranslator.phone.run.MlTranslate.device)
+    }
+
     override val name: String = "vi-translator-core ${coreVersion()}"
 
     override fun games(): List<Game> = engine.games().map { Game(it.id, it.name) }
@@ -59,6 +72,7 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
     override fun languages(): List<Language> = coreLanguages().map { Language(it.code, it.native.ifEmpty { it.name }, it.rtl, it.name) }
 
     override fun prepare(game: String, language: String) {
+        shown.clear()
         try {
             engine.prepare(game, language)
         } catch (e: FfiCoreException) {
@@ -66,12 +80,24 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
         }
     }
 
-    override fun processFrame(rgba: ByteArray, width: Int, height: Int): Long =
-        engine.processFrame(rgba, width.toUInt(), height.toUInt()).toLong()
+    /** the frame handed to the core from here: native memory, kept and reused (frames are read one at a time) */
+    private var frameBuf: java.nio.ByteBuffer? = null
+
+    override fun processFrame(rgba: ByteArray, width: Int, height: Int): Long {
+        // (handed as a ByteArray the bridge copied the 8 MB of a 1080p frame a byte at a time, ~50 ms: in native memory
+        // the core takes it in one copy)
+        val buf = frameBuf?.takeIf { it.capacity() >= rgba.size } ?: java.nio.ByteBuffer.allocateDirect(rgba.size).also { frameBuf = it }
+        buf.clear()
+        buf.put(rgba, 0, rgba.size)
+        val address = com.sun.jna.Pointer.nativeValue(com.sun.jna.Native.getDirectBufferPointer(buf))
+        return engine.processFrameAt(address.toULong(), rgba.size.toULong(), width.toUInt(), height.toUInt()).toLong()
+    }
 
     override fun noPicture() {
         engine.noPicture()
     }
+
+    override fun onScreen(): Map<String, String> = HashMap(shown)
 
     override fun lines(max: Int): List<Line> =
         engine.recentLines(max.toUInt()).map { Line(it.id.toLong(), it.area, it.en, it.text, it.atMs.toLong()) }
@@ -93,6 +119,10 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
     }
 
     override fun configJson(): String = engine.configJson()
+
+    override fun adoptStreamResolutions(ps5: Int, xbox: Int) {
+        engine.adoptStreamResolutions(ps5.coerceAtLeast(0).toUInt(), xbox.coerceAtLeast(0).toUInt())
+    }
 
     override fun updateConfig(patch: String) {
         try {
@@ -152,7 +182,9 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
         PairResult.UNREACHABLE
     }
 
-    override fun pairedTvs(): List<Tv> = engine.listTvs().map { Tv(it.id, it.name, "", it.online) }
+    override fun pairedTvs(): List<Tv> = engine.listTvs().map { Tv(it.id, it.name, "", it.online, it.on) }
+
+    override fun setTvOn(id: String, on: Boolean): Boolean = engine.setTvOn(id, on)
 
     override fun forgetTv(id: String) {
         engine.removeTv(id)
@@ -171,4 +203,7 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
         /** the TV page's port, as the desktop app's */
         const val PORT = 8791
     }
+
+    /** Debug builds: the game's pages script on every frame in [dir], with ML Kit or PaddleOCR for the pages' text (the core's read_pages_folder). */
+    fun readPagesFolder(dir: String, paddle: Boolean, fresh: Boolean): String = engine.readPagesFolder(dir, paddle, fresh)
 }

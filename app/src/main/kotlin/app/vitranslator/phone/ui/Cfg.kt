@@ -92,6 +92,53 @@ class Cfg(private val core: Core) {
     fun style(): JSONObject = c.optJSONObject("style") ?: JSONObject().also { c.put("style", it) }
     fun profileOpts(): JSONObject = c.optJSONObject("profile_opts") ?: JSONObject().also { c.put("profile_opts", it) }
 
+    /** The look "Over the game's text" (a built-in profile's choice in Game profile; the desktop's AS.coverLook). */
+    fun coverLook() = profileOpts().optJSONObject("more")?.optBoolean(COVER) == true
+
+    fun setCoverLook(on: Boolean) {
+        val o = profileOpts()
+        (o.optJSONObject("more") ?: JSONObject().also { o.put("more", it) }).put(COVER, on)
+        setShown("page", COVER, on)
+        touched("profile_opts")
+    }
+
+    /** Under "Above the game's text": the translation follows the game's lines up and down, each keeping its
+     *  place (the core's follow_look; on unless set). Off: the area's own fixed place. Saved like the look. */
+    fun followLook() = profileOpts().optJSONObject("more")?.optBoolean(FOLLOW, true) ?: true
+
+    fun setFollowLook(on: Boolean) {
+        val o = profileOpts()
+        (o.optJSONObject("more") ?: JSONObject().also { o.put("more", it) }).put(FOLLOW, on)
+        setShown("page", FOLLOW, on)
+        touched("profile_opts")
+    }
+
+
+    /** How an area's translation comes on screen (the core's AreaFx; the desktop's AS.fxOf), kept by area id
+     *  for every profile, built-in ones too. */
+    fun fxOf(id: String): JSONObject {
+        // the defaults (the core's settings schema: some on for the game's own areas), then as they apply — the
+        // core's fx_view: the player's own, else the game's default from the server — then the player's own,
+        // changed here since
+        val f = JSONObject()
+        for (i in Schema.items("fx")) {
+            val on = i.optJSONArray("default_on")?.let { a -> (0 until a.length()).any { a.optString(it) == id } } == true
+            f.put(i.optString("key"), if (on) true else i.opt("default") ?: JSONObject.NULL)
+        }
+        for (src in listOf(c.optJSONObject("fx_view"), c.optJSONObject("area_fx"))) {
+            src?.optJSONObject(id)?.let { o -> o.keys().forEach { if (!o.isNull(it)) f.put(it, o.get(it)) } }
+        }
+        f.put("fade_ms", f.optInt("fade_ms", 0).coerceIn(0, 2000))
+        return f
+    }
+
+    fun setFx(id: String, key: String, v: Any) {
+        val all = c.optJSONObject("area_fx") ?: JSONObject().also { c.put("area_fx", it) }
+        // (only what the player changed is theirs: the fade-in they never touched follows the game's default)
+        all.put(id, (all.optJSONObject(id) ?: JSONObject()).put(key, v))
+        touched("area_fx")
+    }
+
     /** One of the player's profiles is in use: keep it equal to what is being edited. */
     private fun syncProfile() {
         val arr = c.optJSONArray("profiles") ?: return
@@ -165,6 +212,8 @@ class Cfg(private val core: Core) {
     }
 
     companion object {
+        const val COVER = "translation_cover"
+        const val FOLLOW = "translation_follow"
         fun clone(o: JSONObject): JSONObject = JSONObject(o.toString())
         fun clone(a: JSONArray): JSONArray = JSONArray(a.toString())
 

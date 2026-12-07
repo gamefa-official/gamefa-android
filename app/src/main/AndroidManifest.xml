@@ -15,8 +15,27 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- a USB capture card, which the phone lists as an external camera -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- the capture card's sound (a USB sound device, which Android reads as a microphone), played on the phone -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- updates from the app's releases: Android's installer asks to confirm each one -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- The Wi-Fi permissions and the Xbox player's landscape screen would otherwise make Google Play
+         require Wi-Fi and a landscape screen, hiding the app from devices without them (Ethernet works
+         too, and the player also shows in portrait) -->
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
+    <!-- (the camera permission would otherwise hide the app from devices without a camera) -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.external" android:required="false" />
+    <!-- (a capture card is also looked for as a USB device: phones without USB host still get the app) -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <!-- (the audio permission, for the capture card's sound, would otherwise hide the app from devices without a microphone) -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- usesCleartextTraffic: the TV page and the TV apps are plain HTTP on the home network -->
     <application
@@ -72,10 +91,30 @@
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize" />
 
+        <activity
+            android:name=".ps.PsnLoginActivity"
+            android:exported="false" />
+
+        <!-- A capture card plugged in (a USB video device): Android offers to open the app for it, and
+             choosing it lets the app use the card (the USB permission). It only brings the app up. -->
+        <activity
+            android:name=".card.UsbAttachActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_video_devices" />
+        </activity>
+
         <service
             android:name=".run.TranslateService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|mediaProjection">
+            android:foregroundServiceType="specialUse|mediaProjection|camera|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps a PS Remote Play stream of the user's own console and the home-network page for the user's TV alive while the screen is off, to translate game subtitles live" />

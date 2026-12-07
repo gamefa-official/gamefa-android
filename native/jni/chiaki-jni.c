@@ -137,6 +137,7 @@ typedef struct android_chiaki_session_t
 	jmethodID java_session_event_login_pin_request_meth;
 	jmethodID java_session_event_quit_meth;
 	jmethodID java_session_event_rumble_meth;
+	jmethodID java_session_event_cant_display_meth;
 	jfieldID java_controller_state_buttons;
 	jfieldID java_controller_state_l2_state;
 	jfieldID java_controller_state_r2_state;
@@ -210,6 +211,24 @@ static void android_chiaki_event_cb(ChiakiEvent *event, void *user)
 	(*global_vm)->DetachCurrentThread(global_vm);
 }
 
+// (chiaki calls the display sink's callback with no NULL check, from ctrl_connect when the PS5
+// answers "RP-Prohibit: 1" and from the ctrl thread when it says it can or can't show the screen:
+// without one set, the app jumped to address 0 and crashed, as the iOS app's TestFlight builds did)
+static void android_chiaki_cantdisplay_cb(void *user, bool cant_display)
+{
+	AndroidChiakiSession *session = user;
+
+	JNIEnv *env = attach_thread_jni();
+	if(!env)
+		return;
+
+	E->CallVoidMethod(env, session->java_session,
+					  session->java_session_event_cant_display_meth,
+					  (jboolean)cant_display);
+
+	(*global_vm)->DetachCurrentThread(global_vm);
+}
+
 JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject result, jobject connect_info_obj, jstring log_file_str, jboolean log_verbose, jobject java_session)
 {
 	AndroidChiakiSession *session = NULL;
@@ -276,6 +295,13 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 
 	connect_info.video_profile_auto_downgrade = true;
 
+	// the app's stream options (VI Translator; all off: chiaki's and the decoder's behaviour as before them)
+	jint decoder_kind = E->GetIntField(env, connect_info_obj, E->GetFieldID(env, connect_info_class, "decoder", "I"));
+	jboolean low_latency = E->GetBooleanField(env, connect_info_obj, E->GetFieldID(env, connect_info_class, "lowLatency", "Z"));
+	jboolean fast_recovery = E->GetBooleanField(env, connect_info_obj, E->GetFieldID(env, connect_info_class, "fastRecovery", "Z"));
+	// (fast recovery: chiaki also asks for a keyframe when a frame's error correction fails)
+	connect_info.enable_idr_on_fec_failure = fast_recovery;
+
 	session = CHIAKI_NEW(AndroidChiakiSession);
 	if(!session)
 	{
@@ -292,6 +318,9 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 		session = NULL;
 		goto beach;
 	}
+	session->video_decoder.software = decoder_kind == 1;
+	session->video_decoder.low_latency = low_latency;
+	session->video_decoder.fast_recovery = fast_recovery;
 
 	// Gamefa 0.5.3 (#180 #194 #250): the PS5 mutes the TV while Remote Play is connected, so the game's sound is played
 	// here (switched off with setGameAudio(false): silence, the stream still read)
@@ -317,13 +346,15 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 		session = NULL;
 		goto beach;
 	}
+	session->video_decoder.session = &session->session;
 
-	session->java_session = E->NewGlobalRef(env, java_session);
+	session->java_session =E->NewGlobalRef(env, java_session);
 	session->java_session_class = E->NewGlobalRef(env, E->GetObjectClass(env, session->java_session));
 	session->java_session_event_connected_meth = E->GetMethodID(env, session->java_session_class, "eventConnected", "()V");
 	session->java_session_event_login_pin_request_meth = E->GetMethodID(env, session->java_session_class, "eventLoginPinRequest", "(Z)V");
 	session->java_session_event_quit_meth = E->GetMethodID(env, session->java_session_class, "eventQuit", "(ILjava/lang/String;)V");
 	session->java_session_event_rumble_meth = E->GetMethodID(env, session->java_session_class, "eventRumble", "(II)V");
+	session->java_session_event_cant_display_meth = E->GetMethodID(env, session->java_session_class, "eventCantDisplay", "(Z)V");
 
 	jclass controller_state_class = E->FindClass(env, BASE_PACKAGE"/ControllerState");
 	session->java_controller_state_buttons = E->GetFieldID(env, controller_state_class, "buttons", "I");
@@ -355,6 +386,11 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 	ChiakiAudioSink audio_sink;
 	android_chiaki_audio_decoder_get_sink(&session->audio_decoder, &audio_sink);
 	chiaki_session_set_audio_sink(&session->session, &audio_sink);
+	ChiakiCtrlDisplaySink display_sink;
+	memset(&display_sink, 0, sizeof(display_sink));
+	display_sink.user = session;
+	display_sink.cantdisplay_cb = android_chiaki_cantdisplay_cb;
+	chiaki_session_ctrl_set_display_sink(&session->session, &display_sink);
 
 
 beach:
@@ -412,6 +448,36 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetSurface)(JNIEnv *env, jobject obj, jlon
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	android_chiaki_video_decoder_set_surface(&session->video_decoder, env, surface);
+}
+
+// The stream's numbers for the app's stream line: frames received, their bytes, frames lost, frames
+// the decoder couldn't take, pictures decoded, decode time (us, summed) and its count, keyframes asked for.
+JNIEXPORT void JNICALL JNI_FCN(sessionVideoStats)(JNIEnv *env, jobject obj, jlong ptr, jlongArray out)
+{
+	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+	if(!session || !out || E->GetArrayLength(env, out) < 8)
+		return;
+	AndroidChiakiVideoStats s;
+	android_chiaki_video_decoder_get_stats(&session->video_decoder, &s);
+	jlong v[8] = { (jlong)s.samples, (jlong)s.bytes, (jlong)s.frames_lost, (jlong)s.bad,
+		(jlong)s.decoded, (jlong)s.decode_us, (jlong)s.decode_count, (jlong)s.idr_requests };
+	E->SetLongArrayRegion(env, out, 0, 8, v);
+}
+
+// The video decoder in use ("" until it's made).
+JNIEXPORT jstring JNICALL JNI_FCN(sessionDecoderName)(JNIEnv *env, jobject obj, jlong ptr)
+{
+	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+	char name[sizeof(session->video_decoder.name)];
+	name[0] = '\0';
+	if(session)
+	{
+		chiaki_mutex_lock(&session->video_decoder.codec_mutex);
+		memcpy(name, session->video_decoder.name, sizeof(name));
+		chiaki_mutex_unlock(&session->video_decoder.codec_mutex);
+		name[sizeof(name) - 1] = '\0';
+	}
+	return E->NewStringUTF(env, name);
 }
 
 JNIEXPORT void JNICALL JNI_FCN(sessionSetControllerState)(JNIEnv *env, jobject obj, jlong ptr, jobject controller_state_java)

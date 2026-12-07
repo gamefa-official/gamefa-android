@@ -172,22 +172,29 @@ class Dub(private val ctx: Context) {
      * lines waiting, how long ago the spoken line appeared - gives its speed: 1, 1.15, 1.25, 1.35, at most 1.4
      * (the pitch kept)
      */
+    /** the speakers never dubbed (owner 2026-12-06: the locals, the tourists; as gtr's NO_DUB_WORDS) */
+    private val NO_DUB = setOf("LOCAL", "LOCALS", "TOURIST", "TOURISTS")
+
+    /** A line said by the locals ("Local:", "Locals:", "(ak ) LOCALS IN SPANISH:"): no dub (as gtr's no_dub). */
+    private fun locals(en: String): Boolean {
+        val c = en.take(48).indexOf(": ")
+        if (c < 0) return false
+        return en.substring(0, c).uppercase().split(Regex("[^A-Z]+")).any { it in NO_DUB }
+    }
+
     private fun wanted(): Float {
         var n = queue.size
         if (newestAt > curAt + 300) n++
-        var s = when {
-            n >= 4 -> 1.35f
-            n >= 2 -> 1.25f
-            n == 1 -> 1.15f
-            else -> 1f
-        }
+        // 0.6.0 b193 (owner 2026-12-06: "the dub behind the dialogue faster, so it catches up; the talk is very fast"):
+        // each line waiting 0.15 faster; 3 / 5 / 8 s behind at least 1.3 / 1.5 / 1.7; at most 1.7 (the pitch kept)
+        var s = 1f + 0.15f * minOf(n, 4)
         // 0.4.71 (owner 2026-11-24: "the dub is late and out of step"; dubstat: nearly every line played sped up): by
         // how many seconds the line now spoken is behind its subtitle too - 5 s 1.3, 8 s 1.4, 12 s 1.45 (the most)
         val behind = if (curAt > 0) System.currentTimeMillis() - curAt else 0L
-        if (behind > 5000) s = maxOf(s, 1.3f)
-        if (behind > 8000) s = maxOf(s, 1.4f)
-        if (behind > 12000 && n >= 2) s = maxOf(s, 1.45f)
-        return minOf(s, 1.45f)
+        if (behind > 3000) s = maxOf(s, 1.3f)
+        if (behind > 5000) s = maxOf(s, 1.5f)
+        if (behind > 8000) s = maxOf(s, 1.7f)
+        return minOf(s, 1.7f)
     }
 
     private fun newLines(recent: List<app.vitranslator.phone.core.Line>) {
@@ -204,7 +211,15 @@ class Dub(private val ctx: Context) {
         // late voice was dropped when a newer line had come - Jason's short replies, Cal speaking right after,
         // were never heard (59 asked, 19 played). Now every named line goes into a queue in order, its voice
         // asked for at once, and the voices play one after another
-        for (l in fresh) {
+        // (b194, owner 2026-12-06: "some lines are dubbed twice; each line once"): two speakers up together come as one
+        // line, theirs "\n" apart; when a line joined it, the whole block looked new and the first was said again - each
+        // line on its own now (its English and its Persian in the same place)
+        val each = fresh.flatMap { l ->
+            val en = l.original.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+            val fa = l.translated.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+            if (en.size > 1 && en.size == fa.size) en.indices.map { i -> l.copy(original = en[i], translated = fa[i]) } else listOf(l)
+        }
+        for (l in each) {
             if (l.translated.isBlank() || !l.dialogue) continue
             // (the same subtitle read again, a letter off, is not a newer one)
             if (!similar(newestText, l.original)) {
@@ -225,6 +240,8 @@ class Dub(private val ctx: Context) {
                 Offline.cacheAudio(vk)
                 continue
             }
+            // (b194, owner 2026-12-06: "the locals' voices not dubbed at all"): "Local:" / "Locals:" never said
+            if (locals(l.original)) continue
             val now = System.currentTimeMillis()
             val at = if (l.timeMs > 0) l.timeMs else now
             lag = now - at
@@ -277,6 +294,11 @@ class Dub(private val ctx: Context) {
         while (player == null && queue.isNotEmpty()) {
             val p = queue.first()
             when {
+                // (b193: far behind, the oldest lines are not said at all: more than two waiting, or 15 s after their line)
+                queue.size > 2 || System.currentTimeMillis() - p.at > 15_000L -> {
+                    queue.removeFirst()
+                    skipped++
+                }
                 p.state == FAILED -> {
                     queue.removeFirst()
                     skipped++

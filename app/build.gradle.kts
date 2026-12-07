@@ -2,10 +2,11 @@ plugins {
     id("com.android.application")
 }
 
-// The version: -Pversion=1.2.3 (the release workflow passes the tag's), else 0.1.0. The version
-// code grows with it (1.2.3 -> 10203), so a newer release always installs over an older one.
-val appVersion = (findProperty("version") as String?)?.takeIf { it != "unspecified" } ?: "0.1.0"
-val appVersionCode = appVersion.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
+// The version: -Pversion=1.2.3 (the release workflow passes the tag's), else "dev" (a development
+// build: the app shows "vdev" and never offers itself an update). The version code grows with it
+// (1.2.3 -> 10203), so a newer release always installs over an older one; a dev build's is 1.
+val appVersion = (findProperty("version") as String?)?.takeIf { it != "unspecified" } ?: "dev"
+val appVersionCode = if (appVersion == "dev") 1 else appVersion.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
 
 // Release signing, from the environment (the release workflow sets these from the repository's
 // secrets): the keystore's path, its password, the key's alias and the key's password.
@@ -19,8 +20,8 @@ val nativeLibs = rootProject.file("native/out/jniLibs")
 
 // -PrequireNative: fail if the native libraries are missing (CI and release builds)
 if (findProperty("requireNative") != null) {
-    for (lib in listOf("libchiaki-jni.so", "libvi_translator_ffi.so")) {
-        val so = nativeLibs.resolve("arm64-v8a/$lib")
+    for (abi in listOf("arm64-v8a", "armeabi-v7a")) for (lib in listOf("libchiaki-jni.so", "libvit-uvc.so", "libvit-jpeg.so", "libvi_translator_ffi.so")) {
+        val so = nativeLibs.resolve("$abi/$lib")
         if (!so.exists()) throw GradleException("$so is missing: run native/build.sh first (VIT_CORE_DIR for the core)")
     }
 }
@@ -128,8 +129,12 @@ android {
 dependencies {
     // on-device text recognition, Latin script, bundled in the APK (no download from Play services)
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // on-device translation (the free offline translator): its language models download on first use
+    implementation("com.google.mlkit:translate:17.0.3")
     // the shared core's UniFFI bindings (app.vitranslator.core) call its library through JNA
     implementation("net.java.dev.jna:jna:5.17.0@aar")
+    // Xbox Remote Play: WebRTC (Google's libwebrtc, prebuilt), the stream Microsoft's own player uses
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
 }

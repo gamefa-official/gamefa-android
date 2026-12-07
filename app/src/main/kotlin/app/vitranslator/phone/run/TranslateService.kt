@@ -34,16 +34,22 @@ import app.vitranslator.phone.ps.PsStream
 import app.vitranslator.phone.ps.chiaki.Chiaki
 import app.vitranslator.phone.ps.chiaki.VideoResolutionPreset
 import app.vitranslator.phone.ui.MainActivity
+import app.vitranslator.phone.ui.T
+import app.vitranslator.phone.xbox.XboxAuth
+import app.vitranslator.phone.xbox.XboxConsole
+import app.vitranslator.phone.xbox.XboxStream
+import app.vitranslator.core.XboxHomeAction
+import app.vitranslator.core.XboxHomeWatch
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Translating: keeps the phone at it while its screen is off (PS5) or on another app: the core's
- * TV page served on the home network, the reading of the game, and the PS5 stream. A notification
+ * Translating: keeps the phone at it while its screen is off (PS5, Xbox) or on another app: the core's
+ * TV page served on the home network, the reading of the game, and the PS5 or Xbox stream. A notification
  * says so, with Stop.
  */
-class TranslateService : Service(), PsStream.Listener {
-    enum class Source { PS5, XBOX }
+class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
+    enum class Source { PS5, XBOX, CARD }
 
     private val main = Handler(Looper.getMainLooper())
     private var dub: Dub? = null
@@ -80,8 +86,18 @@ class TranslateService : Service(), PsStream.Listener {
     }
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
+    private var wifiLowLatency: WifiManager.WifiLock? = null
     private var stream: PsStream? = null
+    private var xbox: XboxStream? = null
+    /** the Xbox's stream paused while the console shows Home (so games keep HDR and Atmos on the TV) */
+    private var homeWatch: XboxHomeWatch? = null
+    private var homeThread: Thread? = null
+    private var card: app.vitranslator.phone.card.CardStream? = null
+    private var cardAudio: app.vitranslator.phone.card.CardAudio? = null
     private var source: Source? = null
+    /** the Remote Play stream's options (the core's Streaming settings), read as translating starts */
+    @Volatile
+    private var streamOptions = app.vitranslator.phone.read.StreamOptions()
 
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -109,19 +125,21 @@ class TranslateService : Service(), PsStream.Listener {
                 return START_NOT_STICKY
             }
         }
-        foreground(false)
         val s = Source.valueOf(intent?.getStringExtra(EXTRA_SOURCE) ?: Source.PS5.name)
+        foreground(false, camera = s == Source.CARD)
         if (source == null) begin(s)
         return START_NOT_STICKY
     }
 
-    private fun foreground(projecting: Boolean) {
+    private fun foreground(projecting: Boolean, camera: Boolean = source == Source.CARD) {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.notify_channel), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, TranslateService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
+            // (the app's pink behind the icon in the notification list)
+            .setColor(0xFFE0367F.toInt())
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(R.string.notify_text))
             .setContentIntent(open)
@@ -131,6 +149,12 @@ class TranslateService : Service(), PsStream.Listener {
         if (Build.VERSION.SDK_INT >= 29) {
             var type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
             if (projecting) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            // (the capture card is a camera: reading it with the screen off needs this type)
+            if (camera && Build.VERSION.SDK_INT >= 30) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            // (and its sound, read as a microphone: only with the permission, else Android refuses the type)
+            if (camera && Build.VERSION.SDK_INT >= 30 && Prefs(this).cardSound && app.vitranslator.phone.card.CardAudio.allowed(this)) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
             startForeground(NOTIFICATION, n, type)
         } else {
             startForeground(NOTIFICATION, n)
@@ -142,10 +166,16 @@ class TranslateService : Service(), PsStream.Listener {
         Live.set(Live.State.STARTING, null)
         val pm = getSystemService(PowerManager::class.java)
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vit:translate").apply { acquire(6 * 60 * 60 * 1000L) }
+        // Wi-Fi without power saving, also with the screen off. Android's low-latency lock (10+) only
+        // works while the app is in front with the screen on: on its own, the screen off put Wi-Fi back
+        // in power save, and a 1080p+ stream then came in bursts, late (Huawei P30, Android 10). The
+        // high-performance lock keeps it awake in the background (Android 13 and older; from 14 the
+        // system ignores it and keeps a foreground service's Wi-Fi up itself); low latency on top
+        // while the app is in front.
         val wm = applicationContext.getSystemService(WifiManager::class.java)
         @Suppress("DEPRECATION")
-        val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
-        wifi = wm.createWifiLock(mode, "vit:translate").apply { acquire() }
+        wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "vit:translate").apply { acquire() }
+        if (Build.VERSION.SDK_INT >= 29) wifiLowLatency = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "vit:translate-ll").apply { acquire() }
 
         val prefs = Prefs(this)
         Thread {
@@ -157,6 +187,7 @@ class TranslateService : Service(), PsStream.Listener {
                     (0 until (c.optJSONArray("profiles")?.length() ?: 0)).map { c.getJSONArray("profiles").getJSONObject(it) }
                 val game = profile.firstOrNull { it.optString("id") == c.optString("profile") }?.optString("game")?.ifEmpty { null } ?: "gta6"
                 core.prepare(game, c.optString("target_lang").ifEmpty { "ar" })
+                streamOptions = app.vitranslator.phone.read.StreamOptions.from(c, prefs.streamLowLatency, app.vitranslator.phone.read.XboxAuto.height(this))
                 // gamefa (owner 2026-11-21: "Address already in use (os error 98)"): the TV page's server
                 // is only for showing on a TV; its port taken (by VI Translator still installed, or our own
                 // server already up) must not stop the translating
@@ -174,10 +205,17 @@ class TranslateService : Service(), PsStream.Listener {
                 return@Thread
             }
             val reader = Reader(core)
+            reader.power = getSystemService(PowerManager::class.java)
+            reader.options = streamOptions
             App.reader = reader
             main.post {
                 if (source == null) return@post
-                if (s == Source.PS5) startPs(prefs) else Live.set(Live.State.READING, null)
+                when (s) {
+                    Source.PS5 -> startPs(prefs)
+                    Source.CARD -> startCard(prefs)
+                    // (Microsoft's web player gives the frames itself, XboxActivity; else the app's own stream)
+                    Source.XBOX -> if (prefs.xboxWebPlayer) Live.set(Live.State.READING, null) else startXbox(prefs)
+                }
             }
         }.start()
     }
@@ -190,8 +228,121 @@ class TranslateService : Service(), PsStream.Listener {
             stopSelf()
             return
         }
-        val res = if (prefs.psResolution == 720) VideoResolutionPreset.RES_720P else VideoResolutionPreset.RES_1080P
-        stream = PsStream(console, reader, this, File(cacheDir, "chiaki.log").path).also { it.start(res) }
+        val res = if (streamOptions.psResolution == 720) VideoResolutionPreset.RES_720P else VideoResolutionPreset.RES_1080P
+        stream = PsStream(console, reader, this, File(cacheDir, "chiaki.log").path).also {
+            it.start(res, streamOptions)
+            App.streamStats = it.stats
+        }
+    }
+
+    private fun startCard(prefs: Prefs) {
+        val reader = App.reader ?: return
+        Live.set(Live.State.CONNECTING, null)
+        card = app.vitranslator.phone.card.CardStream(this, reader) { state, detail ->
+            main.post {
+                Live.cardMode = if (state == app.vitranslator.phone.card.CardStream.State.STREAMING) card?.size else null
+                when (state) {
+                    app.vitranslator.phone.card.CardStream.State.STREAMING -> Live.set(Live.State.READING, null)
+                    // (unplugged, waited for: the service stays)
+                    app.vitranslator.phone.card.CardStream.State.WAITING -> Live.set(Live.State.CONNECTING, detail)
+                    else -> {
+                        Live.set(if (state == app.vitranslator.phone.card.CardStream.State.FAILED) Live.State.FAILED else Live.State.ENDED, detail)
+                        stopSelf()
+                    }
+                }
+            }
+        }.also { it.start(prefs.card4k, prefs.cardDriver) }
+        if (prefs.cardSound) cardAudio = app.vitranslator.phone.card.CardAudio(this).also { it.start() }
+    }
+
+    private fun startXbox(prefs: Prefs) {
+        val console = XboxConsole.saved(this)
+        val reader = App.reader
+        if (!XboxAuth.signedIn(this) || console == null || reader == null) {
+            Live.set(Live.State.FAILED, T("Sign in to Microsoft and choose your Xbox in Source first."))
+            stopSelf()
+            return
+        }
+        xbox = xboxStream(console, streamOptions.xboxResolution, reader)
+        watchHome(console, streamOptions.xboxResolution, reader)
+    }
+
+    /**
+     * A game that starts or comes back from the Xbox's Home while Remote Play is connected plays
+     * without HDR and Dolby Atmos, on the TV too. So the console is asked which app is in front: on
+     * Home the stream ends (the translation stays on, paused), and it starts again a few seconds after
+     * a game is back (the shared core's XboxHomeWatch decides).
+     */
+    private fun watchHome(console: app.vitranslator.phone.xbox.XboxConsole, resolution: Int, reader: app.vitranslator.phone.read.Reader) {
+        val w = try {
+            XboxHomeWatch(XboxAuth.account(this), console.serverId)
+        } catch (e: Exception) {
+            Log.w(TAG, "home watch", e)
+            Live.xboxCheck = "can't ask: ${e.message ?: e}"
+            return
+        }
+        homeWatch = w
+        homeThread = Thread({
+            var focus: String? = null
+            while (homeWatch === w) {
+                val c = w.check()
+                if (homeWatch !== w) break
+                Live.xboxCheck = c.result
+                if (c.focus != focus) {
+                    focus = c.focus
+                    Log.i(TAG, "Xbox in front: $focus")
+                }
+                when (c.action) {
+                    XboxHomeAction.PAUSE -> main.post {
+                        if (homeWatch !== w) return@post
+                        xbox?.stop()
+                        xbox = null
+                        App.streamStats = null
+                        Live.setXboxHome(true)
+                    }
+                    XboxHomeAction.RESUME -> main.post {
+                        if (homeWatch !== w || xbox != null) return@post
+                        Live.setXboxHome(false)
+                        xbox = xboxStream(console, resolution, reader)
+                    }
+                    XboxHomeAction.KEEP -> Unit
+                }
+                try {
+                    Thread.sleep(c.nextMs.toLong())
+                } catch (e: InterruptedException) {
+                    break
+                }
+            }
+            w.close()
+        }, "xbox-home").apply { isDaemon = true; start() }
+    }
+
+    private fun stopWatchingHome() {
+        homeWatch = null
+        homeThread?.interrupt()
+        homeThread = null
+        Live.xboxCheck = null
+        Live.setXboxHome(false)
+    }
+
+    /** The app's own Xbox stream, started, with the stream's options; its numbers for the stream line. */
+    private fun xboxStream(console: XboxConsole, resolution: Int, reader: app.vitranslator.phone.read.Reader): XboxStream =
+        XboxStream(this, console, resolution, streamOptions, reader, this).also {
+            it.start()
+            App.streamStats = it.stats
+        }
+
+    override fun onState(state: XboxStream.State, detail: String?) {
+        main.post {
+            when (state) {
+                XboxStream.State.CONNECTING -> Live.set(Live.State.CONNECTING, null)
+                XboxStream.State.STREAMING -> Live.set(Live.State.READING, null)
+                XboxStream.State.ENDED, XboxStream.State.FAILED -> {
+                    Live.set(if (state == XboxStream.State.FAILED) Live.State.FAILED else Live.State.ENDED, detail)
+                    stopSelf()
+                }
+            }
+        }
     }
 
     override fun onState(state: PsStream.State, detail: String?) {
@@ -211,6 +362,10 @@ class TranslateService : Service(), PsStream.Listener {
 
     override fun onLoginPin(incorrect: Boolean) {
         main.post { Live.askPin(incorrect) }
+    }
+
+    override fun onCantDisplay(cantDisplay: Boolean) {
+        main.post { Live.setCantDisplay(cantDisplay) }
     }
 
     /** The passcode the user typed, for the PS5. */
@@ -295,11 +450,21 @@ class TranslateService : Service(), PsStream.Listener {
         stopProjection()
         stream?.stop()
         stream = null
+        stopWatchingHome()
+        xbox?.stop()
+        xbox = null
+        card?.stop()
+        card = null
+        Live.cardMode = null
+        cardAudio?.stop()
+        cardAudio = null
         source = null
         App.reader?.close()
         App.reader = null
+        App.streamStats = null
         wake?.takeIf { it.isHeld }?.release()
         wifi?.takeIf { it.isHeld }?.release()
+        wifiLowLatency?.takeIf { it.isHeld }?.release()
         if (Live.state != Live.State.FAILED && Live.state != Live.State.ENDED) Live.set(Live.State.IDLE, null)
         super.onDestroy()
     }
@@ -364,16 +529,39 @@ object Live {
         private set
     var detail: String? = null
         private set
+    /** the PS5 says it can't stream what it shows now (a screen or game that blocks Remote Play) */
+    var cantDisplay = false
+        private set
+    /** the Xbox's stream paused while the console shows Home (so the game keeps HDR and Atmos) */
+    var xboxHome = false
+        private set
+    /** the last Home check, for the stream line: the Xbox's app in front, "none", or the error */
+    @Volatile var xboxCheck: String? = null
+    /** the capture card's picture while it streams, for the stream line ("MJPEG 1920x1080@30", "1920x1080" as a camera) */
+    @Volatile var cardMode: String? = null
     private val watchers = CopyOnWriteArrayList<Watcher>()
 
     fun set(s: State, d: String?) {
         state = s
         detail = d
+        // (the PS5 may say so while connecting, before READING: kept until the stream ends)
+        if (s != State.CONNECTING && s != State.READING) cantDisplay = false
         watchers.forEach { it.changed() }
     }
 
     fun askPin(incorrect: Boolean) {
         watchers.forEach { it.askPin(incorrect) }
+    }
+
+    fun setXboxHome(home: Boolean) {
+        if (xboxHome == home) return
+        xboxHome = home
+        watchers.forEach { it.changed() }
+    }
+
+    fun setCantDisplay(cant: Boolean) {
+        cantDisplay = cant
+        watchers.forEach { it.changed() }
     }
 
     fun watch(w: Watcher) {

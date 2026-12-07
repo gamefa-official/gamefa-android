@@ -3,13 +3,12 @@ package app.vitranslator.phone
 import app.vitranslator.phone.core.StubCore
 import app.vitranslator.phone.core.TvLink
 import app.vitranslator.phone.core.Word
-import app.vitranslator.phone.ps.Psn
-import app.vitranslator.phone.read.YuvSnapshot
+import app.vitranslator.phone.ui.Ps5Link
+import app.vitranslator.phone.ui.Ps5Link.Companion.AddressKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Base64
 
 class LogicTest {
     @Test
@@ -40,15 +39,6 @@ class LogicTest {
     }
 
     @Test
-    fun psnAccountIdIsEightBytesLittleEndian() {
-        // 0x0102030405060708
-        val id = Psn.accountIdOf("72623859790382856")
-        assertEquals(listOf(8, 7, 6, 5, 4, 3, 2, 1), Base64.getDecoder().decode(id).map { it.toInt() })
-        // (numbers above 2^63 too)
-        assertEquals(8, Base64.getDecoder().decode(Psn.accountIdOf("18446744073709551615")).size)
-    }
-
-    @Test
     fun areaRectanglesStayInTheFrame() {
         val r = StubCore.boundsOf(StubCore.Area("s", 0.1f, 0.8f, 0.9f, 1.2f), 1920, 1080)
         assertEquals(listOf(192, 864, 1728, 1080), r.toList())
@@ -63,22 +53,13 @@ class LogicTest {
         assertNull(Updater.parse("1.2"))
     }
 
-    /** The PS5 stream's grey (U = V = 128) as RGB: its own black and white come out as the HDMI picture's. */
-    private fun grey(y: Int): Int {
-        val out = ByteArray(4)
-        YuvSnapshot.pixel(out, 0, y, 128, 128)
-        assertEquals("grey stays grey", out[0], out[1])
-        assertEquals("grey stays grey", out[1], out[2])
-        return out[0].toInt() and 255
-    }
-
     @Test
-    fun ps5LevelsAreStretchedToTheHdmiPictures() {
-        // the stream's blacks (~32 after the video range) and whites (~228) were measured at Y ~ 44 and ~ 212
-        assertTrue("black", grey(16) == 0 && grey(44) <= 20)
-        assertTrue("white >= 226 (GTA VI's pause-menu checks)", grey(212) >= 240)
-        assertEquals(255, grey(235))
-        // (and in between it rises steadily)
-        assertTrue((16..235).zipWithNext().all { (a, b) -> grey(a) <= grey(b) })
+    fun aPinOrTvCodeTypedAsThePs5sAddress() {
+        assertEquals(AddressKind.OK, Ps5Link.addressKind(" 192.168.1.20 "))
+        assertEquals(AddressKind.PIN, Ps5Link.addressKind("1234 5678"))
+        assertEquals(AddressKind.PIN, Ps5Link.addressKind("12345678"))
+        assertEquals(AddressKind.TV_CODE, Ps5Link.addressKind("123456"))
+        assertEquals(AddressKind.BAD, Ps5Link.addressKind("192.168.1.300"))
+        assertEquals(AddressKind.BAD, Ps5Link.addressKind("ps5.local"))
     }
 }

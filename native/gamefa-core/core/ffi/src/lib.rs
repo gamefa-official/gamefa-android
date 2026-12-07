@@ -747,7 +747,14 @@ impl Engine {
 
     /// How the engine keeps up over the last minute: {"read", "translate", "ready"} ms (or null).
     pub fn perf_json(&self) -> String {
-        vi_translator_core::perf::perf_status().to_string()
+        let mut v = vi_translator_core::perf::perf_status();
+        // (Gamefa, F416 2026-12-06: what each area read last, for the support report, as the PC's)
+        if let Some(o) = v.as_object_mut() {
+            o.insert("last_read".into(), serde_json::json!(*self.live.last_read.lock().unwrap()));
+        } else {
+            v = serde_json::json!({ "perf": v, "last_read": *self.live.last_read.lock().unwrap() });
+        }
+        v.to_string()
     }
 
     // ---- downloads

@@ -68,7 +68,12 @@ data class ConnectInfo(
 	val host: String,
 	val registKey: ByteArray,
 	val morning: ByteArray,
-	val videoProfile: ConnectVideoProfile
+	val videoProfile: ConnectVideoProfile,
+	// VI Translator's stream options (the defaults: as before them): the decoder (0 hardware, 1 MediaCodec's
+	// software one), the hardware decoder's low-latency keys, a keyframe asked for at once after lost frames
+	val decoder: Int = 0,
+	val lowLatency: Boolean = false,
+	val fastRecovery: Boolean = false
 )
 
 private class ChiakiNative
@@ -91,6 +96,8 @@ private class ChiakiNative
 		@JvmStatic external fun sessionStop(ptr: Long): Int
 		@JvmStatic external fun sessionJoin(ptr: Long): Int
 		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?)
+		@JvmStatic external fun sessionVideoStats(ptr: Long, out: LongArray)
+		@JvmStatic external fun sessionDecoderName(ptr: Long): String
 		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState)
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
 		@JvmStatic external fun discoveryServiceCreate(result: CreateResult, options: DiscoveryServiceOptions, javaService: DiscoveryService)
@@ -137,7 +144,8 @@ class ChiakiLog(val levelMask: Int, val callback: (level: Int, text: String) -> 
 
 	private fun log(level: Int, text: String)
 	{
-		callback(level, text)
+		// (called from chiaki's threads through JNI: an exception left here would end the app)
+		nativeCallback("log") { callback(level, text) }
 	}
 
 	fun d(text: String) = log(Level.DEBUG.value, text)
@@ -317,6 +325,8 @@ object ConnectedEvent: Event()
 data class LoginPinRequestEvent(val pinIncorrect: Boolean): Event()
 data class QuitEvent(val reason: QuitReason, val reasonString: String?): Event()
 data class RumbleEvent(val left: UByte, val right: UByte): Event()
+/** The PS5 can't stream what it shows (a screen or game that blocks Remote Play), or can again. */
+data class CantDisplayEvent(val cantDisplay: Boolean): Event()
 
 class CreateError(val errorCode: ErrorCode): Exception("Failed to create a native object: $errorCode")
 
@@ -343,6 +353,7 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 	fun start() = ErrorCode(ChiakiNative.sessionStart(nativePtr))
 	fun stop() = ErrorCode(ChiakiNative.sessionStop(nativePtr))
 
+	@Synchronized
 	fun dispose()
 	{
 		if(nativePtr == 0L)
@@ -354,7 +365,7 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 
 	private fun event(event: Event)
 	{
-		eventCallback?.let { it(event) }
+		nativeCallback("session event") { eventCallback?.let { it(event) } }
 	}
 
 	private fun eventConnected()
@@ -377,10 +388,28 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 		event(RumbleEvent(left.toUByte(), right.toUByte()))
 	}
 
+	private fun eventCantDisplay(cantDisplay: Boolean)
+	{
+		event(CantDisplayEvent(cantDisplay))
+	}
+
 	fun setSurface(surface: Surface?)
 	{
 		ChiakiNative.sessionSetSurface(nativePtr, surface)
 	}
+
+	/** The video's numbers (the order of sessionVideoStats in chiaki-jni.c), or null once disposed. */
+	@Synchronized
+	fun videoStats(): LongArray?
+	{
+		val p = nativePtr
+		if(p == 0L) return null
+		return LongArray(8).also { ChiakiNative.sessionVideoStats(p, it) }
+	}
+
+	/** The video decoder in use ("" until it's made). */
+	@Synchronized
+	fun decoderName(): String = nativePtr.let { if(it == 0L) "" else ChiakiNative.sessionDecoderName(it) }
 
 	fun setControllerState(controllerState: ControllerState)
 	{
@@ -457,7 +486,7 @@ class DiscoveryService(
 	{
 		val hostsList = hosts.toList()
 		Log.i("Chiaki", "got hosts from native: $hostsList")
-		callback?.let { it(hostsList) }
+		nativeCallback("discovery") { callback?.let { it(hostsList) } }
 	}
 
 }
@@ -501,6 +530,7 @@ class Regist(
 	val callback: (RegistEvent) -> Unit
 )
 {
+	@Volatile
 	private var nativePtr: Long
 
 	init
@@ -515,9 +545,13 @@ class Regist(
 
 	fun stop()
 	{
+		// (not once freed: the native side would use freed memory)
+		if(nativePtr == 0L)
+			return
 		ChiakiNative.registStop(nativePtr)
 	}
 
+	/** Waits for chiaki's thread (stop() first ends it at once): not on the UI thread. */
 	fun dispose()
 	{
 		if(nativePtr == 0L)
@@ -528,7 +562,24 @@ class Regist(
 
 	private fun event(event: RegistEvent)
 	{
-		callback(event)
+		nativeCallback("regist event") { callback(event) }
+	}
+}
+
+/**
+ * Runs Kotlin called back from chiaki's own threads (through JNI). An exception must not get back to
+ * the native code: it would be left pending while chiaki goes on calling JNI (logging, detaching
+ * the thread), and the app would be aborted. It is logged instead.
+ */
+internal inline fun nativeCallback(what: String, block: () -> Unit)
+{
+	try
+	{
+		block()
+	}
+	catch(e: Throwable)
+	{
+		Log.e("Chiaki", "$what callback failed", e)
 	}
 }
 

@@ -229,7 +229,7 @@ fn streaming() -> Value {
           "help": "PS5 only. H.265 is sharper at the same bitrate but needs hardware decoding; without it the stream is H.264." },
         { "key": "stream_decoder", "kind": "select", "label": "Video decoder", "options": opts(&[("software", "Software (CPU)"), ("hardware", "Hardware (GPU)")]),
           // (iOS has no other decoder for the picture than its hardware one: no choice there)
-          "default": "software", "for": { "phone": { "default": "hardware" }, "ios": { "options": opts(&[("hardware", "Hardware (GPU)")]) } },
+          "default": "hardware", "for": { "ios": { "options": opts(&[("hardware", "Hardware (GPU)")]) } },
           "help": "Hardware decoding uses the graphics chip: less work for the CPU, and needed for H.265. If it can't start, software decoding is used." },
         { "key": "stream_read_fps", "kind": "select", "label": "Stream frames converted for reading text (per second)", "options": read,
           "help": "Fewer conversions leave the CPU more time. The preview keeps its own rate." },
@@ -691,12 +691,12 @@ mod tests {
                 "{p:?}"
             );
             let d = |k: &str| item(&s, "streaming", k)["default"].clone();
-            let (ps5, fps) = if p.is_phone() { (720, 30) } else { (1080, 60) };
+            let (ps5, fps) = if p.is_phone() { (720, 30) } else { (1080, 30) };
             assert_eq!((d("ps5_resolution"), d("xbox_resolution"), d("stream_fps")), (json!(ps5), json!(crate::config::XBOX_AUTO_RESOLUTION), json!(fps)), "{p:?}: each app's own (the Xbox Automatic)");
             assert_eq!((d("stream_bitrate_kbps"), d("stream_read_fps")), (json!(0), json!(0)));
             assert_eq!(d("stream_codec"), "h264");
             assert_eq!((d("stream_threaded"), d("stream_fast_recovery"), d("stream_stats")), (json!(false), json!(false), json!(false)));
-            assert_eq!(d("stream_decoder"), if p.is_phone() { "hardware" } else { "software" });
+            assert_eq!(d("stream_decoder"), "hardware");
             assert_eq!(values_s(&s, "stream_decoder"), if p == Platform::Ios { vec!["hardware"] } else { vec!["software", "hardware"] }, "{p:?}");
             let values = |k: &str| item(&s, "streaming", k)["options"].as_array().unwrap().iter().map(|o| o["value"].as_u64().unwrap() as u32).collect::<Vec<_>>();
             assert_eq!(values("stream_bitrate_kbps"), crate::config::STREAM_BITRATES);

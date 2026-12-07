@@ -116,6 +116,37 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
         }
     }
 
+    /** AV4: what to do once the camera's permission is given (asked with [ASK_CAMERA_USB]) */
+    var afterCamera: (() -> Unit)? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == ASK_MIC) return
+        if (requestCode == ASK_CAMERA_USB) {
+            val then = afterCamera
+            afterCamera = null
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) then?.invoke()
+            else android.widget.Toast.makeText(this, "کارت کپچر به اجازهٔ دوربین نیاز دارد: اندروید کارت کپچر را دوربین می‌داند.", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        if (requestCode != ASK_CAMERA) return
+        val camera = permissions.indexOf(Manifest.permission.CAMERA)
+        if (camera < 0 || grantResults.getOrNull(camera) == PackageManager.PERMISSION_GRANTED) {
+            TranslateService.start(this, TranslateService.Source.CARD)
+        } else {
+            android.widget.Toast.makeText(this, "کارت کپچر به اجازهٔ دوربین نیاز دارد: اندروید کارت کپچر را دوربین می‌داند.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    companion object {
+        /** the camera permission, asked for when translating from a capture card starts */
+        const val ASK_CAMERA = 3
+        const val ASK_MIC = 4
+
+        /** the camera's permission asked before a USB capture card's (Source › Allow USB access) */
+        const val ASK_CAMERA_USB = 5
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("mode", mode)
@@ -337,11 +368,82 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
             else -> SourcePanel(this)
         }
         panel = p
-        p.view.setPadding(k.dp(16), k.dp(4), k.dp(16), k.dp(40))
-        into.addView(k.scroll(p.view))
+        p.view.setPadding(k.dp(16), k.dp(4), k.dp(16), k.dp(12))
+        // (owner 2026-12-07: "a button in every part of the settings that puts it back to the default")
+        val reset = resetBox(id)
+        into.addView(k.scroll(if (reset == null) p.view else k.column(p.view, reset)))
         into.addView(helpButton(id), FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.LEFT))
         p.refresh()
     }
+
+    /**
+     * Gamefa (owner 2026-12-07: "a button in every part of the settings, on the phone and Windows, that puts it back to
+     * the default: whoever changed something can go back"): under the tab, pressed twice (no dialog). Only that part:
+     * the account, the console and the subscription stay. As Windows' gamefa_reset / the core's Config::gamefa_reset.
+     */
+    private fun resetBox(id: String): View? {
+        val what = when (id) {
+            "looks" -> "اندازه، فونت، رنگ و جای زیرنویس (گوشی و تلویزیون)"
+            "profile", "areas", "pages" -> "چه چیزی ترجمه شود، ناحیه‌های خواندن و صفحه‌های بازی"
+            "source", "" -> "کیفیت تصویر، استریم و سرعت خواندن"
+            "show" -> "جاهایی که ترجمه نشان داده می‌شود"
+            else -> return null
+        }
+        val note = k.muted("فقط این بخش برمی‌گردد: $what.", small = true)
+        var armed = 0L
+        lateinit var b: TextView
+        b = k.button("بازگشت این بخش به تنظیمات پیش‌فرض") {
+            if (System.currentTimeMillis() - armed > 5000) {
+                armed = System.currentTimeMillis()
+                b.text = "مطمئنید؟ برای برگرداندن دوباره بزنید"
+                return@button
+            }
+            b.isEnabled = false
+            val patch = org.json.JSONObject()
+            when (id) {
+                "looks" -> {
+                    val keys = listOf("sub_size", "sub_font", "sub_color", "name_size", "name_color", "show_names", "show_before", "areas_in_place",
+                        "tv_size", "tv_font", "tv_color", "tv_place", "tv_bg", "tv_shift", "tv_look_set")
+                    getSharedPreferences("gamefa", 0).edit().apply { keys.forEach { remove(it) } }.apply()
+                    patch.put("gamefa_look", org.json.JSONObject.NULL)
+                }
+                "profile", "areas", "pages" -> {
+                    val game = cfg.profileGame()
+                    val shown = cfg.obj("shown")?.let { Cfg.clone(it) } ?: org.json.JSONObject()
+                    cfg.allProfiles().filter { it.optString("game", it.optString("id")) == game }.forEach { shown.remove(it.optString("id")) }
+                    patch.put("shown", shown).put("profile", game).put("profile_opts", org.json.JSONObject().put("more", org.json.JSONObject()))
+                        .put("area_fx", org.json.JSONObject())
+                    if (game == "gta6") patch.put("gamefa_all_areas", false)
+                }
+                "show" -> patch.put("overlays_enabled", true).put("device_overlays", false).put("obs_overlays", false).put("live_translations", true)
+                else -> patch.put("timing_custom", org.json.JSONObject.NULL).put("stream_decoder", "").put("stream_codec", "h264").put("stream_fps", 0)
+                    .put("stream_bitrate_kbps", 0).put("stream_read_fps", 0).put("stream_threaded", false).put("stream_fast_recovery", false)
+                    .put("stream_stats", false).put("ps5_resolution", 0).put("xbox_resolution", vi_xbox_auto())
+            }
+            cfg.flush()
+            io {
+                val json = try {
+                    App.core.updateConfig(patch.toString())
+                    cfg.loadBlocking()
+                } catch (e: Exception) {
+                    null
+                }
+                ui {
+                    if (json != null) cfg.set(json)
+                    if (id == "looks") TvLook.apply(this, cfg).let { if (it) cfg.flush() }
+                    rerender()
+                    android.widget.Toast.makeText(this, if (json != null) "این بخش به تنظیمات پیش‌فرض برگشت." else "برنگشت؛ دوباره امتحان کنید.", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        return k.column(View(this).apply {
+            setBackgroundColor(k.line)
+            layoutParams = LinearLayout.LayoutParams(-1, k.dp(1)).apply { topMargin = k.dp(18); bottomMargin = k.dp(12) }
+        }, b, note).apply { setPadding(k.dp(16), 0, k.dp(16), k.dp(48)) }
+    }
+
+    /** the core's XBOX_AUTO_RESOLUTION */
+    private fun vi_xbox_auto() = 1
 
     private fun open(p: Panel) {
         panel = p
@@ -599,6 +701,14 @@ interface Host {
 
     /** draw the panel (or the whole Setup) again */
     fun rerender()
+
+    /** the light or dark look (the app starts again in it) */
+    fun setDark(dark: Boolean) {}
+
+    /** the Preview switch changed */
+    fun previewChanged() {
+        rerender()
+    }
 
     fun io(block: () -> Unit)
     fun ui(block: () -> Unit)

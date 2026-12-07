@@ -295,7 +295,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         msg.text = T("Linking…")
         msg.setTextColor(k.muted)
         regist?.dispose()
-        regist = Ps5.register(address, Ps5.accountId(h.act), p.toInt(), { line -> android.util.Log.i("Regist", line) }) { console ->
+        regist = Ps5.register(address, Ps5.accountId(h.act), p.toInt(), { line -> android.util.Log.i("Regist", line) }) { _, console ->
             h.ui {
                 linking = false
                 if (console != null) {
@@ -345,8 +345,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         )
         card.layoutParams = lp(12)
         into.addView(card)
-        val prefs = Prefs(h.act)
-        into.addView(k.field(T("Stream quality"), k.select(listOf("1080" to "1080p", "720" to "720p"), prefs.psResolution.toString()) { prefs.psResolution = it.toInt() },
+        into.addView(k.field(T("Stream quality"), k.select(listOf("1080" to "1080p", "720" to "720p"), if (h.cfg.num("ps5_resolution").toInt() == 720) "720" else "1080") { h.cfg.put("ps5_resolution", it.toInt()) },
             T("1080p reads small text best; 720p for a slower home network.")))
     }
 

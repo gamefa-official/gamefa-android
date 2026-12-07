@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Builds the app's native libraries into native/out/jniLibs/<abi>/, where Gradle picks them up:
 #   libchiaki-jni.so       PS Remote Play (chiaki-ng, from third-party/chiaki-ng)
-#   libvi_translator_ffi.so   the shared Rust core (vi-translator-ffi, from the desktop app's
-#                             repository), when VIT_CORE_DIR points at that repository (cargo-ndk);
+#   libvit-jpeg.so         a capture card's MJPEG decoded by Android into the GPU's surface (UvcGpu)
+#   libvit-uvc.so          the app's own USB video driver for capture cards Android doesn't offer as
+#                          a camera (libuvc and libusb, from third-party/)
+#   libvi_translator_ffi.so   the shared Rust core (vi-translator-ffi, from
+#                             vi-translator-client-core), when VIT_CORE_DIR points at that repository (cargo-ndk);
 #                             its Kotlin bindings are copied into the app with it, so they match
 # Linux only (chiaki-ng needs protoc and builds OpenSSL from source): run it in the Docker image
 # (docker/build.sh) or on an Ubuntu CI runner. Needs ANDROID_NDK_HOME (or ANDROID_HOME with the NDK).
@@ -21,6 +24,7 @@ STRIP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
 # chiaki-ng's own submodules (only those the library needs)
 git -C ../third-party/chiaki-ng submodule update --init --depth 1 \
   third-party/nanopb third-party/jerasure third-party/gf-complete third-party/curl
+[ -f ../third-party/libuvc/src/stream.c ] && [ -f ../third-party/libusb/libusb/core.c ] || git -C .. submodule update --init third-party/libusb third-party/libuvc
 
 # gamefa's fixes to chiaki-ng (native/patches/chiaki-*.patch), applied once (2026-11-28: poll() instead of select(),
 # the "FD_SET: file descriptor >= FD_SETSIZE 1024" crash)
@@ -34,15 +38,17 @@ for P in "$(pwd)"/patches/chiaki-*.patch; do
 done
 
 for ABI in $ABIS; do
-  echo "== chiaki-ng for $ABI"
+  echo "== chiaki-ng and the USB video driver for $ABI"
   cmake -S "$NATIVE" -B "build/$ABI" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$ABI" -DANDROID_PLATFORM="android-$API" \
     -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
     -DCMAKE_BUILD_TYPE=Release
-  cmake --build "build/$ABI" --target chiaki-jni
+  cmake --build "build/$ABI" --target chiaki-jni vit-uvc vit-jpeg
   mkdir -p "out/jniLibs/$ABI"
   "$STRIP" -o "out/jniLibs/$ABI/libchiaki-jni.so" "build/$ABI/libchiaki-jni.so"
+  "$STRIP" -o "out/jniLibs/$ABI/libvit-uvc.so" "build/$ABI/libvit-uvc.so"
+  "$STRIP" -o "out/jniLibs/$ABI/libvit-jpeg.so" "build/$ABI/libvit-jpeg.so"
 done
 
 if [ -n "${VIT_CORE_DIR:-}" ]; then
@@ -51,6 +57,9 @@ if [ -n "${VIT_CORE_DIR:-}" ]; then
   for ABI in $ABIS; do ARGS+=(-t "$ABI"); done
   # (its own target folder: the core's checkout may also be built for the desktop)
   export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$NATIVE/build/core-target}"
+  # (64-bit: the core reads the game's pages with PaddleOCR on ONNX Runtime, whose C++ library is
+  # linked in: the app ships no libc++_shared.so)
+  export ORT_CXX_STDLIB=c++_static
   (cd "$VIT_CORE_DIR" && cargo ndk "${ARGS[@]}" -o "$NATIVE/out/jniLibs" build -p vi-translator-ffi --release)
   cp "$VIT_CORE_DIR/core/bindings/kotlin/app/vitranslator/core/vi_translator_ffi.kt"      "$NATIVE/../app/src/main/kotlin/app/vitranslator/core/vi_translator_ffi.kt"
 fi

@@ -24,8 +24,10 @@ import java.util.concurrent.Executors
  * Lines are found by the same key the server uses (Dub.key: sha1 of game|lang|norm(English)).
  */
 object Offline {
-    const val PORT = 8794
-    const val URL_LOCAL = "http://127.0.0.1:$PORT"
+    // (testgamefa b192, #421 2026-12-06: Gamefa and testgamefa both took 8794; Gamefa frozen in the background kept it, and
+    // every translation of testgamefa waited 60 s for it: the test app has its own port)
+    val PORT = if (app.vitranslator.phone.BuildConfig.TEST_APP) 8894 else 8794
+    val URL_LOCAL = "http://127.0.0.1:$PORT"
     /**
      * The dub voices (owner 2026-11-21: "use the game server, closer"): play.gamefa.com keeps a copy of
      * every voice (filled from Amsterdam within a minute of its making); app.gamefa.com when it fails.

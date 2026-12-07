@@ -188,6 +188,21 @@ object Reports {
             s.append("Core status: ${Gamefa.coreStatus ?: ""}\n")
             for (c in Setup.checks(ctx)) s.append(if (c.ok) "OK   " else "FAIL ").append(c.title).append('\n')
             s.append("Offline mode: ").append(app.vitranslator.phone.run.Offline.isOffline(ctx)).append('\n')
+            // 0.6.0 b190 (#416, owner 2026-12-06: testgamefa connected, no subtitles, nothing in the live list): what the core
+            // read last in each area, its game, language, service and the areas on (no keys)
+            try {
+                s.append("Core perf: ").append(App.core.perfJson().take(3000)).append('\n')
+                val c = org.json.JSONObject(App.core.configJson())
+                s.append("Core: profile=").append(c.optString("profile")).append(" lang=").append(c.optString("target_lang"))
+                    .append(" engine=").append(c.optString("engine")).append(" url=").append(c.optString("libre_url"))
+                    .append(" key=").append(if (c.optString("libre_key").isNotEmpty()) "set" else "none").append('\n')
+                val arr = c.optJSONArray("areas")
+                val areas = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optJSONObject(it) }
+                    .joinToString(" ") { a -> "${a.optString("id")}${if (a.optBoolean("enabled")) "+" else "-"}@${a.optDouble("x")},${a.optDouble("y")},${a.optDouble("w")},${a.optDouble("h")}" }
+                s.append("Areas: ").append(areas).append('\n')
+            } catch (e: Exception) {
+                s.append("Core: ? ").append(e.javaClass.simpleName).append(' ').append(e.message?.take(200)).append('\n')
+            }
             for (a in app.vitranslator.phone.run.Offline.lastAsks) s.append("Ask: ").append(a).append('\n')
             // 0.5.16 (#357 #364 #368): the TVs paired with this phone and whether they show the translation, for TV questions
             try {

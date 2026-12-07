@@ -37,6 +37,10 @@ interface Core {
     /** The latest lines read and translated, newest last (at most [max]). */
     fun lines(max: Int): List<Line>
 
+    /** What each area shows now (area id -> its translation): gone when its text leaves the screen. */
+    fun onScreen(): Map<String, String> =
+        lines(40).groupBy { it.areaId }.mapValues { (_, v) -> v.last().translated }.filterValues { it.isNotEmpty() }
+
     /** Told when [lines] changes, and of status messages (on the core's threads). Null to stop. */
     fun setListener(listener: CoreListener?)
 
@@ -72,6 +76,12 @@ interface Core {
     /** The home-network page with the live translations: {"enabled", "running", "url", "qr" (SVG), "error"}; null when this core has none (yet). */
     fun lanInfo(): String? = null
 
+    /**
+     * The PS5's and the Xbox's stream resolutions this app kept in its own settings, moved into the
+     * core's once (0: none saved, the core's phone defaults). Later calls change nothing.
+     */
+    fun adoptStreamResolutions(ps5: Int, xbox: Int) {}
+
     /** The game page on show now ({"layout", "reason"}), for a view opened after it appeared; null when unknown. */
     fun screenJson(): String? = null
 
@@ -106,6 +116,12 @@ interface Core {
 
     /** Forget a TV (its key stops working; the TV shows a new code). */
     fun forgetTv(id: String)
+
+    /**
+     * Switch a connected TV's translations on or off at once, while translating: it stays connected and
+     * shows nothing while off (kept with the TV). False when there's no such TV (or no core to do it).
+     */
+    fun setTvOn(id: String, on: Boolean): Boolean = false
 }
 
 /**
@@ -154,7 +170,8 @@ object GameAreas {
 }
 
 /** [id]: the TV app's own id; [address]: "ip:port" (empty when not known); [online]: it asked for the page lately (null: unknown). */
-data class Tv(val id: String, val name: String, val address: String, val online: Boolean? = null)
+/** [on]: shows the translations (its switch on Play and in Show on); off, it stays connected and blank. */
+data class Tv(val id: String, val name: String, val address: String, val online: Boolean? = null, val on: Boolean = true)
 
 enum class PairResult {
     OK,
