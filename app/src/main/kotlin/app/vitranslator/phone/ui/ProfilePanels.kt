@@ -146,7 +146,8 @@ class AreasPanel(h: Host) : Panel(h) {
     private var selected: String? = null
     private val list = k.column()
     private var showSample = true
-    private var sample = "هذا نص تجريبي لمعاينة شكل الترجمة على الشاشة"
+    // (owner 2026-12-07: "no Arabic in the app": the sample in every read area in Persian)
+    private var sample = "این یک متن نمونه برای دیدن شکل ترجمه روی صفحه است"
     private val styleOpen = HashSet<String>()
 
     init {

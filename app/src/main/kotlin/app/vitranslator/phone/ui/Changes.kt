@@ -6,6 +6,9 @@ package app.vitranslator.phone.ui
  */
 object Changes {
     val list = listOf(
+        "0.6.4" to listOf(
+            "«نمایش متن نمونه» در «ناحیه‌های خواندن» فارسی شد.",
+        ),
         "0.6.3" to listOf(
             "اتصال پایدارتر به سرور گیمفا.",
         ),
