@@ -96,18 +96,20 @@ object Snaps {
             var y = inner.top + (inner.height() - total) / 2 + text.textSize * 1.28f / 2
             val fm = text.fontMetrics
             for (line in lines) {
-                val lw = line.sumOf { text.measureText(it.first).toDouble() }.toFloat() + text.measureText(" ") * (line.size - 1)
+                val lw = line.sumOf { text.measureText(it.first).toDouble() }.toFloat() + text.measureText(" ") * line.drop(1).count { !it.first.startsWith(TIGHT) }
                 var x = when {
                     b.optString("align") == "center" -> inner.left + (inner.width() - lw) / 2
                     rtl && lines.size > 1 -> inner.right - lw
                     else -> inner.left
                 }
                 // (right to left: the first word on the right)
-                for ((word, color) in if (rtl) line.reversed() else line) {
+                for ((n, wc) in (if (rtl) line.reversed() else line).withIndex()) {
+                    val (word, color) = wc
+                    if (n > 0 && !word.startsWith(TIGHT)) x += text.measureText(" ")
                     text.color = color
                     text.setShadowLayer(text.textSize * 0.18f, 0f, 0f, if (light(color)) 0xa6000000.toInt() else 0x8cffffff.toInt())
                     c.drawText(word, x, y - (fm.ascent + fm.descent) / 2, text)
-                    x += text.measureText(word) + text.measureText(" ")
+                    x += text.measureText(word)
                 }
                 y += text.textSize * 1.28f
             }
@@ -131,10 +133,17 @@ object Snaps {
                 Regex("^name:#[0-9a-fA-F]{6}$").matches(c) -> Kit.parse(c.substring(5))
                 else -> fg
             }
-            t.split(Regex("\\s+")).filter { it.isNotEmpty() }.forEach { out += it to color }
+            // (a word of Japanese: each letter on its own, joined to the one before it without a space)
+            t.split(Regex("\\s+")).filter { it.isNotEmpty() }.forEach { w ->
+                CJK.findAll(w).forEachIndexed { n, m -> out += (if (n > 0) TIGHT + m.value else m.value) to color }
+            }
         }
         return out
     }
+
+    /** Put before a word drawn right after the one before it, without a space (Japanese letters). */
+    private const val TIGHT = "⁠"
+    private val CJK = Regex("[\\u3000-\\u30ff\\u4e00-\\u9fff\\uff00-\\uffef]|[^\\u3000-\\u30ff\\u4e00-\\u9fff\\uff00-\\uffef]+")
 
     /** The biggest size at which the words wrap into the box (a little taller allowed). */
     private fun layout(p: Paint, words: List<Pair<String, Int>>, box: RectF, start: Float): List<List<Pair<String, Int>>>? {
@@ -148,13 +157,14 @@ object Snaps {
             var fits = true
             for (wd in words) {
                 val ww = p.measureText(wd.first)
-                if (line.isNotEmpty() && width + space + ww > box.width()) {
+                val gap = if (wd.first.startsWith(TIGHT)) 0f else space
+                if (line.isNotEmpty() && width + gap + ww > box.width()) {
                     lines += line
                     line = ArrayList()
                     width = 0f
                 }
                 if (ww > box.width() * 1.02f) fits = false
-                width += (if (line.isNotEmpty()) space else 0f) + ww
+                width += (if (line.isNotEmpty()) gap else 0f) + ww
                 line += wd
             }
             if (line.isNotEmpty()) lines += line

@@ -643,7 +643,8 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
 
     override fun status(message: String) {
         main.post {
-            coreStatus = message.ifBlank { null }
+            // (the core's own words, in English: in the app's language where it has them)
+            coreStatus = message.ifBlank { null }?.let { T(it) }
             Gamefa.coreStatus = coreStatus
             changed()
         }

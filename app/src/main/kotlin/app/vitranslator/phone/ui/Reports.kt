@@ -203,6 +203,10 @@ object Reports {
             } catch (e: Exception) {
                 s.append("Core: ? ").append(e.javaClass.simpleName).append(' ').append(e.message?.take(200)).append('\n')
             }
+            // 0.6.5: what support had to guess before: this phone's registration, the Xbox player used, the dub
+            s.append("Phone key: ").append(app.vitranslator.phone.run.DevKey.problem.ifEmpty { "ok/none" }).append('\n')
+            s.append("Console: ").append(app.vitranslator.phone.Prefs(ctx).console).append(if (app.vitranslator.phone.Prefs(ctx).xboxWebPlayer) " (xbox web)" else " (xbox own)").append('\n')
+            s.append("Dub: ").append(app.vitranslator.phone.run.Dub.status()).append('\n')
             for (a in app.vitranslator.phone.run.Offline.lastAsks) s.append("Ask: ").append(a).append('\n')
             // 0.5.16 (#357 #364 #368): the TVs paired with this phone and whether they show the translation, for TV questions
             try {

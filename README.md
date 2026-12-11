@@ -6,6 +6,8 @@
 
 <p align="center">Live translations of your console game on your TV, with only a phone: no PC.</p>
 
+<p align="center"><a href="https://play.google.com/store/apps/details?id=app.vitranslator.phone"><b>Get it on Google Play</b></a> · <a href="https://github.com/vi-translator/vi-translator-android/releases/latest">or the APK from the latest release</a></p>
+
 ---
 
 ## What it does

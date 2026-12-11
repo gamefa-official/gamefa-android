@@ -75,6 +75,20 @@ class Kit(val ctx: Context, val dark: Boolean) {
     val touch = 48
 
     fun font(file: String): Typeface = cache.getOrPut(file) {
+        // gamefa 0.6.5 (F145, owner 2026-12-11: "the Persian «ک» wrong"): Tajawal has no Persian ک گ ی چ ژ, so Android drew
+        // those from another font and the words came apart: Noto Sans Arabic (all of them) in its place, at its weights
+        if (file.startsWith("Tajawal")) {
+            val weight = when {
+                "ExtraBold" in file -> 800
+                "Bold" in file -> 700
+                else -> 400
+            }
+            return@getOrPut try {
+                Typeface.Builder(ctx.assets, "fonts/NotoSansArabic.ttf").setFontVariationSettings("'wght' $weight").build()
+            } catch (e: RuntimeException) {
+                null
+            } ?: if (weight >= 600) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
         try {
             Kit.fontFile(ctx, file)?.let { Typeface.createFromFile(it) } ?: Typeface.DEFAULT
         } catch (e: RuntimeException) {

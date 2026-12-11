@@ -104,6 +104,29 @@ object Ps5 {
         }
     }
 
+    /**
+     * gamefa 0.6.5: the linked PS5 looked for on the network (blocking, at most 5 s), known by its own number (its MAC
+     * address), never another PS5: it with its address now, and whether it is in rest mode; null when it doesn't answer.
+     */
+    fun findAgain(c: PsConsole): Pair<PsConsole, Boolean>? {
+        val mac = c.mac.joinToString("") { "%02X".format(java.util.Locale.US, it) }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val got = java.util.concurrent.atomic.AtomicReference<DiscoveryHost?>()
+        val services = discover { hosts ->
+            hosts.firstOrNull { it.hostId?.uppercase()?.filter { x -> x.isLetterOrDigit() } == mac && !it.hostAddr.isNullOrEmpty() }?.let {
+                got.set(it)
+                latch.countDown()
+            }
+        }
+        try {
+            latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        } finally {
+            services.forEach { it.dispose() }
+        }
+        val h = got.get() ?: return null
+        return c.copy(host = h.hostAddr ?: c.host) to (h.state == DiscoveryHost.State.STANDBY)
+    }
+
     /** Wake a PS5 in rest mode. */
     fun wakeup(c: PsConsole) {
         val cred = c.credential ?: return

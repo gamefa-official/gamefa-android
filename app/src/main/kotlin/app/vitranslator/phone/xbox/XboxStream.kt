@@ -218,7 +218,7 @@ class XboxStream(
             XboxRefusal.STREAMING_STOPPED -> T("The Xbox's streaming stopped working. Restart the Xbox (hold its power button for 10 s), then try again.")
             XboxRefusal.OTHER -> T("The Xbox refused the stream.") + (e.detail?.let { " ($it)" } ?: "")
         }
-        is XboxException.Failed -> e.reason
+        is XboxException.Failed -> T(e.reason).ifBlank { T("Microsoft refused the sign-in for Remote Play. Sign in again in Source.") }
         else -> e.message ?: e.toString()
     }
 

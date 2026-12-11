@@ -83,13 +83,19 @@ class Dub(private val ctx: Context) {
     private var namesToldAt = 0L
 
     private fun countNames(en: String) {
-        if (SPEAKER.containsMatchIn(en)) {
+        // 0.6.5 (support 2026-12-08..11, ~12 players: "only the Spanish is dubbed"): with Speaker Names off the game still
+        // writes the language ("Spanish: …"): not a name, so the player is told to turn the names on
+        if (SPEAKER.containsMatchIn(en) && !languageTag(en)) {
             namedLines++
             named++
         } else if (en.trim().split(Regex("\\s+")).size >= 3) plainLines++
-        if (namedLines == 0 && plainLines >= 25 && System.currentTimeMillis() - namesToldAt > 20 * 60_000L) {
+        if (namedLines >= 3 && namedLines * 10 > plainLines) noNames = false
+        val off = plainLines >= 15 && namedLines * 10 < plainLines
+        if (off) noNames = true
+        if (off && System.currentTimeMillis() - namesToldAt > 20 * 60_000L) {
             namesToldAt = System.currentTimeMillis()
             plainLines = 0
+            namedLines = 0
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 android.widget.Toast.makeText(
                     ctx,
@@ -228,7 +234,7 @@ class Dub(private val ctx: Context) {
             }
             // 0.4.31 (owner 2026-11-22): a line without its speaker's name (the game's Speaker Names off) is spoken
             // only when the server knows who says it - in that character's own voice; never in a guessed one
-            if (!NAMED.containsMatchIn(l.original)) {
+            if (!NAMED.containsMatchIn(l.original) || languageTag(l.original)) {
                 val vk = Offline.voiceFor(key(l.original)) ?: continue
                 val now = System.currentTimeMillis()
                 val at = if (l.timeMs > 0) l.timeMs else now
@@ -400,6 +406,8 @@ class Dub(private val ctx: Context) {
         @Volatile var lastLine = ""
         /** named lines waiting for their turn, and those left out (no voice could be made) */
         @Volatile var waiting = 0
+        /** 0.6.5: the game's lines come without their speakers' names (its Speaker Names off): said on the screen */
+        @Volatile var noNames = false
         @Volatile var skipped = 0
         private const val ASKING = 0
         private const val READY = 1
@@ -424,11 +432,24 @@ class Dub(private val ctx: Context) {
         /** a name and a colon near the start ("Jason: …", "EESAME Jason: …", "Kolt & Associates: …") */
         private val NAMED = Regex("^.{1,46}?[A-Za-z]:\\s")
 
+        private val LANGUAGES = setOf(
+            "SPANISH", "ITALIAN", "FRENCH", "GERMAN", "PORTUGUESE", "RUSSIAN", "CHINESE", "MANDARIN", "CANTONESE", "JAPANESE", "KOREAN", "ARABIC",
+            "HAITIAN", "CREOLE", "ENGLISH", "VIETNAMESE", "HINDI", "PERSIAN", "FARSI", "TURKISH", "HEBREW", "GREEK", "POLISH", "UKRAINIAN", "YIDDISH",
+        )
+
+        /** "Spanish: …", "IN ITALIAN: …", "(Speaking Spanish): …": the game's language tag alone, no speaker's name */
+        fun languageTag(en: String): Boolean {
+            val c = en.take(48).indexOf(':')
+            if (c < 0) return false
+            val w = en.substring(0, c).uppercase(java.util.Locale.US).split(Regex("[^A-Z]+")).filter { it.length > 2 && it != "SPEAKING" }
+            return w.isNotEmpty() && w.any { it in LANGUAGES } && w.all { it in LANGUAGES }
+        }
+
         /** the English line starts with its speaker's name ("Jason: …") */
         fun named(en: String) = NAMED.containsMatchIn(en)
 
         // 0.4.43 (owner 2026-11-22: "check the faster dub works"): voices started faster, sped up mid-line, the top speed
-        fun status(): String = "ticks=$ticks on=$on seen=$seen named=$named tried=$tried played=$played err=$lastErr lag=$lag q=$waiting skip=$skipped fast=$fast mid=$fastMid top=${"%.2f".format(java.util.Locale.US, topSpeed)} ${perf()} live=${Live.state} last=$lastLine"
+        fun status(): String = "ticks=$ticks on=$on seen=$seen named=$named tried=$tried played=$played nonames=$noNames err=$lastErr lag=$lag q=$waiting skip=$skipped fast=$fast mid=$fastMid top=${"%.2f".format(java.util.Locale.US, topSpeed)} ${perf()} live=${Live.state} last=$lastLine"
 
         /**
          * 0.4.91 (owner 2026-11-25, checklist Z2: "the delay measured on the phone"): the core's last minute, in ms -

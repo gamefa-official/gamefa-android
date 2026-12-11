@@ -29,6 +29,8 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
     @Volatile
     private var code: XboxAuth.DeviceCode? = null
     private var codeError: String? = null
+    /** 0.6.5: the code being asked for (up to 20 s): said, or the button looks dead */
+    private var asking = false
 
     @Volatile
     private var cancelled = false
@@ -127,8 +129,11 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
         val dc = code
         if (dc == null) {
             c.addView(k.muted(T("You'll get a short code to enter at microsoft.com/link, on this phone or any other device. No password is typed in this app.")))
-            codeError?.let { c.addView(k.callout(it, k.warn).apply { layoutParams = lp(8) }) }
-            c.addView(k.button(T("Get a sign-in code"), primary = true) { getCode() }.apply { layoutParams = lp(10) })
+            codeError?.let {
+                c.addView(k.callout(it, k.warn).apply { layoutParams = lp(8) })
+                c.addView(useWeb())
+            }
+            c.addView(k.button(if (asking) "در حال گرفتن کد از مایکروسافت…" else T("Get a sign-in code"), primary = true) { getCode() }.apply { layoutParams = lp(10) })
             return c
         }
         c.addView(k.muted(T("Go to {url} and enter this code, then sign in with the Microsoft account of your Xbox:", "url" to dc.verificationUri.removePrefix("https://"))))
@@ -164,13 +169,40 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
         h.act.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("code", s))
     }
 
+    /** 0.6.5: where the sign-in or the consoles fail, the way that works for many of them: Microsoft's own web player */
+    private fun useWeb(): View = k.button("به‌جایش: ورود با پخش‌کنندهٔ وب مایکروسافت") {
+        Prefs(h.act).xboxWebPlayer = true
+        redraw()
+    }.apply { layoutParams = lp(8) }
+
+    /** 0.6.5 (F145: "Couldn't get your consoles:" and nothing after it): the reason in Persian, never empty */
+    private fun why(e: Exception): String {
+        android.util.Log.w("XboxLink", "xbox: ${e.javaClass.simpleName} ${e.message ?: ""}")
+        val r = when (e) {
+            is XboxException.SignInRefused -> return "مایکروسافت ورود این حساب به Remote Play را قبول نکرد. با همان حسابی وارد شوید که روی ایکس‌باکس است؛ یک بار «خروج» را بزنید و دوباره وارد شوید."
+            is XboxException.Failed -> e.reason
+            else -> e.message ?: ""
+        }
+        val d = r.lowercase()
+        return when {
+            d.isBlank() -> "مایکروسافت جواب درستی نداد (${e.javaClass.simpleName}). چند دقیقهٔ دیگر دوباره امتحان کنید."
+            d.startsWith("network") || "timed out" in d || "timeout" in d || "unable to resolve" in d ->
+                "گوشی به سرور مایکروسافت نرسید. اینترنت گوشی را بررسی کنید؛ اگر بازی آنلاین ایکس‌باکس هم در شبکهٔ شما فقط با DNS یا VPN کار می‌کند، همان را روی مودم یا گوشی روشن کنید و دوباره بزنید."
+            else -> T(r)
+        }
+    }
+
     private fun getCode() {
+        if (asking) return
+        asking = true
         codeError = null
         cancelled = false
+        redraw()
         h.io {
             try {
                 val dc = XboxAuth.requestCode()
                 h.ui {
+                    asking = false
                     code = dc
                     redraw()
                 }
@@ -186,7 +218,8 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
                 }
             } catch (e: Exception) {
                 h.ui {
-                    codeError = T("Couldn't reach Microsoft: {error}", "error" to (e.message ?: e.toString()))
+                    asking = false
+                    codeError = why(e)
                     redraw()
                 }
             }
@@ -220,7 +253,10 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
         val list = consoles
         when {
             listing -> c.addView(k.muted(T("Looking for your consoles…")))
-            listError != null -> c.addView(k.callout(listError ?: "", k.warn))
+            listError != null -> {
+                c.addView(k.callout(listError ?: "", k.warn))
+                c.addView(useWeb())
+            }
             list == null -> Unit
             list.isEmpty() -> c.addView(k.callout(T("No Xbox on this Microsoft account allows Remote Play. Turn on remote features on the Xbox (below), then look again."), k.warn))
             else -> for (x in list) {
@@ -270,8 +306,7 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
                             XboxAuth.signOut(h.act)
                             T("Signed out of Microsoft. Sign in again.")
                         }
-                        is XboxException.Failed -> T("Couldn't get your consoles: {error}", "error" to e.reason)
-                        else -> T("Couldn't get your consoles: {error}", "error" to (e.message ?: e.toString()))
+                        else -> T("Couldn't get your consoles: {error}", "error" to why(e as? Exception ?: Exception(e)))
                     }
                 }
                 redraw()

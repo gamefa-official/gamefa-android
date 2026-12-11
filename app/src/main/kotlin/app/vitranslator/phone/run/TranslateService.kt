@@ -22,6 +22,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import app.vitranslator.phone.App
 import app.vitranslator.phone.Lang
@@ -88,6 +89,11 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
     private var wifi: WifiManager.WifiLock? = null
     private var wifiLowLatency: WifiManager.WifiLock? = null
     private var stream: PsStream? = null
+    /** the PS5's stream connected again when it drops by itself (the iPhone app's rules) */
+    private val reconnect = Reconnect()
+    private val reconnectPs = Runnable {
+        if (source == Source.PS5 && stream == null) startPs()
+    }
     private var xbox: XboxStream? = null
     /** the Xbox's stream paused while the console shows Home (so games keep HDR and Atmos on the TV) */
     private var homeWatch: XboxHomeWatch? = null
@@ -211,7 +217,7 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
             main.post {
                 if (source == null) return@post
                 when (s) {
-                    Source.PS5 -> startPs(prefs)
+                    Source.PS5 -> startPs()
                     Source.CARD -> startCard(prefs)
                     // (Microsoft's web player gives the frames itself, XboxActivity; else the app's own stream)
                     Source.XBOX -> if (prefs.xboxWebPlayer) Live.set(Live.State.READING, null) else startXbox(prefs)
@@ -220,7 +226,7 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         }.start()
     }
 
-    private fun startPs(prefs: Prefs) {
+    private fun startPs() {
         val console = Ps5.saved(this)
         val reader = App.reader
         if (!Chiaki.available || console == null || reader == null) {
@@ -229,10 +235,11 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
             return
         }
         val res = if (streamOptions.psResolution == 720) VideoResolutionPreset.RES_720P else VideoResolutionPreset.RES_1080P
-        stream = PsStream(console, reader, this, File(cacheDir, "chiaki.log").path).also {
-            it.start(res, streamOptions)
-            App.streamStats = it.stats
-        }
+        val st = PsStream(console, reader, this, File(cacheDir, "chiaki.log").path)
+        stream = st
+        st.start(res, streamOptions)
+        // (a stream that failed at once has already been handled: it may be gone)
+        if (stream === st) App.streamStats = st.stats
     }
 
     private fun startCard(prefs: Prefs) {
@@ -347,14 +354,38 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
 
     override fun onState(state: PsStream.State, detail: String?) {
         main.post {
+            val st = stream ?: return@post
             when (state) {
                 PsStream.State.CONNECTING -> Live.set(Live.State.CONNECTING, null)
-                PsStream.State.STREAMING -> Live.set(Live.State.READING, null)
+                PsStream.State.STREAMING -> {
+                    reconnect.streaming(SystemClock.elapsedRealtime())
+                    searchedAgain = false
+                    Live.set(Live.State.READING, null)
+                }
                 PsStream.State.ENDED, PsStream.State.FAILED -> {
-                    // gamefa 0.4.87: the PS5's own reason code (in chiaki.log, not in chiaki's words) added, e.g.
-                    // "Unknown Session Request Error [0x80108b12]" (Remote Play off for that account), for Setup.explain
-                    Live.set(if (state == PsStream.State.FAILED) Live.State.FAILED else Live.State.ENDED, withReason(detail))
-                    stopSelf()
+                    // (the network lost the PS5 for a moment, or the picture stopped coming: connected
+                    // again in a moment; reconnecting, the PS5 may still hold the session it lost, so
+                    // "in use" is tried again too)
+                    val dropped = st.lostConnection || (reconnect.used > 0 && st.stillInUse)
+                    val wasStreaming = Live.state == Live.State.READING
+                    if (source == Source.PS5 && reconnect.shouldRetry(dropped, wasStreaming, SystemClock.elapsedRealtime())) {
+                        Log.w(TAG, "the PS5's stream dropped ($detail): connecting again (${reconnect.used})")
+                        stream = null
+                        App.streamStats = null
+                        st.stop()
+                        Live.set(Live.State.CONNECTING, null)
+                        main.removeCallbacks(reconnectPs)
+                        main.postDelayed(reconnectPs, Reconnect.DELAY_MS)
+                    } else {
+                        // gamefa 0.4.87: the PS5's own reason code (in chiaki.log, not in chiaki's words) added, for Setup.explain
+                        val why = withReason(detail)
+                        if (source == Source.PS5 && !searchedAgain && why != null && "connect failed" in why) {
+                            searchAgain(st, why)
+                            return@post
+                        }
+                        Live.set(if (state == PsStream.State.FAILED) Live.State.FAILED else Live.State.ENDED, why)
+                        stopSelf()
+                    }
                 }
             }
         }
@@ -429,6 +460,47 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         projectThread = null
     }
 
+    /** gamefa 0.6.5: the PS5 was looked for once already in this start */
+    private var searchedAgain = false
+
+    /**
+     * gamefa 0.6.5 (support 2026-12-08..11: ~50 "Unknown Session Request Error" were a PS5 that did not answer at the
+     * kept address): the modem gives the PS5 a new address now and then, and one in rest mode answers only once it is
+     * awake. It is looked for on the network, woken when it sleeps, and connected to again, once.
+     */
+    private fun searchAgain(st: PsStream, why: String) {
+        searchedAgain = true
+        stream = null
+        App.streamStats = null
+        st.stop()
+        Live.set(Live.State.CONNECTING, null)
+        val old = Ps5.saved(this)
+        Thread {
+            val got = try {
+                old?.let { Ps5.findAgain(it) }
+            } catch (e: Exception) {
+                Log.w(TAG, "search again", e)
+                null
+            }
+            Log.i(TAG, "PS5 looked for again: " + (got?.let { (c, asleep) -> "found, address changed=${c.host != old?.host}, asleep=$asleep" } ?: "not found"))
+            if (got != null && got.second) {
+                Ps5.wakeup(got.first)
+                Thread.sleep(25_000)
+            }
+            main.post {
+                // (stopped meanwhile)
+                if (instance !== this || source != Source.PS5 || stream != null) return@post
+                if (got == null) {
+                    Live.set(Live.State.FAILED, why)
+                    stopSelf()
+                } else {
+                    if (got.first.host != old?.host) Ps5.save(this, got.first)
+                    startPs()
+                }
+            }
+        }.start()
+    }
+
     private fun withReason(detail: String?): String? {
         if (detail == null || "0x" in detail) return detail
         return try {
@@ -436,7 +508,16 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
             val code = f.readLines().takeLast(80).reversed().firstNotNullOfOrNull {
                 Regex("Application Reason: (0x[0-9a-fA-F]+)").find(it)?.groupValues?.get(1)?.lowercase()
             }
-            if (code == null) detail else "$detail [$code]"
+            // (0.6.5: no answer at all from that address: chiaki says "Unknown" for it too)
+            val net = if (code != null) null else f.readLines().takeLast(80).reversed().firstNotNullOfOrNull {
+                Regex("Session request connect failed: (.+)").find(it)?.groupValues?.get(1)?.trim()
+                    ?: if ("Session request connect failed eventually" in it) "no answer" else null
+            }
+            when {
+                code != null -> "$detail [$code]"
+                net != null -> "$detail [connect failed: $net]"
+                else -> detail
+            }
         } catch (e: Exception) {
             detail
         }
@@ -447,6 +528,8 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         dub?.stop()
         dub = null
         instance = null
+        main.removeCallbacks(reconnectPs)
+        reconnect.reset()
         stopProjection()
         stream?.stop()
         stream = null

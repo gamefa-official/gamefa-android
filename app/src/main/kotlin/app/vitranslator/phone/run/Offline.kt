@@ -164,10 +164,16 @@ object Offline {
         viFile = File(ctx.filesDir, "pack-vi-gta6-fa.bin")
         audioDir = File(ctx.filesDir, "audio").apply { mkdirs() }
         pool.execute {
-            load()
+            try {
+                load()
+            } finally {
+                loaded.countDown()
+            }
             serve()
         }
         pool.execute {
+            // (0.6.5: the packs here opened first: see loaded)
+            loaded.await()
             while (true) {
                 try {
                     sync(ctx)
@@ -289,6 +295,13 @@ object Offline {
     @Volatile
     var fullBusy = false
         private set
+
+    /**
+     * 0.6.5 (owner 2026-12-11: "the offline pack's download message comes again and again; once, until a new one is
+     * out"): opening the whole pack takes seconds, and the first check did not wait for it: it saw no pack and took all
+     * of it again at every start of the app. Nothing is asked of the server before the packs here are open.
+     */
+    private val loaded = java.util.concurrent.CountDownLatch(1)
 
     fun isOffline(ctx: Context) = ctx.getSharedPreferences("gamefa", 0).getBoolean("tr_offline", false)
 
@@ -447,7 +460,10 @@ object Offline {
 
     /** [again]: 0.4.99 (owner 2026-12-04: "a «دریافت مجدد» for whoever's pack has a problem"): the whole pack once more,
      * whatever this phone has (no ?have=, no If-None-Match); the old one stays until the new one is all here. */
-    fun downloadFull(ctx: Context, again: Boolean, progress: (Int) -> Unit, done: (Boolean) -> Unit) {
+    fun downloadFull(ctx: Context, again: Boolean, progress: (Int) -> Unit, done: (Boolean) -> Unit) = downloadFull(ctx, again, false, progress, done)
+
+    /** [quiet] (0.6.5): the check by itself in the background: what went wrong stands in «منبع ترجمه», no message over the game */
+    private fun downloadFull(ctx: Context, again: Boolean, quiet: Boolean, progress: (Int) -> Unit, done: (Boolean) -> Unit) {
         if (fullBusy) return
         fullRefused = ""
         fullBusy = true
@@ -455,6 +471,7 @@ object Offline {
             var ok = false
             val part = File(fullFile(ctx).path + ".part")
             try {
+                loaded.await()
                 val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
                 val sp = ctx.getSharedPreferences("gamefa", 0)
                 // (0.4.95: a database with no near index is downloaded again, once, to have it)
@@ -475,13 +492,16 @@ object Offline {
                                 org.json.JSONObject((c.errorStream ?: c.inputStream).bufferedReader().readText()).optString("error")
                             } catch (_: Exception) { "" }).ifEmpty { "سرور گیمفا الان بستهٔ کامل را نداد؛ کمی بعد دوباره امتحان کنید یا به پشتیبانی پیام بدهید." }
                             // (0.5.12: this phone isn't registered yet (the server didn't answer): not "update the app", which it is)
-                            if (devParam.isEmpty() && c.responseCode == 426) fullRefused = "ثبت این گوشی برای بستهٔ آفلاین هنوز انجام نشده (سرور گیمفا جواب نداد). برنامه به‌روز است؛ ۱۰ دقیقهٔ دیگر «دریافت دوبارهٔ بستهٔ ترجمهٔ آفلاین» را بزنید. تا آن موقع ترجمهٔ آنلاین کار می‌کند."
-                            say(ctx, fullRefused)
+                            // (0.6.5, support #705 #753 #928 #931 #1033: a phone whose own secure storage is broken was told
+                            // "in 10 minutes" for ever)
+                            if (devParam.isEmpty() && DevKey.problem == "phone") fullRefused = "این گوشی بستهٔ آفلاین را نمی‌گیرد: حافظهٔ امن خود گوشی (برای نگه‌داری بسته) کار نمی‌کند. یک بار گوشی را خاموش و روشن کنید و دوباره امتحان کنید؛ اگر نشد، ترجمهٔ آنلاین بدون مشکل کار می‌کند و فرقی با آن ندارد."
+                            else if (devParam.isEmpty() && c.responseCode == 426) fullRefused = "ثبت این گوشی برای بستهٔ آفلاین هنوز انجام نشده (سرور گیمفا جواب نداد). برنامه به‌روز است؛ ۱۰ دقیقهٔ دیگر «دریافت دوبارهٔ بستهٔ ترجمهٔ آفلاین» را بزنید. تا آن موقع ترجمهٔ آنلاین کار می‌کند."
+                            if (!quiet) say(ctx, fullRefused)
                         }
                         // (gtr no longer knows this phone's key: registered again at the next try)
                         409 -> DevKey.forget(ctx)
                         200 -> if (freeMb(ctx) < needMb(ctx)) {
-                            say(ctx, "برای نسخهٔ کامل آفلاین حدود ${needMb(ctx)} مگابایت جای خالی لازم است، ولی گوشی فقط ${freeMb(ctx)} مگابایت جا دارد. کمی جا خالی کنید و دوباره «ترجمهٔ آفلاین» را بزنید.")
+                            if (!quiet) say(ctx, "برای نسخهٔ کامل آفلاین حدود ${needMb(ctx)} مگابایت جای خالی لازم است، ولی گوشی فقط ${freeMb(ctx)} مگابایت جا دارد. کمی جا خالی کنید و دوباره «ترجمهٔ آفلاین» را بزنید.")
                             lowRoom = true
                         } else {
                             lowRoom = false
@@ -549,7 +569,7 @@ object Offline {
                             if (n > 1000) {
                                 db?.close()
                                 db = null
-                                part.renameTo(fullFile(ctx))
+                                if (!part.renameTo(fullFile(ctx))) throw java.io.IOException("the new pack could not be put in its place")
                                 sp.edit().putString("full_version", version).putLong("full_checked", System.currentTimeMillis()).apply()
                                 openFull(ctx)
                                 ok = true
@@ -563,7 +583,7 @@ object Offline {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "downloadFull", e)
-                if (fullGot > 0) say(ctx, "دانلود بستهٔ آفلاین نیمه‌کاره ماند؛ اینترنت را بررسی کنید و در «منبع ترجمه» دوباره «ترجمهٔ آفلاین» را بزنید.")
+                if (fullGot > 0 && !quiet) say(ctx, "دانلود بستهٔ آفلاین نیمه‌کاره ماند؛ اینترنت را بررسی کنید و در «منبع ترجمه» دوباره «ترجمهٔ آفلاین» را بزنید.")
             } finally {
                 fullGot = 0
                 part.delete()
@@ -697,10 +717,13 @@ object Offline {
         }
         // (offline: the whole pack, first time and then at most once a day if it changed)
         val sp = ctx.getSharedPreferences("gamefa", 0)
-        if (isOffline(ctx) && (db == null || System.currentTimeMillis() - sp.getLong("full_checked", 0) > 24 * 3600_000L ||
-                (!nearReady && System.currentTimeMillis() - sp.getLong("near_try", 0) > 6 * 3600_000L))) {
-            if (!nearReady) sp.edit().putLong("near_try", System.currentTimeMillis()).apply()
-            downloadFull(ctx, {}, {})
+        // (0.6.5: a pack that is here is only asked about (a 304), once a day; one that is missing or could not be had is
+        // tried again by itself every 6 hours, not every 30 minutes)
+        val now = System.currentTimeMillis()
+        val missing = db == null || !nearReady
+        if (isOffline(ctx) && (if (missing) now - sp.getLong("near_try", 0) > 6 * 3600_000L else now - sp.getLong("full_checked", 0) > 24 * 3600_000L)) {
+            if (missing) sp.edit().putLong("near_try", now).apply()
+            downloadFull(ctx, false, true, {}, {})
         }
         val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&key=" + token + have(version) + DevKey.param(ctx, token)).openConnection() as HttpURLConnection
         try {

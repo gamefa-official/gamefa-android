@@ -1,5 +1,6 @@
 package app.vitranslator.phone.ps
 
+import android.os.SystemClock
 import android.util.Log
 import app.vitranslator.phone.ps.chiaki.CantDisplayEvent
 import app.vitranslator.phone.ps.chiaki.Codec
@@ -51,6 +52,31 @@ class PsStream(
     private var gl: GlFrames? = null
     private var session: Session? = null
     private var poller: ScheduledExecutorService? = null
+    private var watchdog: ScheduledExecutorService? = null
+
+    /** when the last frame came (SystemClock.elapsedRealtime), 0 before the stream showed the game */
+    @Volatile
+    private var lastFrameAt = 0L
+
+    /** the PS5 says it can't stream what it shows: no frames then, and that's not a stall */
+    @Volatile
+    private var cantDisplay = false
+
+    @Volatile
+    private var ended = false
+
+    /**
+     * How the stream ended, once it has: the network lost the PS5 (a Wi-Fi hiccup, or no picture for
+     * [STALL_MS] while the session still counted as up) rather than the PS5 refusing, shutting down
+     * or the user stopping; and the PS5 still holding a session (in use: after a drop, for a moment).
+     */
+    @Volatile
+    var lostConnection = false
+        private set
+
+    @Volatile
+    var stillInUse = false
+        private set
 
     /** frames the decoder gave (all of them, read or not) */
     @Volatile
@@ -66,6 +92,7 @@ class PsStream(
         // (through the GPU: the decoder's own buffers can't be read by the CPU on every phone, see GlFrames)
         val glFrames = GlFrames(profile.width, profile.height, options.threaded, Levels.ps5()) { frame ->
             this.frames++
+            lastFrameAt = SystemClock.elapsedRealtime()
             try {
                 reader.offer(frame)
             } catch (e: RuntimeException) {
@@ -94,19 +121,55 @@ class PsStream(
         }
         s.eventCallback = { ev ->
             when (ev) {
-                ConnectedEvent -> listener.onState(State.STREAMING, null)
+                ConnectedEvent -> {
+                    lastFrameAt = SystemClock.elapsedRealtime()
+                    listener.onState(State.STREAMING, null)
+                }
                 is LoginPinRequestEvent -> listener.onLoginPin(ev.pinIncorrect)
-                is QuitEvent -> listener.onState(if (ev.reason.isError) State.FAILED else State.ENDED, ev.reasonString ?: ev.reason.toString())
+                is QuitEvent -> if (!ended) {
+                    ended = true
+                    lostConnection = lostConnection(ev.reason.value)
+                    stillInUse = ev.reason.value == QUIT_IN_USE
+                    listener.onState(if (ev.reason.isError) State.FAILED else State.ENDED, ev.reasonString ?: ev.reason.toString())
+                }
                 is RumbleEvent -> Unit
-                is CantDisplayEvent -> listener.onCantDisplay(ev.cantDisplay)
+                is CantDisplayEvent -> {
+                    cantDisplay = ev.cantDisplay
+                    // (the picture again: the stall is counted from now)
+                    if (!ev.cantDisplay) lastFrameAt = SystemClock.elapsedRealtime()
+                    listener.onCantDisplay(ev.cantDisplay)
+                }
             }
         }
         s.setSurface(surface)
         session = s
         if (options.stats) pollStats(s, profile)
+        watchStall()
         listener.onState(State.CONNECTING, null)
         val err = s.start()
         if (!err.isSuccess) listener.onState(State.FAILED, err.toString())
+    }
+
+    /**
+     * A stream that stops giving pictures while the session still counts as up (Wi-Fi lost the video
+     * but not the PS5's control connection, or the decoder stopped): ended as a lost connection after
+     * [STALL_MS], so the app connects again instead of showing "reading" with nothing read. Not while
+     * the PS5 says it can't stream what it shows (it sends nothing then).
+     */
+    private fun watchStall() {
+        val w = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "ps-stall").apply { isDaemon = true } }
+        watchdog = w
+        w.scheduleWithFixedDelay({
+            val at = lastFrameAt
+            if (ended || at == 0L || cantDisplay) return@scheduleWithFixedDelay
+            val quiet = SystemClock.elapsedRealtime() - at
+            if (quiet > STALL_MS) {
+                ended = true
+                lostConnection = true
+                Log.w(TAG, "no picture from the PS5 for $quiet ms: the stream counts as lost")
+                listener.onState(State.FAILED, "no picture from the PS5 for ${quiet / 1000} s")
+            }
+        }, STALL_CHECK_MS, STALL_CHECK_MS, TimeUnit.MILLISECONDS)
     }
 
     /** The stream line's numbers from chiaki's decoder, once a second. */
@@ -142,6 +205,9 @@ class PsStream(
     }
 
     fun stop() {
+        ended = true
+        watchdog?.shutdownNow()
+        watchdog = null
         poller?.shutdownNow()
         poller = null
         val s = session
@@ -170,6 +236,23 @@ class PsStream(
 
     companion object {
         private const val TAG = "PsStream"
+
+        /** no picture this long, while the PS5 can show the game: the stream is lost */
+        const val STALL_MS = 15_000L
+        private const val STALL_CHECK_MS = 2_000L
+
+        /** chiaki's quit reason for "Remote Play is in use elsewhere" (chiaki-ng's session.h) */
+        private const val QUIT_IN_USE = 4
+
+        /**
+         * Chiaki's quit reasons that mean the network lost the PS5 (no answer in time), as opposed to
+         * the PS5 refusing, being in use elsewhere, shutting down, or the user stopping. ChiakiQuitReason's
+         * values (chiaki-ng's session.h, in its order): 2 SESSION_REQUEST_UNKNOWN, 7 CTRL_UNKNOWN,
+         * 8 CTRL_CONNECT_FAILED, 10 STREAM_CONNECTION_UNKNOWN; not 1 STOPPED, 3 refused, 4 in use
+         * elsewhere, 5 crashed, 6 version, 9 refused, 11 the PS5 disconnected, 12 it shut down, 13 PSN.
+         * The same as the iPhone app's.
+         */
+        fun lostConnection(reason: Int) = reason == 2 || reason == 7 || reason == 8 || reason == 10
 
         /**
          * The video profile chiaki asks the PS5 for: the resolution's preset, at the options' frame rate,

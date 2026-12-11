@@ -444,6 +444,9 @@ class PlayPanel(h: Host) : Panel(h) {
             // (owner 2026-11-23: the Xbox's own words, not the PS5's)
             Live.state == Live.State.CONNECTING && console == "xbox" -> "در حال وصل شدن به ایکس‌باکس… (اگر وصل نشد: ایکس‌باکس روشن یا در حالت Sleep باشد و Remote features روشن باشد؛ راهنما › «ایکس‌باکس»)"
             Live.state == Live.State.CONNECTING -> "در حال وصل شدن به PS5… (اگر بیش از یک دقیقه طول کشید: PS5 روشن باشد، روی همان مودم باشد و VPN خاموش باشد)"
+            // 0.6.5: the dub is on but the game's lines have no speakers' names
+            Live.state == Live.State.READING && app.vitranslator.phone.run.Dub.on && app.vitranslator.phone.run.Dub.noNames ->
+                "وصل است ✓ ولی دوبله صدا ندارد، چون زیرنویس بازی نام گوینده ندارد. در بازی: Settings › Subtitles › «Speaker Names» را روشن کنید."
             Live.state == Live.State.READING && console == "xbox" -> "وصل است ✓ زیرنویس و Speaker Names بازی را روشن کنید و وارد یک گفتگو در بازی شوید. صفحهٔ گوشی روشن بماند."
             Live.state == Live.State.READING -> "وصل است ✓ زیرنویس بازی را روشن کنید و وارد یک گفتگو در بازی شوید. (اگر دستهٔ PS5 قطع شد، یعنی برنامه با حساب بازی‌تان وصل شده: راهنما › «حساب PSN دوم»)"
             console == "xbox" -> T("Xbox: Microsoft's Remote Play player opens; keep the phone's screen on while playing.")
@@ -975,7 +978,12 @@ class PlayPanel(h: Host) : Panel(h) {
                 val y = (r[1] * H).coerceIn(0f, H * 0.85f)
                 tv.layoutParams = FrameLayout.LayoutParams(w.toInt(), -2, Gravity.TOP or Gravity.LEFT).apply {
                     leftMargin = x.toInt()
-                    topMargin = y.toInt()
+                    // 0.6.5: all of it on the screen: a card low in the game moved up by its own height
+                    tv.measure(
+                        View.MeasureSpec.makeMeasureSpec(w.toInt(), View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    )
+                    topMargin = minOf(y, H - tv.measuredHeight - k.dp(8)).coerceAtLeast(0f).toInt()
                 }
             }
             for ((id, v) in placedViews) v.visibility = if (id in keep) View.VISIBLE else View.GONE
@@ -1048,6 +1056,8 @@ class PlayPanel(h: Host) : Panel(h) {
         var lookFace: android.graphics.Typeface? = null
         var shownAt = 0L
         var shownAreas: Set<String>? = null
+        var hintDrawn = ""
+        var hintMost = 0
         val poll = object : Runnable {
             override fun run() {
                 if (!open) return
@@ -1174,7 +1184,28 @@ class PlayPanel(h: Host) : Panel(h) {
                             if (last == t || (t - last < 30000 && infoNewAt <= last)) seen.second.replace("🎮", "⌨") else null
                         }
                         if (info.isNotEmpty()) {
-                            hintBox.text = info.joinToString("\n\n")
+                            val words = info.joinToString("\n\n")
+                            hintBox.text = words
+                            // 0.6.5 (support #1018 #1058: "the mission card, half of it outside the phone"): never more than
+                            // the lower half of the screen, the letters smaller until all of it fits
+                            val most = (root.height * 0.48f).toInt()
+                            if (most > 0 && (words != hintDrawn || most != hintMost)) {
+                                hintDrawn = words
+                                hintMost = most
+                                val wide = root.width - k.dp(88)
+                                var sp = 17f
+                                while (sp > 10f) {
+                                    hintBox.textSize = sp
+                                    hintBox.measure(
+                                        View.MeasureSpec.makeMeasureSpec(wide, View.MeasureSpec.AT_MOST),
+                                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                                    )
+                                    if (hintBox.measuredHeight <= most) break
+                                    sp -= 1f
+                                }
+                                hintBox.maxWidth = wide
+                                hintBox.maxHeight = most
+                            }
                             hintBox.visibility = View.VISIBLE
                         } else {
                             hintBox.visibility = View.GONE
@@ -1210,7 +1241,9 @@ class PlayPanel(h: Host) : Panel(h) {
                             Live.State.IDLE -> "ترجمه روشن نیست"
                             Live.State.STARTING -> "در حال شروع…"
                             Live.State.CONNECTING -> "در حال وصل شدن به PS5…"
-                            Live.State.READING -> "وصل است · در حال خواندن" +
+                            Live.State.READING -> if (app.vitranslator.phone.run.Dub.on && app.vitranslator.phone.run.Dub.noNames)
+                                "دوبله صدا ندارد: در تنظیمات زیرنویس بازی «Speaker Names» را روشن کنید"
+                            else "وصل است · در حال خواندن" +
                                 if (app.vitranslator.phone.run.Dub.on) " · دوبله: ${app.vitranslator.phone.run.Dub.played} صدا پخش شد، ${app.vitranslator.phone.run.Dub.named} جمله با نام گوینده" else ""
                             Live.State.ENDED -> "متوقف شد" + (Live.detail?.let { ": " + Setup.explain(it) } ?: "")
                             Live.State.FAILED -> Setup.explain(Live.detail)

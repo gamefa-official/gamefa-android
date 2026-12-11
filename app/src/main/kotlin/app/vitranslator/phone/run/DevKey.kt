@@ -44,6 +44,10 @@ object DevKey {
         return rsa.doFinal(wrapped)
     }
 
+    /** 0.6.5: why this phone could not be registered, for the player and the support report: "" none, "phone" its own secure
+     * hardware could not do it (it never will), else the server's answer or the network's fault */
+    @Volatile var problem = ""
+
     /** 0.5.12: the player asked for the pack again: a failed registration is tried again now */
     fun retryNow(ctx: Context) {
         sp(ctx).edit().remove("dev_fail_at").apply()
@@ -88,11 +92,13 @@ object DevKey {
                 if (c.responseCode == 200) {
                     val id = org.json.JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optString("id")
                     if (id.isNotEmpty()) {
+                        problem = ""
                         p.edit().putString("dev_id", id).remove("dev_fail_at").apply()
                         return id
                     }
                 }
                 Log.w(TAG, "device: HTTP ${c.responseCode}")
+                problem = if (c.responseCode == 422) "phone" else "HTTP ${c.responseCode}"
                 val wait = if (c.responseCode >= 500) 10 * 60 * 1000L else 6 * 3600 * 1000L
                 p.edit().putLong("dev_fail_at", System.currentTimeMillis()).putLong("dev_fail_wait", wait).apply()
                 null
@@ -101,6 +107,7 @@ object DevKey {
             }
         } catch (e: Exception) {
             Log.w(TAG, "device", e)
+            problem = if (e is java.security.GeneralSecurityException || e is java.security.ProviderException) "phone" else e.javaClass.simpleName
             p.edit().putLong("dev_fail_at", System.currentTimeMillis()).putLong("dev_fail_wait", 10 * 60 * 1000L).apply()
             null
         }

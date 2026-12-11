@@ -273,7 +273,16 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
      * 0.5.8 (F124/F125, a player on a phone hotspot: "PS5 refused" here, CE-110032-7 on the TV): the two real
      * causes in order, the account's name included; the network is fine (the PS5 was found).
      */
-    private fun refusedText(): String {
+    private fun refusedText(r: Ps5.LinkResult = Ps5.LinkResult.FAILED): String {
+        // 0.6.5 (support 2026-12-08..11: 31 pairings failed with "Regist search failed": the PS5 had not answered, and
+        // the app said it had refused the code): the reason chiaki's log gives
+        when (r) {
+            Ps5.LinkResult.NOT_FOUND, Ps5.LinkResult.SCREEN_CLOSED -> return "PS5 جواب نداد. این‌ها را بررسی کنید:\n" +
+                "۱) صفحهٔ کد (Pair Device) روی PS5 باز بماند تا وصل شود؛ اگر بسته شد یا ۵ دقیقه گذشت، دوباره بازش کنید و عدد تازه را بنویسید.\n" +
+                "۲) گوشی و PS5 به یک مودم وصل باشند (نه «شبکهٔ مهمان») و VPN گوشی خاموش باشد.\n" +
+                "۳) اگر باز نشد، مودم و PS5 را یک بار خاموش و روشن کنید."
+            else -> Unit
+        }
         val who = h.act.getSharedPreferences("ps5", android.content.Context.MODE_PRIVATE).getString("online_id", "")?.ifEmpty { null }
         val acc = if (who != null) "حساب دوم (\u2066$who\u2069)" else "حساب دوم"
         return "PS5 قبول نکرد. یکی از این دو است:\n" +
@@ -295,14 +304,14 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         msg.text = T("Linking…")
         msg.setTextColor(k.muted)
         regist?.dispose()
-        regist = Ps5.register(address, Ps5.accountId(h.act), p.toInt(), { line -> android.util.Log.i("Regist", line) }) { _, console ->
+        regist = Ps5.register(address, Ps5.accountId(h.act), p.toInt(), { line -> android.util.Log.i("Regist", line) }) { result, console ->
             h.ui {
                 linking = false
                 if (console != null) {
                     Ps5.save(h.act, console)
                     redraw()
                 } else {
-                    msg.text = refusedText()
+                    msg.text = refusedText(result)
                     msg.setTextColor(k.err)
                 }
             }

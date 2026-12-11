@@ -24,7 +24,7 @@ const GAMEFA_NO_PACKS: bool = true;
 /// line was asked of the server, ~0.5 s, a new one 1-3 s): Gamefa's own translations, all of them, kept on this PC and
 /// used at once, as the phone does (gtr 0.26.1 `/pack?fmt=en`: [[en, fa], ...], gzip); asked every hour (unchanged:
 /// a 304), kept in gamefa-pack-<game>.json for a start without internet. Only what gtr has: still only gtr.
-const GAMEFA_PACK: &str = "https://app.gamefa.com/pack";
+const GAMEFA_PACK: &str = "https://app.diginoy.com/pack";
 
 /// Gamefa PC 0.1.24 (owner 2026-11-23: "on Android and Windows alike, the player must see the pack downloading"): a pack
 /// download now, its bytes so far and in all (gzip), and the lines the server said it has (X-Pack-Lines, gtr 0.29.11)
@@ -36,6 +36,9 @@ pub static PACK_LINES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// bring it, in Persian for the page ("" when it came or was already up to date), and «دانلود دوبارهٔ بسته» asking now
 pub static PACK_ERR: Mutex<String> = Mutex::new(String::new());
 pub static PACK_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Gamefa PC 0.1.66 (owner 2026-12-04: "a «دریافت مجدد» for the offline pack, with a yes"): the next check takes the
+/// whole pack again, whatever this computer has (no ?have=); the files here stay until the new ones are in.
+pub static PACK_AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// when the pack was last checked (unix seconds) and whether it was up to date then
 pub static PACK_CHECKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -78,7 +81,7 @@ fn gamefa_entries(body: &[u8]) -> Option<Vec<memory::Entry>> {
             .filter_map(|p| {
                 let (en, fa) = (p.get(0)?.as_str()?, p.get(1)?.as_str()?);
                 let key = memory::key_of(&braces(en));
-                (!key.is_empty() && !fa.trim().is_empty()).then(|| memory::Entry { en: key, ar: braces(fa), source: "reviewed".into() })
+                (!key.is_empty() && !fa.trim().is_empty()).then(|| memory::Entry { en: key, ar: braces(fa), source: "reviewed".into(), ..Default::default() })
             })
             .collect(),
     )
@@ -89,7 +92,7 @@ fn gamefa_fetch(http: &reqwest::blocking::Client, url: &str, path: &PathBuf, k: 
     use std::sync::atomic::Ordering::Relaxed;
     let mut url = url.to_string();
     let mut req_etag = None;
-    if let Some(v) = st.versions.get(k).filter(|_| path.exists()) {
+    if let Some(v) = st.versions.get(k).filter(|_| path.exists() && !PACK_AGAIN.load(Relaxed)) {
         // (Gamefa PC 0.1.24: also as ?have=, since Sotoon does not pass If-None-Match on: every hourly check was the whole
         // pack again, 15.5 MB; gtr 0.29.11 answers 304 to either)
         url.push_str(&format!("&have={v}"));
@@ -425,6 +428,7 @@ pub fn run(sink: Arc<dyn Sink>, cfg: Arc<Mutex<Config>>, memory: Arc<Mutex<Memor
             if Instant::now() >= next_download {
                 next_download = Instant::now() + DOWNLOAD_EVERY;
                 download(&http, &url, &*sink, &cfg, &memory, &paths, &g, &c.target_lang);
+                PACK_AGAIN.store(false, std::sync::atomic::Ordering::SeqCst);
             }
         }
         // (0.1.24: 5 s, so a login is seen at once)
@@ -554,7 +558,10 @@ fn open_changes(key: &[u8; 32], file: &[u8], aad: &str) -> Option<Vec<(String, O
                     return Some((k, None));
                 }
                 let ar = v["ar"].as_str().filter(|a| !a.trim().is_empty())?.to_string();
-                Some((k.clone(), Some(memory::Entry { en: k, ar, source: "reviewed".into() })))
+                // (its place in the game's order and its other Arabic, as a pack line has them: see memory::Entry)
+                let n = v["n"].as_u64();
+                let alt = serde_json::from_value::<Vec<memory::Alt>>(v["alt"].clone()).unwrap_or_default();
+                Some((k.clone(), Some(memory::Entry { en: k, ar, source: "reviewed".into(), n, alt })))
             })
             .collect(),
     )
@@ -933,7 +940,7 @@ mod tests {
     #[test]
     fn changes_are_merged_and_the_pack_kept_sealed() {
         let k = [5u8; 32];
-        let e = |en: &str, ar: &str| memory::Entry { en: en.into(), ar: ar.into(), source: "reviewed".into() };
+        let e = |en: &str, ar: &str| memory::Entry { en: en.into(), ar: ar.into(), source: "reviewed".into(), ..Default::default() };
         let pack = vec![e("get in the car", "Monte"), e("lose the cops", "Sème")];
         let changes = vec![("get in the car".to_string(), Some(e("get in the car", "Monte dans la bagnole"))), ("lose the cops".to_string(), None), ("follow lucia".to_string(), Some(e("follow lucia", "Suis Lucia")))];
         let merged = apply_changes(pack, changes);
