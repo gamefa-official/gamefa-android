@@ -385,7 +385,7 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
                         st.stop()
                         Live.set(Live.State.CONNECTING, null)
                         main.removeCallbacks(reconnectPs)
-                        main.postDelayed(reconnectPs, Reconnect.DELAY_MS)
+                        main.postDelayed(reconnectPs, reconnect.delayMs())
                     } else {
                         // gamefa 0.4.87: the PS5's own reason code (in chiaki.log, not in chiaki's words) added, for Setup.explain
                         val why = withReason(detail)

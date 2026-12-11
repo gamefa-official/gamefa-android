@@ -30,6 +30,10 @@ class Reconnect {
         return true
     }
 
+    /** (Gamefa 0.6.11, support #420/#397: the Wi-Fi gone for longer than 10 s, three tries 3 s apart gave up)
+     * the wait before the next try: longer each time, a minute in all. */
+    fun delayMs(): Long = DELAYS_MS[(used - 1).coerceIn(0, DELAYS_MS.size - 1)]
+
     /** Started or stopped by the user: a fresh count. */
     fun reset() {
         used = 0
@@ -38,12 +42,13 @@ class Reconnect {
 
     companion object {
         /** reconnections in a row before giving up */
-        const val TRIES = 3
+        const val TRIES = 6
 
         /** streaming this long counts as stable again (the count starts over) */
         const val STABLE_AFTER_MS = 60_000L
 
-        /** the wait before connecting again */
+        /** the wait before connecting again (the first; see [delayMs]) */
         const val DELAY_MS = 3_000L
+        private val DELAYS_MS = longArrayOf(3_000L, 5_000L, 8_000L, 12_000L, 15_000L, 20_000L)
     }
 }
