@@ -344,10 +344,20 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
             strip.addView(t)
         }
         val sv = k.hscroll(strip).apply { setBackgroundColor(k.panel) }
-        // (the chosen tab in view)
-        sv.post {
-            val i = tabList.indexOfFirst { it.first == tab }
-            strip.getChildAt(i)?.let { c -> sv.smoothScrollTo(c.left - k.dp(40), 0) }
+        // (the chosen tab in view. 0.6.10, owner 2026-12-11: "after the update «زیرنویس» shows Source but the tabs are
+        // at the end of the list, Read areas": a right-to-left HorizontalScrollView puts itself at its far end on its
+        // first layout, after the post that ran before it; so on every layout until the strip has its size, centred)
+        fun showChosen() {
+            val c = strip.getChildAt(tabList.indexOfFirst { it.first == tab }) ?: return
+            val max = (strip.width - sv.width).coerceAtLeast(0)
+            sv.scrollTo((c.left - (sv.width - c.width) / 2).coerceIn(0, max), 0)
+        }
+        var shown = 0
+        sv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (strip.width > 0 && sv.width > 0 && shown < 3) {
+                shown++
+                sv.post { showChosen() }
+            }
         }
         return k.column(sv, View(this).apply {
             setBackgroundColor(k.line)
