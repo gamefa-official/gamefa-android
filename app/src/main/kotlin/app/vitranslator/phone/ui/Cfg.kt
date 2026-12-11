@@ -92,6 +92,19 @@ class Cfg(private val core: Core) {
     fun style(): JSONObject = c.optJSONObject("style") ?: JSONObject().also { c.put("style", it) }
     fun profileOpts(): JSONObject = c.optJSONObject("profile_opts") ?: JSONObject().also { c.put("profile_opts", it) }
 
+    /** 0.6.8: the pause menu's Map and Brief switched on once (then the player's own switches) */
+    fun mapPages() {
+        if (bool("gamefa_map_pages")) return
+        val opts = profileOpts()
+        val more = opts.optJSONObject("more") ?: JSONObject().also { opts.put("more", it) }
+        for (id in MAP_PAGES) {
+            more.put(id, true)
+            setShown("page", id, true)
+        }
+        put("gamefa_map_pages", true)
+        touched("profile_opts")
+    }
+
     /** The look "Over the game's text" (a built-in profile's choice in Game profile; the desktop's AS.coverLook). */
     fun coverLook() = profileOpts().optJSONObject("more")?.optBoolean(COVER) == true
 

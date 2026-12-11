@@ -91,6 +91,7 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
             }
             ui {
                 cfg.set(json)
+                cfg.mapPages()
                 // the interface language and the theme are the desktop's settings; the phone's language picks the first
                 var lang = "fa"
                 if (lang.isEmpty()) {

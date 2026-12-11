@@ -141,6 +141,14 @@ private val OFF_AREAS = setOf("notices")
 private val OFF_GROUPS = setOf("menus")
 private val OFF_SWITCHES = setOf("game_notices")
 
+/** 0.6.8 (owner 2026-12-11, F147/F148: the pause menu's Map and Brief translated): for every player, their own switches */
+val MAP_PAGES = listOf("pause_map", "pause_map_index", "pause_map_box", "pause_map_buttons", "pause_brief")
+private fun offSwitch(g: JSONObject): Boolean {
+    val id = g.optString("id")
+    if (id in MAP_PAGES) return false
+    return g.optString("group") in OFF_GROUPS || id in OFF_SWITCHES
+}
+
 class AreasPanel(h: Host) : Panel(h) {
     private val preview = PreviewView(k, cfg)
     private var selected: String? = null
@@ -518,7 +526,7 @@ class PagesPanel(h: Host) : Panel(h) {
 
     private fun draw(box: LinearLayout, script: JSONObject?, game: String) {
         box.removeAllViews()
-        val groups = script?.optJSONArray("groups")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }?.filter { contentText(it.optString("id")) != null && contentGroups().any { h -> h.first == it.optString("group") } && it.optString("group") !in OFF_GROUPS && it.optString("id") !in OFF_SWITCHES } ?: emptyList()
+        val groups = script?.optJSONArray("groups")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }?.filter { contentText(it.optString("id")) != null && contentGroups().any { h -> h.first == it.optString("group") } && !offSwitch(it) } ?: emptyList()
         // (GTA VI's phone in the hand — its WhatUp chats translated on a second phone beside it: shown or not, the
         // player's, whatever the profile; with a core that lists What's translated, it's one of those switches)
         if (false && game == "gta6" && groups.isEmpty()) {

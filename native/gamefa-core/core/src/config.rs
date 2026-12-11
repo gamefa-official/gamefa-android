@@ -316,6 +316,9 @@ pub struct Config {
     pub gamefa_all_areas: bool,
     /// (Gamefa Android 2026-12-07: the phone's messages back, in their own half of the black screen) done once
     pub gamefa_phone_split: bool,
+    /// (Gamefa Android 2026-12-11, F147/F148: "add the translation of the map"): the pause menu's Map and Brief may be
+    /// switched on on the phone (set by the test app only, until the owner has tried it); the other menus stay off
+    pub gamefa_map_pages: bool,
     pub claude_key: String,
     pub claude_model: String,
     /// ChatGPT (OpenAI API)
@@ -1064,6 +1067,7 @@ impl Default for Config {
             gamefa_lite_areas2: false,
             gamefa_all_areas: false,
             gamefa_phone_split: false,
+            gamefa_map_pages: false,
             claude_key: String::new(),
             claude_model: "claude-haiku-5-5".into(),
             openai_key: String::new(),
@@ -1653,7 +1657,7 @@ impl Config {
         }
         if cfg!(target_os = "android") {
             let off_areas = ["notices"];
-            let off_pages: Vec<&str> = content_switches("gta6").iter().filter(|c| c.group == "menus" || c.id == "game_notices").flat_map(|c| c.pages.clone()).collect();
+            let off_pages: Vec<&str> = content_switches("gta6").iter().filter(|c| c.group == "menus" || c.id == "game_notices").flat_map(|c| c.pages.clone()).filter(|p| !(self.gamefa_map_pages && (p.starts_with("pause_map") || *p == "pause_brief"))).collect();
             let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
             for id in ids {
                 let e = self.shown.entry(id).or_default();
