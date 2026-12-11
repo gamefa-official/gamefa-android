@@ -35,6 +35,30 @@ object DevKey {
     /** gamefa 0.4.91 (the map): this phone's registered id, registered first when needed; null when it has none. */
     fun id(ctx: Context, token: String): String? = ensure(ctx, token)
 
+    @Volatile private var mapRetryAt = 0L
+
+    /**
+     * 0.6.9 (support #1131: «این دستگاه برای نقشه ثبت نشد» after closing and opening again): the map asks for a phone
+     * that failed to register at once (at most once a minute), not only after the 6 hours a sync waits.
+     */
+    fun idNow(ctx: Context, token: String): String? {
+        ensure(ctx, token)?.let { return it }
+        val now = System.currentTimeMillis()
+        if (now - mapRetryAt < 60 * 1000L) return null
+        mapRetryAt = now
+        retryNow(ctx)
+        return ensure(ctx, token)
+    }
+
+    /** Why there is no id, as an HTTP-like code for the map's page: 422 this phone can't, 421 too many devices, 0 the internet. */
+    fun mapCode(): Int = when {
+        problem == "phone" -> 422
+        problem == "HTTP 429" -> 421
+        problem == "HTTP 403" -> 403
+        problem.startsWith("HTTP") -> 409
+        else -> 0
+    }
+
     /** gamefa 0.4.91 (the map): a key gtr wrapped for this phone's own key (RSA-OAEP, as the pack's), opened. */
     fun unwrap(wrapped: ByteArray): ByteArray {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

@@ -145,7 +145,7 @@ class MapPane(private val ctx: Activity) {
         val cache = File(ctx.cacheDir, "map/" + p + ".gfm")
         val none = File(ctx.cacheDir, "map/" + p + ".none")
         val token = Gamefa.token(ctx)
-        val dev = DevKey.id(ctx, token) ?: return 409 to null
+        val dev = DevKey.idNow(ctx, token) ?: return DevKey.mapCode() to null
         val c = URL(Gtr.url + "/map/" + p).openConnection() as HttpURLConnection
         return try {
             // (quick: the data before the kept copy - a slow internet does not hold the map up long)
@@ -165,7 +165,12 @@ class MapPane(private val ctx: Activity) {
                 none.parentFile?.mkdirs()
                 none.writeBytes(ByteArray(0))
             }
-            if (code == 409) DevKey.forget(ctx)
+            if (code == 409) {
+                // (gtr no longer knows the id: registered again and asked once more at once)
+                DevKey.forget(ctx)
+                c.errorStream?.close()
+                if (tries < 4) return fetch(p, quick, 4)
+            }
             if (code != 200) {
                 c.errorStream?.close()
                 code to null
@@ -345,7 +350,7 @@ class MapPane(private val ctx: Activity) {
             }
         }
         val token = Gamefa.token(ctx)
-        val dev = DevKey.id(ctx, token) ?: return null
+        val dev = DevKey.idNow(ctx, token) ?: return null
         val c = URL(Gtr.url + "/map/key").openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
