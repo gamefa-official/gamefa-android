@@ -23,6 +23,16 @@ object Storage {
     fun audioCap(ctx: Context): Long = budget(ctx) * 58 / 100
     private const val TAG = "Storage"
 
+    /** The last lines of a text file, from its last [bytes] only (a log can be many MB). */
+    fun tail(f: File, bytes: Int): List<String> = java.io.RandomAccessFile(f, "r").use { r ->
+        val from = maxOf(0L, r.length() - bytes)
+        r.seek(from)
+        val b = ByteArray((r.length() - from).toInt())
+        r.readFully(b)
+        // (cut in the middle of a line: that piece goes)
+        String(b, Charsets.UTF_8).lines().let { if (from > 0) it.drop(1) else it }.dropLastWhile { it.isEmpty() }
+    }
+
     fun size(f: File): Long = when {
         !f.exists() -> 0
         f.isFile -> f.length()

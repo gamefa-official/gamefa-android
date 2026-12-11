@@ -68,6 +68,10 @@ static void log_cb_android_file(ChiakiLogLevel level, const char *msg, void *use
 	}
 	fwrite(msg, strlen(msg), 1, f);
 	fwrite("\n", 1, 1, f);
+	// gamefa 0.6.6: written at once, so the app finds the PS5's reason in the file when the session quits (0.6.5's patch
+	// was on chiaki-ng's own copy of this file, which isn't the one built: the PS5 was never looked for again)
+	if(level != CHIAKI_LOG_DEBUG && level != CHIAKI_LOG_VERBOSE)
+		fflush(f);
 }
 
 ChiakiErrorCode android_chiaki_file_log_init(ChiakiLog *log, uint32_t level, const char *file)

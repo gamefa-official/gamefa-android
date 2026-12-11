@@ -6,7 +6,7 @@
     <string name="phone_language">زبان گوشی</string>
 
     <string name="step_console">۱. کنسول شما</string>
-    <string name="playstation">پلی‌استیشن ۵</string>
+    <string name="playstation">PS5</string>
     <string name="xbox">ایکس‌باکس</string>
     <string name="ps_setup_hint">گوشی با ریموت پلی تصویر PS5 را می‌گیرد تا بازی را بخواند؛ تلویزیون مثل همیشه کنسول را نشان می‌دهد. یک بار تنظیم کنید: در PS5، Settings › System › Remote Play › Pair Device یک کد نشان می‌دهد.</string>
     <string name="ps_find">پیدا کردن PS5</string>

@@ -21,6 +21,9 @@ typedef struct android_chiaki_audio_decoder_t
 	struct AMediaCodec *codec;
 	uint64_t timestamp_cur;
 	ChiakiThread output_thread;
+	bool shutdown_output; // (atomic) the output thread is asked to end
+	bool failed; // (atomic) the codec died under us: started again by the next frame
+	uint64_t restart_ms; // when it was last started again
 
 	AndroidChiakiAudioDecoderSettingsCallback settings_cb;
 	AndroidChiakiAudioDecoderFrameCallback frame_cb;

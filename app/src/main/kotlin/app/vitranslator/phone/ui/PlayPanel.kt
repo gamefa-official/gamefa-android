@@ -576,7 +576,7 @@ class PlayPanel(h: Host) : Panel(h) {
         val console = Prefs(h.act).console
         val ps = Ps5.saved(h.act)
         val source = when (console) {
-            "ps5" -> if (ps != null) "PlayStation 5 · ${ps.nickname.ifEmpty { ps.host }}" else T("PlayStation 5 (not linked yet)")
+            "ps5" -> if (ps != null) "PS5 · ${ps.nickname.ifEmpty { ps.host }}" else T("PlayStation 5 (not linked yet)")
             "xbox" -> "Xbox"
             else -> T("Not chosen yet")
         }

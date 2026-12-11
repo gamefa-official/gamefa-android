@@ -36,7 +36,11 @@ typedef struct android_chiaki_video_decoder_t
 	ANativeWindow *window;
 	uint64_t timestamp_cur;
 	ChiakiThread output_thread;
-	bool shutdown_output;
+	bool shutdown_output; // (atomic) the output thread is asked to end
+	bool failed; // (atomic) the codec died under us (taken by Android, or an error): started again by the next frame
+	uint64_t restart_ms; // when it was last started again
+	uint8_t header[512]; // the stream's parameter sets (SPS/PPS, VPS): a codec started again needs them first
+	size_t header_size;
 	int32_t target_width;
 	int32_t target_height;
 	ChiakiCodec target_codec;

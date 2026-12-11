@@ -213,7 +213,7 @@ class About(private val act: Activity, private val k: Kit) {
             "سایت" to "gamefa.com",
             "ترجمه" to "هر جمله یک بار با هوش مصنوعی ترجمه و برای همه ذخیره می‌شود",
             "روی گوشی" to "${app.vitranslator.phone.run.Offline.size} جملهٔ ترجمه‌شده (بدون اینترنت و فوری)",
-            "حافظه" to "${app.vitranslator.phone.run.Storage.used(act) / 1048576} از ${app.vitranslator.phone.run.Storage.budgetMb(act)} مگابایت (جدا از خود برنامه)",
+            "حافظه" to "… از ${app.vitranslator.phone.run.Storage.budgetMb(act)} مگابایت (جدا از خود برنامه)",
         )
 
         body.addView(k.h3("اشتراک").apply { gravity = Gravity.CENTER })
@@ -448,7 +448,14 @@ class About(private val act: Activity, private val k: Kit) {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, k.dp(6), 0, k.dp(6))
             addView(k.text(a, k.base - 1f, k.muted, k.bold), LinearLayout.LayoutParams(k.dp(70), -2))
-            addView(k.text(b, k.base - 1f, k.text), LinearLayout.LayoutParams(0, -2, 1f))
+            val value = k.text(b, k.base - 1f, k.text)
+            addView(value, LinearLayout.LayoutParams(0, -2, 1f))
+            // gamefa 0.6.6 ("Hang: Storage.size", 3 phones): every file kept is counted (a downloaded map: tens of thousands),
+            // so not on the main thread; the number comes when it is known
+            if (a == "حافظه") Thread {
+                val mb = app.vitranslator.phone.run.Storage.used(act) / 1048576
+                act.runOnUiThread { value.text = b.replace("…", mb.toString()) }
+            }.start()
         })
         body.addView(k.card(14, c), LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
     }

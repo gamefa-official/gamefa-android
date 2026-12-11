@@ -9,6 +9,8 @@ import app.vitranslator.phone.read.Reader
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        // 0.6.6: Android 8 and 9: TLS 1.3, before anything asks the internet
+        Tls.start()
         // 0.4.79: gamefa's server, or its backup address when the first does not answer
         Gtr.start()
         // G3: testgamefa on the test server, if its switch is on

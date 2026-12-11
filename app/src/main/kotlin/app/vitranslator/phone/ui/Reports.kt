@@ -206,6 +206,8 @@ object Reports {
             // 0.6.5: what support had to guess before: this phone's registration, the Xbox player used, the dub
             s.append("Phone key: ").append(app.vitranslator.phone.run.DevKey.problem.ifEmpty { "ok/none" }).append('\n')
             s.append("Console: ").append(app.vitranslator.phone.Prefs(ctx).console).append(if (app.vitranslator.phone.Prefs(ctx).xboxWebPlayer) " (xbox web)" else " (xbox own)").append('\n')
+            s.append("TLS: ").append(app.vitranslator.phone.Tls.state).append('\n')
+            s.append("PS5 search: ").append(app.vitranslator.phone.run.TranslateService.searchLog).append('\n')
             s.append("Dub: ").append(app.vitranslator.phone.run.Dub.status()).append('\n')
             for (a in app.vitranslator.phone.run.Offline.lastAsks) s.append("Ask: ").append(a).append('\n')
             // 0.5.16 (#357 #364 #368): the TVs paired with this phone and whether they show the translation, for TV questions
@@ -226,7 +228,10 @@ object Reports {
     }
 
     private fun logcat(): String = try {
-        val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", "600", "-v", "time"))
+        val p = Runtime.getRuntime().exec(// (0.6.6: without the phones' own window chatter, which left a few seconds of our own lines; a later "*:V" keeps the rest)
+            arrayOf("logcat", "-d", "-t", "1500", "-v", "time", "InsetsSource:S", "InsetsController:S", "MIUIInput:S", "ViewRootImplStubImpl:S",
+                "VRI[MainActivity]:S", "ViewRootImpl:S", "DecorViewImmersiveImpl:S", "ForceDarkHelperStubImpl:S", "BLASTBufferQueue:S",
+                "BufferQueueConsumer:S", "SpannableStringBuilder:S", "OpenGLRenderer:S", "MiResource:S", "FilePhenotypeFlags:S", "*:V"))
         p.inputStream.bufferedReader().use { it.readText() }.takeLast(90_000)
     } catch (e: Exception) {
         "(logcat: ${e.message})"
@@ -234,7 +239,7 @@ object Reports {
 
     private fun chiakiLog(ctx: Context): String = try {
         val f = File(ctx.cacheDir, "chiaki.log")
-        if (f.exists()) f.readLines().takeLast(250).joinToString("\n") else "(no chiaki.log)"
+        if (f.exists()) app.vitranslator.phone.run.Storage.tail(f, 60_000).takeLast(250).joinToString("\n") else "(no chiaki.log)"
     } catch (e: Exception) {
         "(chiaki.log: ${e.message})"
     }

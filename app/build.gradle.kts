@@ -133,6 +133,8 @@ dependencies {
     implementation("com.google.mlkit:translate:17.0.3")
     // the shared core's UniFFI bindings (app.vitranslator.core) call its library through JNA
     implementation("net.java.dev.jna:jna:5.17.0@aar")
+    // gamefa 0.6.6 (F149): TLS 1.3 on Android 8 and 9, which have only 1.2 themselves (see Tls.kt)
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
     // Xbox Remote Play: WebRTC (Google's libwebrtc, prebuilt), the stream Microsoft's own player uses
     implementation("io.getstream:stream-webrtc-android:1.3.10")
     testImplementation("junit:junit:4.13.2")

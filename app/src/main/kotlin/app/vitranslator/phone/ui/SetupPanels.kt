@@ -39,7 +39,7 @@ class SourcePanel(h: Host) : Panel(h) {
         add(LinearLayout(h.act).apply {
             orientation = LinearLayout.HORIZONTAL
             isBaselineAligned = false
-            addView(consoleTile("ps5", R.drawable.ic_profile, "PlayStation 5", prefs.console == "ps5"), LinearLayout.LayoutParams(0, -1, 1f))
+            addView(consoleTile("ps5", R.drawable.ic_profile, "PS5", prefs.console == "ps5"), LinearLayout.LayoutParams(0, -1, 1f))
             addView(consoleTile("xbox", R.drawable.ic_source, "Xbox", prefs.console == "xbox"), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = k.dp(10) })
             addView(consoleTile("card", R.drawable.ic_camera, T("Capture card"), prefs.console == "card"), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = k.dp(10) })
         })
@@ -86,7 +86,12 @@ class SourcePanel(h: Host) : Panel(h) {
         k.icon(icon, if (on) k.orange else k.muted, 26),
         k.text(name, k.base - 0.5f, if (on) k.text else k.muted, k.bold).apply {
             gravity = android.view.Gravity.CENTER
-            setPadding(0, k.dp(8), 0, 0)
+            setPadding(0, k.dp(6), 0, 0)
+            // gamefa 0.6.6 (owner 2026-12-11: "the font got bigger, it doesn't fit"): one line, smaller where the tile is narrow
+            maxLines = 1
+            setLineSpacing(0f, 1f)
+            if (android.os.Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(9, maxOf(10, (k.base - 0.5f).toInt()), 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            layoutParams = LinearLayout.LayoutParams(-1, k.dp(34))
         },
     ).apply {
         gravity = android.view.Gravity.CENTER

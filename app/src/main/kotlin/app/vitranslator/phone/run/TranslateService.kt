@@ -156,12 +156,22 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
             var type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
             if (projecting) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             // (the capture card is a camera: reading it with the screen off needs this type)
-            if (camera && Build.VERSION.SDK_INT >= 30) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            // gamefa 0.6.6 (crash "Starting FGS with type camera ... requires CAMERA"): only once the camera is allowed
+            if (camera && Build.VERSION.SDK_INT >= 30 && checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
             // (and its sound, read as a microphone: only with the permission, else Android refuses the type)
             if (camera && Build.VERSION.SDK_INT >= 30 && Prefs(this).cardSound && app.vitranslator.phone.card.CardAudio.allowed(this)) {
                 type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             }
-            startForeground(NOTIFICATION, n, type)
+            try {
+                startForeground(NOTIFICATION, n, type)
+            } catch (e: SecurityException) {
+                // (the app not in front any more: Android refuses the camera and microphone types then)
+                Log.w(TAG, "foreground type $type refused", e)
+                val plain = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+                startForeground(NOTIFICATION, n, if (projecting) plain or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else plain)
+            }
         } else {
             startForeground(NOTIFICATION, n)
         }
@@ -482,7 +492,9 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
                 Log.w(TAG, "search again", e)
                 null
             }
-            Log.i(TAG, "PS5 looked for again: " + (got?.let { (c, asleep) -> "found, address changed=${c.host != old?.host}, asleep=$asleep" } ?: "not found"))
+            val said = got?.let { (c, asleep) -> "found, address changed=${c.host != old?.host}, asleep=$asleep" } ?: "not found"
+            searchLog = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " $said ($why)"
+            Log.i(TAG, "PS5 looked for again: $said")
             if (got != null && got.second) {
                 Ps5.wakeup(got.first)
                 Thread.sleep(25_000)
@@ -504,12 +516,13 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
     private fun withReason(detail: String?): String? {
         if (detail == null || "0x" in detail) return detail
         return try {
-            val f = java.io.File(cacheDir, "chiaki.log")
-            val code = f.readLines().takeLast(80).reversed().firstNotNullOfOrNull {
+            // (the log's end only: a long stream's whole log held the main thread for 5 s)
+            val end = Storage.tail(java.io.File(cacheDir, "chiaki.log"), 16_000).takeLast(80).reversed()
+            val code = end.firstNotNullOfOrNull {
                 Regex("Application Reason: (0x[0-9a-fA-F]+)").find(it)?.groupValues?.get(1)?.lowercase()
             }
             // (0.6.5: no answer at all from that address: chiaki says "Unknown" for it too)
-            val net = if (code != null) null else f.readLines().takeLast(80).reversed().firstNotNullOfOrNull {
+            val net = if (code != null) null else end.firstNotNullOfOrNull {
                 Regex("Session request connect failed: (.+)").find(it)?.groupValues?.get(1)?.trim()
                     ?: if ("Session request connect failed eventually" in it) "no answer" else null
             }
@@ -572,6 +585,11 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         private const val EXTRA_CODE = "code"
         private const val EXTRA_DATA = "data"
         private const val EXTRA_RECT = "rect"
+
+        /** gamefa 0.6.6: how the last search for a PS5 that didn't answer ended (for the support report) */
+        @Volatile
+        var searchLog = "-"
+            private set
 
         @Volatile
         var instance: TranslateService? = null
