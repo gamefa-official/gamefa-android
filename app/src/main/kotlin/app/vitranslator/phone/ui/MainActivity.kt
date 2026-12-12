@@ -632,12 +632,17 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
     }
 
     override fun askPin(incorrect: Boolean) {
-        val e = k.input("", T("Passcode"), password = true) {}
+        val e = k.input("", "رمز ۴ رقمی", password = true, number = true, ltr = true) {}
         var d: android.app.Dialog? = null
+        // 0.6.12 (F151, #1127 #1138 #1165: "what password?"): which passcode it is, where it is set and how to turn it off
         d = k.dialog(
             k.card(
                 18,
-                k.text(T(if (incorrect) "Wrong passcode: try again" else "The PS5 asks for the account's passcode"), k.base + 0.5f),
+                k.text(if (incorrect) "رمز درست نبود؛ دوباره بزنید." else "PS5 رمز ورود این حساب را می‌خواهد", k.base + 0.5f),
+                k.gap(8),
+                k.muted("همان رمز ۴ رقمی که روی خود PS5 برای ورود به همین حساب (حساب دوم) گذاشته شده است؛ رمز حساب سونی یا گیمفا نیست. " +
+                    "اگر نمی‌دانید: روی PS5 با همین حساب، Settings › Users and Accounts › Login Settings › Set PS5 Login Passcode را خاموش کنید و دوباره «شروع ترجمه» را بزنید.", small = true)
+                    .apply { setLineSpacing(0f, 1.3f) },
                 k.gap(12), e, k.gap(12),
                 k.button(T("OK"), primary = true) {
                     TranslateService.instance?.pin(e.text.toString())

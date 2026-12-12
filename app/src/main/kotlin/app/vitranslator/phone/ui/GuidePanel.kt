@@ -540,6 +540,13 @@ class GuidePanel(h: Host) : Panel(h) {
             "برای اینکه بازی روی تلویزیون هم بیاید، کارت کپچری بگیرید که خروجی HDMI (Pass-through) دارد و تلویزیون را به آن وصل کنید.",
             "بدون اینترنت روی کامپیوتر: بستهٔ آفلاین را یک بار با اینترنت در برنامهٔ ویندوز دانلود کنید.",
         )
+        // 0.6.12 (F151, #1127 #1138 #1165): the passcode window after «شروع ترجمه»
+        section(
+            "بعد از «شروع ترجمه» می‌گوید «PS5 رمز ورود این حساب را می‌خواهد»؛ کدام رمز؟",
+            "رمز ۴ رقمی ورود به همان حسابی است که برنامه با آن به PS5 وصل می‌شود (حساب دوم)، که روی خود PS5 گذاشته شده؛ رمز حساب سونی (ایمیل) یا رمز گیمفا نیست.",
+            "اگر آن را می‌دانید، همان ۴ رقم را بزنید و «باشه».",
+            "اگر نمی‌دانید یا نمی‌خواهید هر بار بپرسد: در PS5 با حساب دوم وارد شوید، Settings › Users and Accounts › Login Settings › Set PS5 Login Passcode و رمز را بردارید (خاموش کنید). بعد با حساب خودتان برگردید و دوباره «شروع ترجمه» را بزنید.",
+        )
         // 0.4.99 (owner 2026-12-04, support #189-#238: "a guide for the controller somewhere, so no one asks again; maybe
         // frequently asked questions"): the questions players ask most, first in the PS5 guide, each with its steps
         section(

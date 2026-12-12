@@ -265,14 +265,19 @@ class About(private val act: Activity, private val k: Kit) {
         }
         supportCol.addView(supportText)
         val supportMsg = k.text("", k.base - 1f, k.text, k.bold).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(8), 0, 0) }
+        var supportSending = false
         supportCol.addView(k.button("ارسال به پشتیبانی", primary = true) {
+            // 0.6.12 (#1176-#1180: 5 taps while it was sending = 5 copies of one message): one send at a time
+            if (supportSending) return@button
             val m = supportText.text.toString().trim()
             if (m.length < 5) {
                 supportMsg.text = "اول مشکلتان را بنویسید (چند کلمه)."
                 return@button
             }
             supportMsg.text = "در حال ارسال…"
+            supportSending = true
             Reports.manual(act, "support", m) { id ->
+                supportSending = false
                 if (id != null) {
                     supportText.setText("")
                     supportMsg.text = "پیام شما رسید ✓ کد پیگیری: $id"
