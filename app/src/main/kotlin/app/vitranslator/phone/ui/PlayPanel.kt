@@ -1050,6 +1050,45 @@ class PlayPanel(h: Host) : Panel(h) {
         // (the split: when the phone was last up, since when, and the layout drawn: 0 none, 1 top/bottom, 2 side by side)
         var phoneLastAt = 0L
         var phoneSince = 0L
+        var phonePage: CharSequence? = null
+        var phonePageAt = 0L
+        // (the chat on the game's phone: received messages on the right with the sender's name in its colour, the
+        // player's own (the game's blue bubbles) on the left in blue, under «شما»; replies to pick marked; at most
+        // the last 6. Null when nothing on it is translated.)
+        fun phoneChat(items: org.json.JSONArray): CharSequence? {
+            val sb = android.text.SpannableStringBuilder()
+            val blue = Color.rgb(120, 190, 255)
+            val rows = (0 until items.length()).mapNotNull { items.optJSONObject(it) }
+                .filter { it.optString("k") in setOf("msg", "me", "choice") && it.optString("text").isNotBlank() && !it.optBoolean("failed") }
+                .takeLast(6)
+            if (rows.isEmpty()) return null
+            for ((i, it) in rows.withIndex()) {
+                if (i > 0) sb.append("\n\n")
+                val start = sb.length
+                val k = it.optString("k")
+                val who = when (k) {
+                    "me" -> "شما"
+                    "choice" -> "پاسخ برای انتخاب"
+                    else -> it.optString("from")
+                }
+                if (who.isNotBlank() && (k != "msg" || i == 0 || rows[i - 1].optString("from") != it.optString("from") || rows[i - 1].optString("k") != "msg")) {
+                    sb.append(who).append("\n")
+                    val c = when (k) {
+                        "me", "choice" -> blue
+                        else -> try { Color.parseColor(it.optString("color")) } catch (e: Exception) { Color.rgb(255, 210, 120) }
+                    }
+                    sb.setSpan(android.text.style.ForegroundColorSpan(c), start, sb.length - 1, 0)
+                    sb.setSpan(android.text.style.RelativeSizeSpan(0.75f), start, sb.length - 1, 0)
+                    sb.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, sb.length - 1, 0)
+                }
+                val body = sb.length
+                sb.append(it.optString("text").replace("🎮", "⌨").trim())
+                if (k != "msg") sb.setSpan(android.text.style.ForegroundColorSpan(if (k == "me") Color.rgb(200, 228, 255) else blue), body, sb.length, 0)
+                // (RTL: normal = right; the player's own on the other side)
+                if (k == "me") sb.setSpan(android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_OPPOSITE), start, sb.length, 0)
+            }
+            return sb
+        }
         var splitDrawn = 0
         var splitW = 0
         var lookSz = -1f
@@ -1068,9 +1107,16 @@ class PlayPanel(h: Host) : Panel(h) {
                         emptyList()
                     }
                     val ovAsked = System.currentTimeMillis() - shownAt > 500
+                    // (support #1247, 2026-12-13: the phone read whole by the core - its "phone" page - tells the player's
+                    // own messages (blue, "me") from those received ("msg"): shown apart in the messages' half)
+                    var ovPhone: org.json.JSONArray? = null
                     val ovAreas = if (!ovAsked) null else try {
                         shownAt = System.currentTimeMillis()
-                        App.core.overlayJson()?.let { j -> org.json.JSONObject(j).optJSONObject("shown")?.keys()?.asSequence()?.toSet() }
+                        App.core.overlayJson()?.let { j ->
+                            val o = org.json.JSONObject(j)
+                            ovPhone = o.optJSONObject("phone")?.optJSONArray("items")
+                            o.optJSONObject("shown")?.keys()?.asSequence()?.toSet()
+                        }
                     } catch (e: Exception) {
                         null
                     }
@@ -1123,7 +1169,11 @@ class PlayPanel(h: Host) : Panel(h) {
                         // core's overlay says which areas show something now (the log keeps old lines)
                         // (asked off the main thread, below: the core may be busy reading a frame - a likely cause
                         // of the "isn't responding" closes in the stats)
-                        if (ovAsked) shownAreas = ovAreas
+                        if (ovAsked) {
+                            shownAreas = ovAreas
+                            phonePage = ovPhone?.let { phoneChat(it) }
+                            if (phonePage != null) phonePageAt = t
+                        }
                         placeAreas(all, shownAreas, t)
                         // 0.4.48 (owner 2026-11-22: "some information comes and is not translated; the 30 s only if no new
                         // information comes on the screen - new information subtitled at once"): every information area
@@ -1134,7 +1184,8 @@ class PlayPanel(h: Host) : Panel(h) {
                         // (the phone's messages: their own half, not the box under the subtitles)
                         val phoneOn = all.lastOrNull { it.areaId == "phone" && it.translated.isNotBlank() }
                             ?.let { la -> shownAreas?.contains("phone") ?: (System.currentTimeMillis() - la.timeMs < 15000) } == true
-                        if (phoneOn) {
+                        val pageOn = phonePage != null && t - phonePageAt < 3000
+                        if (phoneOn || pageOn) {
                             if (t - phoneLastAt > 3000) phoneSince = t - 1000
                             phoneLastAt = t
                         }
@@ -1160,10 +1211,11 @@ class PlayPanel(h: Host) : Panel(h) {
                             // (the messages read since the phone came up, each once, the newest last: at most 5)
                             val msgs = all.filter { it.areaId == "phone" && it.translated.isNotBlank() && it.timeMs >= phoneSince - 60000 }
                                 .map { it.translated.replace("🎮", "⌨").trim() }.distinct().takeLast(5)
-                            phoneBox.text = msgs.joinToString("\n\n")
+                            val page = phonePage.takeIf { pageOn }
+                            phoneBox.text = page ?: msgs.joinToString("\n\n")
                             phoneBox.textSize = SubStyle.size(h.act) * 0.7f
                             phoneBox.typeface = SubStyle.face(h.act)
-                            phoneBox.visibility = if (msgs.isEmpty()) View.GONE else View.VISIBLE
+                            phoneBox.visibility = if (page == null && msgs.isEmpty()) View.GONE else View.VISIBLE
                         }
                         val boxAreas = BOX_AREAS.filter { a -> if (a in INFO_AREAS) tips else !(inPlace && rects.containsKey(a)) && a != "phone" }
                         for (a in boxAreas) {
