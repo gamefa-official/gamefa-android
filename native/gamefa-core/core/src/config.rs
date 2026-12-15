@@ -1201,7 +1201,10 @@ fn cover_shown() -> std::collections::BTreeMap<String, Shown> {
 fn gamefa_above_subtitles(a: &mut Area) {
     a.placement = "custom".into();
     // (2026-12-07 later, owner F144: "a bit lower: where I drew the line"): its bottom at 0.73
-    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, 0.53, 0.80, 0.20);
+    // (2026-12-15, owner and support #1302: "it falls near the middle; leave four lines for the English, the Persian right
+    // above"): GTA VI's lowest line ends at 0.92 and each is 0.043 high, so four start at 0.75; the letters end 0.014
+    // above the region's bottom
+    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, 0.56, 0.80, 0.20);
     a.out_valign = "bottom".into();
     a.out_halign = "center".into();
 }
@@ -1731,7 +1734,7 @@ impl Config {
             if let Some(bottom) = sub {
                 for a in self.areas.iter_mut().filter(|a| a.id == "instructions") {
                     a.placement = "custom".into();
-                    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, bottom + 0.005, 0.80, 0.06);
+                    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, bottom, 0.80, 0.06);
                     a.out_valign = "top".into();
                     a.out_halign = "center".into();
                     a.background = "none".into();
@@ -2655,10 +2658,10 @@ mod gamefa_look_tests {
         let mut a = Area::default();
         GamefaLook { place: "game".into(), shift: -5, ..Default::default() }.apply(&mut a, &Style::default());
         assert_eq!(a.placement, "custom");
-        assert!((a.out_y - 0.58).abs() < 1e-9, "{}", a.out_y);
+        assert!((a.out_y - 0.61).abs() < 1e-9, "{}", a.out_y);
         let mut b = Area::default();
         GamefaLook { place: "game".into(), shift: -90, ..Default::default() }.apply(&mut b, &Style::default());
-        assert!((b.out_y - 0.73).abs() < 1e-9, "at most 20 down: {}", b.out_y);
+        assert!((b.out_y - 0.76).abs() < 1e-9, "at most 20 down: {}", b.out_y);
     }
 
     #[test]
