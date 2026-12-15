@@ -208,6 +208,8 @@ object Reports {
             s.append("Console: ").append(app.vitranslator.phone.Prefs(ctx).console).append(if (app.vitranslator.phone.Prefs(ctx).xboxWebPlayer) " (xbox web)" else " (xbox own)").append('\n')
             s.append("TLS: ").append(app.vitranslator.phone.Tls.state).append('\n')
             s.append("PS5 search: ").append(app.vitranslator.phone.run.TranslateService.searchLog).append('\n')
+            for (l in app.vitranslator.phone.ps.Ps5.linkLog) s.append("PS5 link: ").append(l).append('\n')
+            s.append("PSN ID: ").append(if (ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).getString("online_id", "").isNullOrEmpty()) "none" else "set").append('\n')
             s.append("Dub: ").append(app.vitranslator.phone.run.Dub.status()).append('\n')
             for (a in app.vitranslator.phone.run.Offline.lastAsks) s.append("Ask: ").append(a).append('\n')
             // 0.5.16 (#357 #364 #368): the TVs paired with this phone and whether they show the translation, for TV questions

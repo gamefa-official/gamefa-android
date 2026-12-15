@@ -150,6 +150,22 @@ object Ps5 {
         FAILED,
     }
 
+    /**
+     * 0.6.14 (support #1258 #1269 #1270 #1277 #1285: "the code does not work", nothing in the report but that): the last
+     * linkings of this run, with the PS5's own reason code, for the support report. No PIN, key or account in it.
+     */
+    val linkLog = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    /** the PS5's reason code in a linking's log ("0x80108b02"), or "" */
+    fun reasonOf(log: List<String>): String = log.firstNotNullOfOrNull { Regex("0x80108b[0-9a-f]{2}").find(it.lowercase())?.value } ?: ""
+
+    private fun note(r: LinkResult, log: List<String>) {
+        val at = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        val found = log.any { "received search response" in it }
+        linkLog.add("$at $r ${reasonOf(log)} ps5 ${if (found) "answered" else "no answer"}".replace("  ", " "))
+        while (linkLog.size > 8) linkLog.removeAt(0)
+    }
+
     /** An 8-digit PIN, as the PS5 shows it ("1234 5678"): its digits, or null. */
     fun pinOf(typed: String): Int? = psPinOf(typed)?.toInt()
 
@@ -177,7 +193,7 @@ object Ps5 {
         }
         if (id == null || id.size != RegistInfo.ACCOUNT_ID_SIZE) {
             log("bad account ID")
-            done(LinkResult.ACCOUNT, null)
+            done(LinkResult.FAILED, null)
             return null
         }
         val info = RegistInfo(Target.PS5_1, host, false, null, id, pin)
@@ -189,6 +205,7 @@ object Ps5 {
         }
         val once = java.util.concurrent.atomic.AtomicBoolean(false)
         fun finish(r: LinkResult, c: PsConsole?) {
+            if (!once.get()) note(r, lines)
             if (once.compareAndSet(false, true)) done(r, c)
         }
         return try {

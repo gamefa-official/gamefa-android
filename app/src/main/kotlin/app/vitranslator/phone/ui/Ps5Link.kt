@@ -285,6 +285,19 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         }
         val who = h.act.getSharedPreferences("ps5", android.content.Context.MODE_PRIVATE).getString("online_id", "")?.ifEmpty { null }
         val acc = if (who != null) "حساب دوم (\u2066$who\u2069)" else "حساب دوم"
+        // 0.6.14 (support #1275 #1269: CE-110032-7 on the TV, the PS5 said 0x80108b02 "Invalid PSN ID" and the player kept
+        // typing new codes): the PS5's own reason, so only the one real cause is said
+        when (r) {
+            Ps5.LinkResult.ACCOUNT -> return "PS5 این حساب را قبول نکرد: حساب‌ها یکی نیستند.\n" +
+                "در PS5 صفحهٔ Pair Device با حساب دیگری باز شده؛ باید با همان حسابی باز شود که آیدی‌اش را در برنامه نوشته‌اید" + (if (who != null) ": \u2066$who\u2069" else "") + "\n" +
+                "۱) در PS5: عکس پروفایل › Switch User › $acc. اگر این حساب در PS5 نیست، Add User را بزنید و با آن وارد PSN شوید.\n" +
+                "۲) با همان حساب: Settings › System › Remote Play › Enable Remote Play را روشن کنید.\n" +
+                "۳) همان‌جا Pair Device را بزنید و عدد تازه را اینجا بنویسید.\n" +
+                "اگر آیدی بالا حساب شما نیست، در همین صفحه آیدی را درست کنید."
+            Ps5.LinkResult.WRONG_PIN -> return "PS5 کد را قبول نکرد. هر بار که صفحهٔ Pair Device باز شود عدد عوض می‌شود.\n" +
+                "در PS5 (با $acc) دوباره Pair Device را بزنید، صفحه را باز نگه دارید و عدد تازه را فوری بنویسید."
+            else -> Unit
+        }
         return "PS5 قبول نکرد. یکی از این دو است:\n" +
             "۱) کد عوض شده: در PS5 دوباره Pair Device را بزنید و عدد تازه را فوری بنویسید.\n" +
             "۲) اگر روی تلویزیون CE-110032-7 یا Something went wrong آمد: Pair Device را باید با $acc در PS5 بزنید، نه حسابی که با آن بازی می‌کنید. در PS5: عکس پروفایل › Switch User › $acc؛ برای همین حساب Settings › System › Remote Play را روشن کنید؛ بعد Pair Device.\n" +
@@ -311,7 +324,8 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
                     Ps5.save(h.act, console)
                     redraw()
                 } else {
-                    msg.text = refusedText(result)
+                    // (a refusal with no plain word, but the PS5's code for the wrong account)
+                    msg.text = refusedText(if (result == Ps5.LinkResult.FAILED && "0x80108b02" in (Ps5.linkLog.lastOrNull() ?: "")) Ps5.LinkResult.ACCOUNT else result)
                     msg.setTextColor(k.err)
                 }
             }
