@@ -751,20 +751,8 @@ class PlayPanel(h: Host) : Panel(h) {
         // Gamefa (owner 2026-12-07: "when the game's phone opens or a message is read, the screen in two: the subtitles
         // and the dub on top, the messages below; sideways left and right. Now the messages fall on the subtitles"): the
         // phone's messages in their own half while the game's phone is up (and 3 s after), the subtitles in the other
-        val phoneBox = TextView(h.act).apply {
-            setTextColor(Color.WHITE)
-            textDirection = View.TEXT_DIRECTION_RTL
-            gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
-            setLineSpacing(0f, 1.25f)
-            background = k.round(Color.argb(170, 28, 28, 34), 14)
-            setPadding(k.dp(18), k.dp(12), k.dp(18), k.dp(12))
-            visibility = View.GONE
-        }
-        val phoneHalf = FrameLayout(h.act).apply {
-            setPadding(k.dp(12), k.dp(12), k.dp(12), k.dp(12))
-            addView(phoneBox, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
-            visibility = View.GONE
-        }
+        // (they scroll: see PhoneMessages)
+        val phoneHalf = PhoneMessages(h.act)
         // owner 2026-11-22: until the translation runs, never a black screen with nothing on it: what is
         // happening and what to do, large, in the middle; a start button when it is not running
         val noticeTitle = line(28f, Color.WHITE)
@@ -1054,13 +1042,13 @@ class PlayPanel(h: Host) : Panel(h) {
         var phonePageAt = 0L
         // (the chat on the game's phone: received messages on the right with the sender's name in its colour, the
         // player's own (the game's blue bubbles) on the left in blue, under «شما»; replies to pick marked; at most
-        // the last 6. Null when nothing on it is translated.)
+        // the last 30 (they scroll). Null when nothing on it is translated.)
         fun phoneChat(items: org.json.JSONArray): CharSequence? {
             val sb = android.text.SpannableStringBuilder()
             val blue = Color.rgb(120, 190, 255)
             val rows = (0 until items.length()).mapNotNull { items.optJSONObject(it) }
                 .filter { it.optString("k") in setOf("msg", "me", "choice") && it.optString("text").isNotBlank() && !it.optBoolean("failed") }
-                .takeLast(6)
+                .takeLast(30)
             if (rows.isEmpty()) return null
             for ((i, it) in rows.withIndex()) {
                 if (i > 0) sb.append("\n\n")
@@ -1189,7 +1177,8 @@ class PlayPanel(h: Host) : Panel(h) {
                             if (t - phoneLastAt > 3000) phoneSince = t - 1000
                             phoneLastAt = t
                         }
-                        val split = !(inPlace && rects.containsKey("phone")) && t - phoneLastAt < 3000
+                        // (and while the player scrolls the messages: 10 s after the last touch, the game's phone put away or not)
+                        val split = !(inPlace && rects.containsKey("phone")) && (t - phoneLastAt < 3000 || (splitDrawn != 0 && phoneHalf.reading(t)))
                         val mode = if (!split) 0 else if (root.width > root.height) 2 else 1
                         if (mode != splitDrawn || (mode != 0 && root.width != splitW)) {
                             splitDrawn = mode
@@ -1206,16 +1195,16 @@ class PlayPanel(h: Host) : Panel(h) {
                                 else -> FrameLayout.LayoutParams(W / 2, -1, Gravity.RIGHT)
                             }
                             phoneHalf.visibility = if (mode == 0) View.GONE else View.VISIBLE
+                            if (mode != 0 && !phoneHalf.reading(t)) phoneHalf.toNewest()
                         }
                         if (mode != 0) {
-                            // (the messages read since the phone came up, each once, the newest last: at most 5)
+                            // (the messages read since the phone came up, each once, the newest last: at most 15)
                             val msgs = all.filter { it.areaId == "phone" && it.translated.isNotBlank() && it.timeMs >= phoneSince - 60000 }
-                                .map { it.translated.replace("🎮", "⌨").trim() }.distinct().takeLast(5)
+                                .map { it.translated.replace("🎮", "⌨").trim() }.distinct().takeLast(15)
                             val page = phonePage.takeIf { pageOn }
-                            phoneBox.text = page ?: msgs.joinToString("\n\n")
-                            phoneBox.textSize = SubStyle.size(h.act) * 0.7f
-                            phoneBox.typeface = SubStyle.face(h.act)
-                            phoneBox.visibility = if (page == null && msgs.isEmpty()) View.GONE else View.VISIBLE
+                            // (clear of ✕ ☰ ↕ at the top when the half reaches there, and of the line at the bottom)
+                            phoneHalf.clear(if (mode == 2) k.dp(48) else k.dp(8), maxOf(k.dp(12), diag.height + k.dp(4)))
+                            phoneHalf.show(page ?: msgs.joinToString("\n\n"), page == null && !phoneOn, SubStyle.size(h.act) * 0.7f, SubStyle.face(h.act))
                         }
                         val boxAreas = BOX_AREAS.filter { a -> if (a in INFO_AREAS) tips else !(inPlace && rects.containsKey(a)) && a != "phone" }
                         for (a in boxAreas) {

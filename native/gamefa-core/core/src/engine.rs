@@ -2663,6 +2663,17 @@ impl Reader {
                         }
                         words = lifted;
                     }
+                    // (Gamefa: a speaker's colon the OCR lost put back: see restore_name_colons)
+                    if c.game() == "gta6" {
+                        // (by the colons really read, not the ones put back; kept ten minutes)
+                        let mut read = NAMES_READ.lock().unwrap();
+                        read.retain(|(_, t)| now.saturating_duration_since(*t) < Duration::from_secs(600));
+                        if let Some(n) = ocr::split_name(&ocr::clean(&words)).map(|(n, _)| n.trim_end_matches(':').to_string()).filter(|n| speaker::is_known(n)) {
+                            read.retain(|(m, _)| *m != n);
+                            read.push((n, now));
+                        }
+                        words = ocr::restore_name_colons(crop.as_ref(), words, &|n| speaker::is_known(n), !read.is_empty(), &|n| read.iter().any(|(m, _)| m == n));
+                    }
                     text = ocr::clean(&words);
                     let n = words.iter().map(|w| w.line + 1).max().unwrap_or(0);
                     lines_now = (0..n).map(|l| ocr::clean(&words.iter().filter(|w| w.line == l).cloned().collect::<Vec<_>>())).collect();
@@ -2676,6 +2687,13 @@ impl Reader {
                         words.retain(|w| !hud.contains(&w.line));
                         text = ocr::clean(&words);
                         lines_now = (0..n).filter(|l| !hud.contains(l)).map(|l| ocr::clean(&words.iter().filter(|w| w.line == l).cloned().collect::<Vec<_>>())).collect();
+                    }
+                }
+                if area.id == "phone" && c.game() == "gta6" && !words.is_empty() {
+                    let n = words.len();
+                    words = crate::phone_read::drop_encrypted_note(words);
+                    if words.len() != n {
+                        text = ocr::clean(&words);
                     }
                 }
                 if area.bubbles && !words.is_empty() {
@@ -3294,7 +3312,13 @@ fn phone_page(c: &Config, memory: &Arc<Mutex<memory::Memory>>, model_dir: PathBu
         }
         Ok(done.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" "))
     };
-    let needs = |it: &crate::phone_read::Item| (!it.k.starts_with("card") || pin_words(&it.en)) && !it.k.starts_with("contact") && !it.en.starts_with('@') && it.en.chars().any(char::is_alphabetic);
+    // (Gamefa: the notes and the pins' words the app has in the language are not asked for)
+    let has = |it: &crate::phone_read::Item| match it.k {
+        "note" => crate::phone_read::notice(&it.en).is_some_and(|p| known_notice(&c.target_lang, &it.en, p.as_deref()).is_some()),
+        "card" | "card_alone" => known_card(&c.target_lang, &it.en).is_some(),
+        _ => false,
+    };
+    let needs = |it: &crate::phone_read::Item| !has(it) && (!it.k.starts_with("card") || pin_words(&it.en)) && !it.k.starts_with("contact") && !it.en.starts_with('@') && it.en.chars().any(char::is_alphabetic);
     // (a map pin's words asked as a sentence: "Map Pin Unavailable" came back from the offline translator as just
     // "unavailable", and "The map pin is unavailable." whole)
     let asked = |en: &str| -> String {
@@ -3381,6 +3405,31 @@ fn phone_page(c: &Config, memory: &Arc<Mutex<memory::Memory>>, model_dir: PathBu
 /// A chat notice's words in a language the app has them in (Arabic): "Messages encrypted", "New message",
 /// "<name> started a group chat" with the name written as the speakers' are. Else None: the translator's.
 fn known_notice(lang: &str, en: &str, person: Option<&str>) -> Option<String> {
+    // (Gamefa, owner 2026-12-16: they were only in Arabic; in Persian they waited for the translator, in English meanwhile)
+    if lang == "fa" {
+        let low = en.to_lowercase();
+        if let Some(name) = person {
+            let n = speaker::name_in(lang, name, None);
+            return Some(if low.contains("was added") {
+                format!("{n} به گروه اضافه شد")
+            } else if low.contains(" left the group") {
+                format!("{n} از گروه بیرون رفت")
+            } else {
+                format!("{n} یک گفتگوی گروهی ساخت")
+            });
+        }
+        return Some(if low.contains("added to the group") {
+            "شما به گروه اضافه شدید"
+        } else if crate::phone_read::encrypted_note(en) {
+            "پیام‌ها رمزگذاری شده‌اند"
+        } else if low.contains("new messages") {
+            "پیام‌های جدید"
+        } else if low.contains("new message") {
+            "پیام جدید"
+        } else {
+            return None;
+        }.to_string());
+    }
     if lang != "ar" {
         return None;
     }
@@ -3410,6 +3459,15 @@ fn known_notice(lang: &str, en: &str, person: Option<&str>) -> Option<String> {
 /// A map pin's own words in a language the app has them in (Arabic): "Map Pin Expired", "Map Pin Unavailable",
 /// "Locating…". Else None: the translator's.
 fn known_card(lang: &str, en: &str) -> Option<String> {
+    if lang == "fa" {
+        let low = en.trim().trim_end_matches(['.', '…']).to_lowercase();
+        return Some(match low.as_str() {
+            "map pin expired" => "سنجاق نقشه منقضی شده",
+            "map pin unavailable" => "سنجاق نقشه در دسترس نیست",
+            "locating" => "در حال پیدا کردن مکان…",
+            _ => return None,
+        }.to_string());
+    }
     if lang != "ar" {
         return None;
     }
@@ -4044,6 +4102,9 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
         }
     }
 }
+
+/// The speakers whose names were read with their colon in the subtitles lately, and when (the game's Speaker Names on).
+static NAMES_READ: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
 /// The speaker last named in front of a line, and when: a garbled name nothing else is known for
 /// is taken for them (the same conversation going on).
