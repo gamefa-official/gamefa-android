@@ -211,6 +211,7 @@ object Reports {
             for (l in app.vitranslator.phone.ps.Ps5.linkLog) s.append("PS5 link: ").append(l).append('\n')
             s.append("PSN ID: ").append(if (ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).getString("online_id", "").isNullOrEmpty()) "none" else "set").append('\n')
             s.append("Dub: ").append(app.vitranslator.phone.run.Dub.status()).append('\n')
+            s.append("Packs: ").append(app.vitranslator.phone.run.Offline.packLog.ifEmpty { "not asked since the start" }).append(" (").append(app.vitranslator.phone.run.Offline.size).append(" lines)\n")
             for (a in app.vitranslator.phone.run.Offline.lastAsks) s.append("Ask: ").append(a).append('\n')
             // 0.5.16 (#357 #364 #368): the TVs paired with this phone and whether they show the translation, for TV questions
             try {

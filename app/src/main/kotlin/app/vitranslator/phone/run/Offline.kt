@@ -41,17 +41,16 @@ object Offline {
      * gtr 0.17.0 (owner 2026-11-22: "no speaker names: no dub, unless the server knows who says the line"): a
      * sentence's key (no name) -> the voice of the one speaker the server has seen saying it
      */
-    private val voiced = ConcurrentHashMap<String, String>()
 
     /**
      * gtr 0.19.0 (owner 2026-11-22: "the dub and the subtitles clean"): a line whose Persian the server's check
      * corrected has its voice made again; its revision -> the phone drops the voice it kept, and asks for
      * <k>.m4a?r=<rev> (a new address, so no cache on the way hands back the old voice)
      */
-    private val revs = ConcurrentHashMap<String, Int>()
+    private fun rev(k: String): Int = gtrRow("SELECT r FROM t WHERE h=?", k) { it.getInt(0) } ?: 0
 
     /** a line's voice at [base] (play.gamefa.com or app.gamefa.com), at its revision */
-    fun audioUrl(base: String, k: String): String = base + k + ".m4a" + (revs[k]?.takeIf { it > 0 }?.let { "?r=$it" }
+    fun audioUrl(base: String, k: String): String = base + k + ".m4a" + (rev(k).takeIf { it > 0 }?.let { "?r=$it" }
         // (0.4.71: gtr 0.30.2 cut the voices' silence, same names: a new address, so no cache on the way hands back the old)
         ?: voiceRev.takeIf { it >= 4 }?.let { "?v=$it" } ?: "")
 
@@ -60,9 +59,9 @@ object Offline {
     var voiceRev = 0
 
     /** the voice for a line read without its speaker's name, when the server knows who says it */
-    fun voiceFor(k: String): String? = voiced[k]
+    fun voiceFor(k: String): String? = gtrRow("SELECT k FROM v WHERE h=?", k) { it.getString(0) }
 
-    /** the lines whose dub the server has (owner 2026-11-21: offline dub too) */
+    /** the lines whose dub /dub said the server has, since the start (the pack's own are in its database) */
     private val audio: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private lateinit var audioDir: File
     @Volatile
@@ -81,32 +80,60 @@ object Offline {
      * lines now go, read piece by piece, into a database on the phone (each Persian sealed, as the whole pack's); only the
      * small lists (voices) stay in memory, and [lines] keeps just the lines answered since.
      */
+    @Volatile
     private var gdb: android.database.sqlite.SQLiteDatabase? = null
     @Volatile
     private var gtrLines = 0
-    private fun gtrFile(ctx: Context) = File(ctx.noBackupFilesDir, "pack-gtr-gta6.db")
 
-    private fun openGtr(ctx: Context) {
-        try {
-            val f = gtrFile(ctx)
-            if (!f.exists()) return
-            val d = android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
-            gtrLines = d.compileStatement("SELECT COUNT(*) FROM t").simpleQueryForLong().toInt()
-            gdb?.takeIf { it !== d }?.close()
-            gdb = d
-        } catch (e: Exception) {
-            Log.w(TAG, "openGtr", e)
-        }
-    }
+    /**
+     * 0.6.16 (gtr 0.48.0 /pack?v=2): the pack once, then only what changed since the version here ([version], <epoch>.<n>),
+     * written into this same database with its version in one transaction. t: a line (the first 8 bytes of its key, its
+     * Persian sealed, whether it has a voice, the voice's revision); v: a sentence without its speaker -> the voiced line.
+     */
+    private fun gtrFile(ctx: Context) = File(ctx.noBackupFilesDir, "pack-gtr2-gta6.db")
 
-    private fun fromGtr(k: String): String? {
+    private fun h(k: String): Long? = if (k.length < 16) null else k.substring(0, 16).toULongOrNull(16)?.toLong()
+
+    private fun <T> gtrRow(sql: String, k: String, get: (android.database.Cursor) -> T?): T? {
         val d = gdb ?: return null
+        val key = h(k) ?: return null
         return try {
-            d.rawQuery("SELECT fa FROM t WHERE k=?", arrayOf(k)).use { c -> if (c.moveToFirst()) appCtx?.let { Vault.openText(it, c.getBlob(0)) } else null }
+            d.rawQuery(sql, arrayOf(key.toString())).use { c -> if (c.moveToFirst()) get(c) else null }
         } catch (e: Exception) {
             null
         }
     }
+
+    /** a pack whose Persian this phone can no longer open (its key renewed: [Vault]) is no pack */
+    private fun opens(ctx: Context, d: android.database.sqlite.SQLiteDatabase): Boolean =
+        d.rawQuery("SELECT fa FROM t LIMIT 1", null).use { c -> c.moveToFirst() && Vault.openText(ctx, c.getBlob(0)) != null }
+
+    private fun openGtr(ctx: Context) {
+        val f = gtrFile(ctx)
+        if (!f.exists()) return
+        try {
+            val d = android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE)
+            if (!opens(ctx, d)) {
+                d.close()
+                throw IllegalStateException("cannot be opened")
+            }
+            gtrLines = d.compileStatement("SELECT COUNT(*) FROM t").simpleQueryForLong().toInt()
+            d.rawQuery("SELECT v, vr FROM m LIMIT 1", null).use { c ->
+                if (c.moveToFirst()) {
+                    version = c.getString(0)
+                    voiceRev = c.getInt(1)
+                }
+            }
+            gdb?.takeIf { it !== d }?.close()
+            gdb = d
+        } catch (e: Exception) {
+            Log.w(TAG, "openGtr", e)
+            version = ""
+            dropDb(f)
+        }
+    }
+
+    private fun fromGtr(k: String): String? = gtrRow("SELECT fa FROM t WHERE h=?", k) { c -> appCtx?.let { Vault.openText(it, c.getBlob(0)) } }
 
     /** a line's Persian from gtr: answered since, or in its pack */
     private fun line(k: String): String? = lines[k] ?: fromGtr(k)
@@ -137,12 +164,17 @@ object Offline {
             val f = viDbFile(ctx)
             if (!f.exists()) return
             val d = android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
+            if (!opens(ctx, d)) {
+                d.close()
+                throw IllegalStateException("cannot be opened")
+            }
             viLines = d.compileStatement("SELECT COUNT(*) FROM t").simpleQueryForLong().toInt()
             viVersion = d.compileStatement("SELECT v FROM m LIMIT 1").simpleQueryForString() ?: ""
             vdb?.takeIf { it !== d }?.close()
             vdb = d
         } catch (e: Exception) {
             Log.w(TAG, "openVi", e)
+            viVersion = ""
             dropDb(viDbFile(ctx))
         }
     }
@@ -194,18 +226,33 @@ object Offline {
         appCtx?.let { openVi(it) }
     }
 
-    private fun syncVi(token: String) {
+    /** what the last checks did, for the support report (0.6.16: the packs were lost for ten days and nothing said so) */
+    @Volatile
+    var packLog = ""
+        private set
+
+    private fun note(what: String) {
+        Log.i(TAG, "pack $what")
+        packLog = (packLog + " | " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date()) + " " + what).takeLast(600)
+    }
+
+    /** true: the pack here is the server's (or is now); null: asked again at the next round (this phone registered anew,
+     *  or the server still making the pack) */
+    private fun syncVi(token: String): Boolean? {
         // (0.4.66: also ?have=, since Sotoon does not pass If-None-Match on and every check was a whole download; gtr 0.29.11)
         val dev = appCtx?.let { DevKey.param(it, token) } ?: ""
-        val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&fmt=en&part=vi&key=" + token + have(viVersion) + dev).openConnection() as HttpURLConnection
+        val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&fmt=en&part=vi&av=" + BuildConfig.VERSION_NAME + "&key=" + token + have(viVersion) + dev).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 15000
             c.readTimeout = 120000
             if (viVersion.isNotEmpty()) c.setRequestProperty("If-None-Match", "\"$viVersion\"")
             if (c.responseCode == 409) appCtx?.let { DevKey.forget(it) }
-            if (c.responseCode != 200) return
+            if (c.responseCode != 200) {
+                note("vi HTTP ${c.responseCode}")
+                return if (c.responseCode == 409 || c.responseCode == 503) null else c.responseCode == 304 && vdb != null
+            }
             // (0.5.6: read piece by piece straight into a new database beside the old, then swapped; never whole in memory)
-            val ctx = appCtx ?: return
+            val ctx = appCtx ?: return false
             val part = File(viDbFile(ctx).path + ".part")
             dropDb(part)
             val d = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(part, null)
@@ -248,14 +295,18 @@ object Offline {
             }
             if (n == 0) {
                 dropDb(part)
-                return
+                return false
             }
             val f = viDbFile(ctx)
             vdb?.close()
             vdb = null
-            dropDb(f)
-            if (!part.renameTo(f)) return
+            if (!putInPlace(part, f)) {
+                note("vi not put in place")
+                return false
+            }
             openVi(ctx)
+            note("vi $n lines, kept ${vdb != null}")
+            return vdb != null
         } finally {
             c.disconnect()
         }
@@ -339,6 +390,17 @@ object Offline {
 
     private fun dropDb(f: File) {
         for (x in listOf("", "-journal", "-wal", "-shm", ".part", ".part-journal")) File(f.path + x).delete()
+    }
+
+    /**
+     * 0.6.16: the new database [part] (beside [f], its name + ".part") in [f]'s place. Until 0.6.15 [dropDb] (f) was called
+     * here, which deletes f.part too - the pack just downloaded - so no phone ever kept gtr's pack (since 0.5.0) nor VI's
+     * (since 0.5.6), and each asked for all of it again every 30 minutes.
+     */
+    private fun putInPlace(part: File, f: File): Boolean {
+        for (x in listOf("", "-journal", "-wal", "-shm")) File(f.path + x).delete()
+        File(part.path + "-journal").delete()
+        return part.renameTo(f)
     }
 
     /** The files of the versions before, made the way this one keeps them; what cannot be is removed (made again). */
@@ -684,39 +746,49 @@ object Offline {
         appCtx?.let { secureOld(it) }
         loadVi()
         appCtx?.let { openFull(it) }
-        appCtx?.let { openGtr(it) }
-        try {
-            if (!file.exists()) return
-            // (before 0.5.0 the file was the whole pack, lines and all: dropped, fetched again into the database)
-            if (gdb == null || file.length() > 30L * 1048576) {
-                file.delete()
-                return
-            }
-            val text = appCtx?.let { Vault.openText(it, file.readBytes()) }
-            if (text == null) {
-                file.delete()
-                return
-            }
-            val j = JSONObject(text)
-            version = j.optString("version")
-            j.optJSONArray("audio")?.let { a -> for (i in 0 until a.length()) audio.add(a.getString(i)) }
-            j.optJSONObject("voiced")?.let { v -> for (x in v.keys()) voiced[x] = v.getString(x) }
-            j.optJSONObject("audio_rev")?.let { v -> for (x in v.keys()) revs[x] = v.optInt(x) }
-        } catch (e: Exception) {
-            Log.w(TAG, "load", e)
+        appCtx?.let {
+            // (0.6.16: the pack and its small lists of the versions before: never complete, see putInPlace)
+            file.delete()
+            dropDb(File(it.noBackupFilesDir, "pack-gtr-gta6.db"))
+            openGtr(it)
         }
     }
 
+    private const val PUT_LINE = "INSERT OR REPLACE INTO t(h, fa, a, r) VALUES(?, ?, ?, ?)"
+    private const val PUT_VOICED = "INSERT OR REPLACE INTO v(h, k) VALUES(?, ?)"
+    private const val CHECK_MS = 12 * 3600_000L
+    private const val RETRY_MS = 2 * 3600_000L
+
+    /**
+     * 0.6.16 (2026-12-16, traffic): a pack that is here is asked about every 12 hours (only what changed comes); one that
+     * could not be had, after 2 hours, and whole only a few times a day by gtr's own count. Not at each start of the app.
+     */
+    private fun due(sp: android.content.SharedPreferences, name: String, here: Boolean): Boolean {
+        val past = System.currentTimeMillis() - sp.getLong("pack_at_$name", 0)
+        return past < 0 || past > if (here && sp.getBoolean("pack_ok_$name", false)) CHECK_MS else RETRY_MS
+    }
+
+    private fun checked(sp: android.content.SharedPreferences, name: String, ok: Boolean?) {
+        if (ok != null) sp.edit().putLong("pack_at_$name", System.currentTimeMillis()).putBoolean("pack_ok_$name", ok).apply()
+    }
+
+    @Synchronized
     fun sync(ctx: Context) {
         val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
         if (token.isEmpty()) return
-        try {
-            syncVi(token)
-        } catch (e: Exception) {
-            Log.w(TAG, "syncVi", e)
+        loaded.await()
+        val sp = ctx.getSharedPreferences("gamefa", 0)
+        if (due(sp, "vi", vdb != null)) {
+            var ok: Boolean? = false
+            try {
+                ok = syncVi(token)
+            } catch (e: Exception) {
+                Log.w(TAG, "syncVi", e)
+                note("vi $e")
+            }
+            checked(sp, "vi", ok)
         }
         // (offline: the whole pack, first time and then at most once a day if it changed)
-        val sp = ctx.getSharedPreferences("gamefa", 0)
         // (0.6.5: a pack that is here is only asked about (a 304), once a day; one that is missing or could not be had is
         // tried again by itself every 6 hours, not every 30 minutes)
         val now = System.currentTimeMillis()
@@ -725,107 +797,156 @@ object Offline {
             if (missing) sp.edit().putLong("near_try", now).apply()
             downloadFull(ctx, false, true, {}, {})
         }
-        val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&key=" + token + have(version) + DevKey.param(ctx, token)).openConnection() as HttpURLConnection
+        if (due(sp, "gtr", gdb != null)) {
+            var ok: Boolean? = false
+            try {
+                ok = syncGtr(ctx, token, sp)
+            } catch (e: Exception) {
+                Log.w(TAG, "syncGtr", e)
+                note("gtr $e")
+            }
+            checked(sp, "gtr", ok)
+        }
+    }
+
+    /** true: the pack here is the server's (or is now); null: asked again at the next round (this phone registered anew,
+     *  or the server still making the pack) */
+    private fun syncGtr(ctx: Context, token: String, sp: android.content.SharedPreferences): Boolean? {
+        val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&v=2&key=" + token + have(version) + DevKey.param(ctx, token)).openConnection() as HttpURLConnection
+        val part = File(gtrFile(ctx).path + ".part")
+        var d: android.database.sqlite.SQLiteDatabase? = null
+        var full = true
         try {
             c.connectTimeout = 15000
             c.readTimeout = 60000
-            if (version.isNotEmpty()) c.setRequestProperty("If-None-Match", "\"$version\"")
             if (c.responseCode == 409) DevKey.forget(ctx)
-            if (c.responseCode != 200) return
-            // (0.5.0: read piece by piece, the lines straight into a new database beside the old, then swapped)
-            val part = File(gtrFile(ctx).path + ".part")
-            dropDb(part)
-            val d = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(part, null)
+            if (c.responseCode != 200) {
+                note("gtr HTTP ${c.responseCode}")
+                return if (c.responseCode == 409 || c.responseCode == 503) null else c.responseCode == 304 && gdb != null
+            }
+            // (a server before 0.48.0 sends its whole old pack, without this header: not read)
+            if (c.getHeaderField("X-Pack-Lines") == null) {
+                note("gtr: not a v2 pack")
+                return false
+            }
             var rev = 1
             var newVersion = ""
-            val newAudio = ArrayList<String>()
-            val newVoiced = HashMap<String, String>()
-            val newRevs = HashMap<String, Int>()
             var n = 0
-            try {
-                d.execSQL("CREATE TABLE t (k TEXT PRIMARY KEY, fa BLOB NOT NULL)")
-                val ins = d.compileStatement("INSERT OR REPLACE INTO t(k, fa) VALUES(?, ?)")
-                d.beginTransaction()
-                val r = android.util.JsonReader(java.io.InputStreamReader(DevKey.body(c), Charsets.UTF_8))
-                r.beginObject()
-                while (r.hasNext()) {
-                    when (r.nextName()) {
-                        "version" -> newVersion = r.nextString()
-                        "voice_rev" -> rev = r.nextInt()
-                        "lines" -> {
-                            r.beginObject()
-                            while (r.hasNext()) {
-                                val k = r.nextName()
-                                val fa = r.nextString()
-                                ins.bindString(1, k)
-                                ins.bindBlob(2, Vault.sealText(ctx, fa) ?: throw IllegalStateException("no key"))
-                                ins.executeInsert()
-                                n++
+            // (the voices kept here whose line has a newer one)
+            val old = ArrayList<String>()
+            val r = android.util.JsonReader(java.io.InputStreamReader(DevKey.body(c), Charsets.UTF_8))
+            r.beginObject()
+            // (all of it: read piece by piece into a new database beside the old; what changed: read and sealed first, then
+            // written into this one in a moment, as the subtitles wait for it. "version", "full", "voice_rev" come first)
+            val changes = ArrayList<(android.database.sqlite.SQLiteDatabase) -> Unit>()
+            while (r.hasNext()) {
+                when (val name = r.nextName()) {
+                    "version" -> newVersion = r.nextString()
+                    "full" -> full = r.nextBoolean()
+                    "voice_rev" -> rev = r.nextInt()
+                    "lines", "voiced" -> {
+                        if (full && d == null) {
+                            dropDb(part)
+                            d = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(part, null).also {
+                                it.execSQL("CREATE TABLE t (h INTEGER PRIMARY KEY, fa BLOB NOT NULL, a INTEGER NOT NULL, r INTEGER NOT NULL)")
+                                it.execSQL("CREATE TABLE v (h INTEGER PRIMARY KEY, k TEXT NOT NULL)")
+                                it.execSQL("CREATE TABLE m (v TEXT NOT NULL, vr INTEGER NOT NULL)")
+                                it.beginTransaction()
                             }
-                            r.endObject()
                         }
-                        "audio" -> {
+                        val ins = d?.compileStatement(if (name == "lines") PUT_LINE else PUT_VOICED)
+                        r.beginArray()
+                        while (r.hasNext()) {
                             r.beginArray()
-                            while (r.hasNext()) newAudio.add(r.nextString())
+                            val h = r.nextLong()
+                            if (!r.hasNext()) {
+                                if (!full) changes.add { it.execSQL(if (name == "lines") "DELETE FROM t WHERE h=?" else "DELETE FROM v WHERE h=?", arrayOf<Any>(h)) }
+                            } else if (name == "lines") {
+                                val fa = Vault.sealText(ctx, r.nextString()) ?: throw IllegalStateException("no key")
+                                val a = r.nextLong()
+                                val rv = r.nextLong()
+                                if (ins != null) {
+                                    ins.bindLong(1, h)
+                                    ins.bindBlob(2, fa)
+                                    ins.bindLong(3, a)
+                                    ins.bindLong(4, rv)
+                                    ins.executeInsert()
+                                } else changes.add { it.execSQL(PUT_LINE, arrayOf<Any>(h, fa, a, rv)) }
+                                if (rv > 0) old.add(java.lang.Long.toHexString(h).padStart(16, '0') + ":" + rv)
+                            } else {
+                                val k = r.nextString()
+                                if (ins != null) {
+                                    ins.bindLong(1, h)
+                                    ins.bindString(2, k)
+                                    ins.executeInsert()
+                                } else changes.add { it.execSQL(PUT_VOICED, arrayOf<Any>(h, k)) }
+                            }
+                            while (r.hasNext()) r.skipValue()
                             r.endArray()
+                            n++
                         }
-                        "voiced" -> {
-                            r.beginObject()
-                            while (r.hasNext()) newVoiced[r.nextName()] = r.nextString()
-                            r.endObject()
-                        }
-                        "audio_rev" -> {
-                            r.beginObject()
-                            while (r.hasNext()) newRevs[r.nextName()] = r.nextInt()
-                            r.endObject()
-                        }
-                        else -> r.skipValue()
+                        r.endArray()
                     }
+                    else -> r.skipValue()
                 }
-                r.endObject()
-                d.setTransactionSuccessful()
+            }
+            r.endObject()
+            if (newVersion.isEmpty() || (full && n == 0)) return false
+            // (a voice made again: the one kept here goes, when its revision here was another)
+            val drop = old.mapNotNull { x -> x.substringBefore(':').takeIf { (revOf(it) ?: 0) != x.substringAfter(':').toInt() } }.toHashSet()
+            val w = (if (full) d else gdb) ?: return false
+            if (!full) w.beginTransaction()
+            try {
+                for (x in changes) x(w)
+                w.execSQL("DELETE FROM m")
+                w.execSQL("INSERT INTO m(v, vr) VALUES(?, ?)", arrayOf<Any>(newVersion, rev))
+                w.setTransactionSuccessful()
             } finally {
-                try { d.endTransaction() } catch (_: Exception) {}
-                d.close()
+                w.endTransaction()
             }
-            if (n == 0) {
-                dropDb(part)
-                return
+            if (full) {
+                w.close()
+                d = null
+                gdb?.close()
+                gdb = null
+                if (!putInPlace(part, gtrFile(ctx))) {
+                    note("gtr not put in place")
+                    return false
+                }
+                openGtr(ctx)
+            } else {
+                version = newVersion
+                voiceRev = rev
+                gtrLines = w.compileStatement("SELECT COUNT(*) FROM t").simpleQueryForLong().toInt()
             }
-            val f = gtrFile(ctx)
-            gdb?.close()
-            gdb = null
-            dropDb(f)
-            if (!part.renameTo(f)) return
-            openGtr(ctx)
+            if (drop.isNotEmpty()) audioDir.listFiles()?.forEach { if (it.name.take(16) in drop) it.delete() }
             // gtr 0.13.0 (owner 2026-11-22: Jason's voice changed, "the old ones gone"): when the server remakes
             // voices its voice_rev goes up, and the voices kept on the phone are dropped (fetched again new)
-            voiceRev = rev
-            if (sp.getInt("voice_rev", 1) != rev) {
+            // (0.6.16: a phone that never had a pack has only voices of now: kept)
+            if (sp.getInt("voice_rev", rev) != rev) {
                 audioDir.listFiles()?.forEach { it.delete() }
                 audio.clear()
-                sp.edit().putInt("voice_rev", rev).apply()
             }
-            audio.addAll(newAudio)
-            voiced.putAll(newVoiced)
-            for ((x, rv) in newRevs) {
-                if (revs[x] != rv) {
-                    File(audioDir, "$x.m4a").delete()
-                    revs[x] = rv
-                }
-            }
-            version = newVersion
-            // (the small lists and the version kept apart, sealed: the lines are in the database)
-            val meta = JSONObject().put("version", newVersion).put("audio", org.json.JSONArray(newAudio))
-                .put("voiced", JSONObject(newVoiced as Map<*, *>)).put("audio_rev", JSONObject(newRevs as Map<*, *>))
-            File(file.path + ".part").let { pf -> if (Vault.sealTo(ctx, meta.toString().toByteArray(Charsets.UTF_8), pf)) pf.renameTo(file) }
+            sp.edit().putInt("voice_rev", rev).apply()
+            note("gtr ${if (full) "whole" else "changes"} $n rows, $newVersion, kept ${gdb != null}")
+            return gdb != null
         } finally {
+            d?.let { x ->
+                try {
+                    if (x.inTransaction()) x.endTransaction()
+                } catch (_: Exception) {
+                }
+                x.close()
+            }
+            if (part.exists()) dropDb(gtrFile(ctx).let { File(it.path + ".part") })
             c.disconnect()
         }
     }
 
+    private fun revOf(h16: String): Int? = gtrRow("SELECT r FROM t WHERE h=?", h16) { it.getInt(0) }
+
     /** the server has this line's voice (as the pack said, or as /dub answered) */
-    fun hasAudio(k: String) = k in audio
+    fun hasAudio(k: String) = k in audio || gtrRow("SELECT a FROM t WHERE h=?", k) { it.getInt(0) } == 1
 
     /**
      * gtr 0.13.0 (owner's Realme 2026-11-22: no dub heard): the core sends a line to translate without its

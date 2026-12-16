@@ -111,8 +111,9 @@ android {
 
     packaging {
         jniLibs {
-            // (the native libraries are extracted, so a PS5 session can load them from a service)
-            useLegacyPackaging = false
+            // (0.6.16, 2026-12-16: compressed in the APK, 134 -> ~64 MB to download; Android puts this phone's own set beside it
+            // at the install, so the room it takes is about the same)
+            useLegacyPackaging = true
         }
     }
 
