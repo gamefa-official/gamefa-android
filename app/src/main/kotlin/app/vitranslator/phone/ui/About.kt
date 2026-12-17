@@ -332,6 +332,18 @@ class About(private val act: Activity, private val k: Kit) {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
             setOnClickListener { answers() }
         })
+        // 0.6.20 (owner 2026-12-17: "the app's Telegram group, always there, under the history of support's messages")
+        supportCol.addView(TextView(act).apply {
+            text = "گروه تلگرامی برنامه"
+            textSize = 16f
+            typeface = k.bold
+            setTextColor(android.graphics.Color.WHITE)
+            gravity = Gravity.CENTER
+            background = k.round(android.graphics.Color.rgb(34, 139, 204), 14)
+            setPadding(k.dp(16), k.dp(13), k.dp(16), k.dp(13))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
+            setOnClickListener { telegram() }
+        })
 
 
         // G3 (testgamefa only): its talk with the test server (gtr-test) instead of app.gamefa.com
@@ -496,6 +508,15 @@ class About(private val act: Activity, private val k: Kit) {
             }.start()
         })
         body.addView(k.card(14, c), LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
+    }
+
+    /** The app's Telegram group: in the Telegram app (any of them), or its page in the browser when there is none. */
+    private fun telegram() {
+        try {
+            act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=app_gamefa")))
+        } catch (e: Exception) {
+            open("https://t.me/app_gamefa")
+        }
     }
 
     private fun open(url: String) {
