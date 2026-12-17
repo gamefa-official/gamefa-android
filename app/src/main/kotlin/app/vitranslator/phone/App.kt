@@ -29,6 +29,7 @@ class App : Application() {
         }
         gamefaDefaults()
         app.vitranslator.phone.ui.Reports.onStart(this)
+        Thread { app.vitranslator.phone.ui.Attach.tidy(this) }.start()
         // gamefa: translations kept on the phone; the core asks this phone's own server first
         app.vitranslator.phone.run.Offline.start(this)
         // gamefa: the phone's space kept under the cap (owner: ~130 MB in all)

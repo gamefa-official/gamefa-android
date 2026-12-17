@@ -223,7 +223,7 @@ class PlayPanel(h: Host) : Panel(h) {
             val on = areasOn(INFO_IDS)
             infoRow.addView(k.column(
                 k.row(k.grow(k.text("هدف مأموریت و راهنمای بازی", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
-                k.muted("کاری که باید انجام دهید (خط زیر زیرنویس)، کارت مأموریت و کادر راهنمای بازی («با L1 نقشه را باز کنید»). پیش‌فرض روشن.", small = true),
+                k.muted("کاری که باید انجام دهید (روی تصویر بازی، بالای صفحه)، کارت مأموریت و کادر راهنمای بازی («با L1 نقشه را باز کنید»). پیش‌فرض روشن.", small = true),
             ).apply {
                 background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
                 setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))

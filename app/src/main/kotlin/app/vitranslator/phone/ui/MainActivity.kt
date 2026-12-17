@@ -703,6 +703,10 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == Attach.ASK) {
+            Attach.picked(this, resultCode, data)
+            return
+        }
         panel?.result(requestCode, resultCode, data)
     }
 }

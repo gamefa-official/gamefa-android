@@ -262,13 +262,24 @@ class About(private val act: Activity, private val k: Kit) {
             background = k.round(k.panel, 14, k.line, 1)
             setPadding(k.dp(14), k.dp(12), k.dp(14), k.dp(12))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
+            // 0.6.18: what was written stays when the phone closed this screen behind the picture picker
+            setText(Attach.draft)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    Attach.draft = s?.toString() ?: ""
+                }
+            })
         }
         supportCol.addView(supportText)
+        // 0.6.18 (owner 2026-12-17): a picture or a video of the problem with the message
+        supportCol.addView(Attach.view(act, k))
         val supportMsg = k.text("", k.base - 1f, k.text, k.bold).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(8), 0, 0) }
         var supportSending = false
         supportCol.addView(k.button("ارسال به پشتیبانی", primary = true) {
             // 0.6.12 (#1176-#1180: 5 taps while it was sending = 5 copies of one message): one send at a time
-            if (supportSending) return@button
+            if (supportSending || Attach.busy) return@button
             val m = supportText.text.toString().trim()
             if (m.length < 5) {
                 supportMsg.text = "اول مشکلتان را بنویسید (چند کلمه)."
@@ -276,15 +287,37 @@ class About(private val act: Activity, private val k: Kit) {
             }
             supportMsg.text = "در حال ارسال…"
             supportSending = true
-            Reports.manual(act, "support", m) { id ->
-                supportSending = false
-                if (id != null) {
-                    supportText.setText("")
-                    supportMsg.text = "پیام شما رسید ✓ کد پیگیری: $id"
-                } else {
-                    supportMsg.text = "ارسال نشد؛ اینترنت را بررسی کنید و دوباره بزنید."
+            val send = {
+                supportMsg.text = "در حال ارسال…"
+                Reports.manual(act, "support", m) { id ->
+                    supportSending = false
+                    Attach.busy = false
+                    if (id != null) {
+                        supportText.setText("")
+                        Attach.clear()
+                        supportMsg.text = "پیام شما رسید ✓ کد پیگیری: $id"
+                    } else {
+                        Attach.changed?.invoke()
+                        supportMsg.text = "ارسال نشد؛ اینترنت را بررسی کنید و دوباره بزنید."
+                    }
+                    Reports.sentDialog(act, id)
                 }
-                Reports.sentDialog(act, id)
+            }
+            // (the pictures and videos first, then the message that names them; nothing is lost when one does not go)
+            if (Attach.items.isEmpty()) send() else {
+                Attach.busy = true
+                val key = Gamefa.token(act) ?: ""
+                Thread {
+                    val err = Attach.sendAll(key) { t -> main.post { if (supportSending) supportMsg.text = t } }
+                    main.post {
+                        if (err == null) send() else {
+                            supportSending = false
+                            Attach.busy = false
+                            Attach.changed?.invoke()
+                            supportMsg.text = err
+                        }
+                    }
+                }.start()
             }
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) } })
         supportCol.addView(supportMsg)

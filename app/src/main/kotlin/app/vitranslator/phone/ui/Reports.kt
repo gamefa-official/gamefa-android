@@ -275,6 +275,8 @@ object Reports {
             .put("message", message)
             .put("logcat", logcat())
             .put("chiaki", chiakiLog(ctx))
+        // 0.6.18: the pictures and videos already on the server that go with this message
+        if (message.isNotEmpty()) body.put("attach", org.json.JSONArray(Attach.items.mapNotNull { it.id }))
         val c = URL(app.vitranslator.phone.Gtr.url + "/report").openConnection() as HttpURLConnection
         return try {
             c.requestMethod = "POST"
