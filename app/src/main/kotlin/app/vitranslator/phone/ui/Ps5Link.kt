@@ -280,7 +280,8 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
             Ps5.LinkResult.NOT_FOUND, Ps5.LinkResult.SCREEN_CLOSED -> return "PS5 جواب نداد. این‌ها را بررسی کنید:\n" +
                 "۱) صفحهٔ کد (Pair Device) روی PS5 باز بماند تا وصل شود؛ اگر بسته شد یا ۵ دقیقه گذشت، دوباره بازش کنید و عدد تازه را بنویسید.\n" +
                 "۲) گوشی و PS5 به یک مودم وصل باشند (نه «شبکهٔ مهمان») و VPN گوشی خاموش باشد.\n" +
-                "۳) اگر باز نشد، مودم و PS5 را یک بار خاموش و روشن کنید."
+                "۳) در PS5 با همان حساب: Settings › System › Remote Play › Enable Remote Play روشن باشد.\n" +
+                "۴) اگر باز نشد، مودم و PS5 را یک بار خاموش و روشن کنید."
             else -> Unit
         }
         val who = h.act.getSharedPreferences("ps5", android.content.Context.MODE_PRIVATE).getString("online_id", "")?.ifEmpty { null }
