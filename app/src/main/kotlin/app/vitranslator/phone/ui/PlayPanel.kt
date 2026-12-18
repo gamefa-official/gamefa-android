@@ -775,21 +775,29 @@ class PlayPanel(h: Host) : Panel(h) {
             visibility = View.GONE
         }
         // owner 2026-11-21: the subtitle itself in the middle of the black screen; the one before above it
+        // (owner 2026-12-18: "the bottom is better, only not over the phone's messages": the tips, the mission's line, the
+        // cards and the notices at the bottom of the subtitles' part - the whole screen, or its half when the phone's
+        // messages have the other half - above the state line; the subtitle itself stays where it was, in the middle)
+        val upper = LinearLayout(h.act).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            addView(browsing)
+            addView(before)
+        }
+        val lower = LinearLayout(h.act).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            addView(hintBox, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = k.dp(8); gravity = Gravity.CENTER_HORIZONTAL })
+        }
         val center = LinearLayout(h.act).apply {
             orientation = LinearLayout.VERTICAL
-            addView(LinearLayout(h.act).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                addView(browsing)
-                addView(before)
-            }, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(upper, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(now, LinearLayout.LayoutParams(-1, -2))
-            addView(View(h.act), LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(lower, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val bottom = LinearLayout(h.act).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(hintBox, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = k.dp(8) })
             addView(diag)
         }
         fun icon(t: String, click: () -> Unit) = TextView(h.act).apply {
@@ -1038,44 +1046,33 @@ class PlayPanel(h: Host) : Panel(h) {
         // (the split: when the phone was last up, since when, and the layout drawn: 0 none, 1 top/bottom, 2 side by side)
         var phoneLastAt = 0L
         var phoneSince = 0L
-        var phonePage: CharSequence? = null
+        var phonePage: List<PhoneMessages.Msg>? = null
         var phonePageAt = 0L
         // (the chat on the game's phone: received messages on the right with the sender's name in its colour, the
         // player's own (the game's blue bubbles) on the left in blue, under «شما»; replies to pick marked; at most
         // the last 30 (they scroll). Null when nothing on it is translated.)
-        fun phoneChat(items: org.json.JSONArray): CharSequence? {
-            val sb = android.text.SpannableStringBuilder()
+        // (owner 2026-12-18: "sent and received can't be told apart": each its own bubble, see PhoneMessages)
+        fun phoneChat(items: org.json.JSONArray): List<PhoneMessages.Msg>? {
             val blue = Color.rgb(120, 190, 255)
             val rows = (0 until items.length()).mapNotNull { items.optJSONObject(it) }
                 .filter { it.optString("k") in setOf("msg", "me", "choice") && it.optString("text").isNotBlank() && !it.optBoolean("failed") }
                 .takeLast(30)
             if (rows.isEmpty()) return null
-            for ((i, it) in rows.withIndex()) {
-                if (i > 0) sb.append("\n\n")
-                val start = sb.length
+            return rows.mapIndexed { i, it ->
                 val k = it.optString("k")
                 val who = when (k) {
                     "me" -> "شما"
                     "choice" -> "پاسخ برای انتخاب"
                     else -> it.optString("from")
                 }
-                if (who.isNotBlank() && (k != "msg" || i == 0 || rows[i - 1].optString("from") != it.optString("from") || rows[i - 1].optString("k") != "msg")) {
-                    sb.append(who).append("\n")
-                    val c = when (k) {
-                        "me", "choice" -> blue
-                        else -> try { Color.parseColor(it.optString("color")) } catch (e: Exception) { Color.rgb(255, 210, 120) }
-                    }
-                    sb.setSpan(android.text.style.ForegroundColorSpan(c), start, sb.length - 1, 0)
-                    sb.setSpan(android.text.style.RelativeSizeSpan(0.75f), start, sb.length - 1, 0)
-                    sb.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, sb.length - 1, 0)
+                val prev = rows.getOrNull(i - 1)
+                val same = prev != null && prev.optString("k") == k && (k != "msg" || prev.optString("from") == it.optString("from"))
+                val c = when (k) {
+                    "me", "choice" -> blue
+                    else -> try { Color.parseColor(it.optString("color")) } catch (e: Exception) { Color.rgb(255, 210, 120) }
                 }
-                val body = sb.length
-                sb.append(it.optString("text").replace("🎮", "⌨").trim())
-                if (k != "msg") sb.setSpan(android.text.style.ForegroundColorSpan(if (k == "me") Color.rgb(200, 228, 255) else blue), body, sb.length, 0)
-                // (RTL: normal = right; the player's own on the other side)
-                if (k == "me") sb.setSpan(android.text.style.AlignmentSpan.Standard(android.text.Layout.Alignment.ALIGN_OPPOSITE), start, sb.length, 0)
+                PhoneMessages.Msg(k, if (same) "" else who, c, it.optString("text").replace("🎮", "⌨").trim())
             }
-            return sb
         }
         var splitDrawn = 0
         var splitW = 0
@@ -1204,7 +1201,7 @@ class PlayPanel(h: Host) : Panel(h) {
                             val page = phonePage.takeIf { pageOn }
                             // (clear of ✕ ☰ ↕ at the top when the half reaches there, and of the line at the bottom)
                             phoneHalf.clear(if (mode == 2) k.dp(48) else k.dp(8), maxOf(k.dp(12), diag.height + k.dp(4)))
-                            phoneHalf.show(page ?: msgs.joinToString("\n\n"), page == null && !phoneOn, SubStyle.size(h.act) * 0.7f, SubStyle.face(h.act))
+                            phoneHalf.show(page ?: msgs.map { PhoneMessages.Msg("plain", "", 0, it) }, page == null && !phoneOn, SubStyle.size(h.act) * 0.7f, SubStyle.face(h.act))
                         }
                         val boxAreas = BOX_AREAS.filter { a -> if (a in INFO_AREAS) tips else !(inPlace && rects.containsKey(a)) && a != "phone" }
                         for (a in boxAreas) {
@@ -1229,11 +1226,17 @@ class PlayPanel(h: Host) : Panel(h) {
                             hintBox.text = words
                             // 0.6.5 (support #1018 #1058: "the mission card, half of it outside the phone"): never more than
                             // the lower half of the screen, the letters smaller until all of it fits
-                            val most = (root.height * 0.48f).toInt()
+                            // (in the subtitles' part, above the state line when that part reaches the bottom)
+                            val foot = if (splitDrawn == 1) 0 else diag.height + k.dp(4)
+                            (hintBox.layoutParams as LinearLayout.LayoutParams).let { lp ->
+                                if (lp.bottomMargin != k.dp(8) + foot) { lp.bottomMargin = k.dp(8) + foot; hintBox.layoutParams = lp }
+                            }
+                            val room = lower.height - k.dp(16) - foot
+                            val most = minOf((root.height * 0.48f).toInt(), if (lower.height > 0) maxOf(k.dp(60), room) else Int.MAX_VALUE)
                             if (most > 0 && (words != hintDrawn || most != hintMost)) {
                                 hintDrawn = words
                                 hintMost = most
-                                val wide = root.width - k.dp(88)
+                                val wide = (if (center.width > 0) center.width else root.width) - k.dp(40)
                                 var sp = 17f
                                 while (sp > 10f) {
                                     hintBox.textSize = sp
