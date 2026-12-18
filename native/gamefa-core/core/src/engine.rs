@@ -3090,7 +3090,7 @@ impl Reader {
                             // (subtitles only: an instructions box's sentences read as one text)
                             Some(cr) if icons.is_empty() && area.centered_only => stack_parts(cr, &words),
                             // (F040: a bubble of nonsense is left out, not shown as English)
-                            Some(_) if area.bubbles => ocr::bubbles(&words).into_iter().filter(|(t, _)| !ocr::garbled(t)).collect(),
+                            Some(cr) if area.bubbles => ocr::bubbles_sided(cr, &words).into_iter().filter(|(t, _)| !ocr::garbled(t)).collect(),
                             _ => Vec::new(),
                         };
                         // (the whole block before its parts, parts joined, a junk last part left out: see block_parts;
@@ -3887,6 +3887,10 @@ fn joined_parts(job: &Job, parts: Vec<Option<anyhow::Result<Segments>>>) -> anyh
         }
         match r {
             Some(Ok(segs)) => {
+                // (Gamefa, F192: the player's own message marked, for the apps to draw it apart)
+                if *rel >= ocr::MINE {
+                    all.push((ocr::MINE_MARK.into(), None));
+                }
                 // the game's grey, on the plain parts (a highlighted word keeps its colour); the pages
                 // draw "dim" grey whatever the colour setting
                 let grey = (*rel < 0.95).then(|| "dim".to_string());

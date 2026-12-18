@@ -1056,6 +1056,7 @@ class PlayPanel(h: Host) : Panel(h) {
             val blue = Color.rgb(120, 190, 255)
             val rows = (0 until items.length()).mapNotNull { items.optJSONObject(it) }
                 .filter { it.optString("k") in setOf("msg", "me", "choice") && it.optString("text").isNotBlank() && !it.optBoolean("failed") }
+                .distinctBy { it.optString("k") + "|" + it.optString("from") + "|" + it.optString("text").filter { ch -> ch.isLetterOrDigit() } }
                 .takeLast(30)
             if (rows.isEmpty()) return null
             return rows.mapIndexed { i, it ->
@@ -1196,12 +1197,21 @@ class PlayPanel(h: Host) : Panel(h) {
                         }
                         if (mode != 0) {
                             // (the messages read since the phone came up, each once, the newest last: at most 15)
+                            // (owner 2026-12-18, F192: "all in one box", "messages twice": each bubble its own - the core
+                            // gives one per line, the player's own marked - and one read again in a later reading once;
+                            // at most the last 30)
                             val msgs = all.filter { it.areaId == "phone" && it.translated.isNotBlank() && it.timeMs >= phoneSince - 60000 }
-                                .map { it.translated.replace("🎮", "⌨").trim() }.distinct().takeLast(15)
+                                .flatMap { it.translated.replace("🎮", "⌨").split("\n") }
+                                .map { it.trim() }.filter { it.trim('\u2063').isNotBlank() }
+                                .distinctBy { it.trim('\u2063').filter { ch -> ch.isLetterOrDigit() } }.takeLast(30)
                             val page = phonePage.takeIf { pageOn }
                             // (clear of ✕ ☰ ↕ at the top when the half reaches there, and of the line at the bottom)
                             phoneHalf.clear(if (mode == 2) k.dp(48) else k.dp(8), maxOf(k.dp(12), diag.height + k.dp(4)))
-                            phoneHalf.show(page ?: msgs.map { PhoneMessages.Msg("plain", "", 0, it) }, page == null && !phoneOn, SubStyle.size(h.act) * 0.7f, SubStyle.face(h.act))
+                            phoneHalf.show(page ?: msgs.mapIndexed { i, m ->
+                                val mine = m.startsWith('\u2063')
+                                val first = i == 0 || msgs[i - 1].startsWith('\u2063') != mine
+                                PhoneMessages.Msg(if (mine) "me" else "msg", if (!first) "" else if (mine) "شما" else "", Color.rgb(120, 190, 255), m.trim('\u2063').trim())
+                            }, page == null && !phoneOn, SubStyle.size(h.act) * 0.7f, SubStyle.face(h.act))
                         }
                         val boxAreas = BOX_AREAS.filter { a -> if (a in INFO_AREAS) tips else !(inPlace && rects.containsKey(a)) && a != "phone" }
                         for (a in boxAreas) {

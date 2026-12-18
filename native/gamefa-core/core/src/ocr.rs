@@ -1391,6 +1391,53 @@ pub fn garbled(text: &str) -> bool {
 /// one above (the other side's bubble). Each part is translated on its own and shown on its own line. Fewer than two:
 /// empty (the text as one).
 pub fn bubbles(words: &[Word]) -> Vec<(String, f64)> {
+    bubble_parts(words).into_iter().map(|(t, _)| (t, 1.0)).collect()
+}
+
+/// Gamefa (owner 2026-12-18, F192: "the phone's messages, sent and received, can't be told apart, all in one box"):
+/// the bubbles with their side: a part on the game's blue (the player's own message) weighs [`MINE`], the others 1.0
+/// (`engine::joined_parts` marks a [`MINE`] part's translation with [`MINE_MARK`]).
+pub fn bubbles_sided(cr: &Crop, words: &[Word]) -> Vec<(String, f64)> {
+    bubble_parts(words)
+        .into_iter()
+        .map(|(t, idx)| {
+            let r = idx.iter().fold((u32::MAX, u32::MAX, 0u32, 0u32), |a, &i| {
+                let w = &words[i].rect;
+                (a.0.min(w.0), a.1.min(w.1), a.2.max(w.0 + w.2), a.3.max(w.1 + w.3))
+            });
+            (t, if blue_box(cr, r) { MINE } else { 1.0 })
+        })
+        .collect()
+}
+
+/// a bubble part read on the game's blue: the player's own message
+pub const MINE: f64 = 1.5;
+/// an invisible mark (U+2063) before the translation of the player's own message, for the apps to draw it apart
+pub const MINE_MARK: &str = "\u{2063}";
+
+/// the box (x0, y0, x1, y1) in [cr] mostly on blue (the game's blue bubbles: the player's own messages)
+fn blue_box(cr: &Crop, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> bool {
+    let (x1, y1) = (x1.min(cr.w), y1.min(cr.h));
+    if x0 >= x1 || y0 >= y1 {
+        return false;
+    }
+    let (mut blue, mut all) = (0u32, 0u32);
+    let step = ((x1 - x0) * (y1 - y0) / 4000).max(1) as usize;
+    for (n, (x, y)) in (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).enumerate() {
+        if n % step != 0 {
+            continue;
+        }
+        let i = ((y * cr.w + x) * 4) as usize;
+        let (r, g, b) = (cr.rgba[i] as i32, cr.rgba[i + 1] as i32, cr.rgba[i + 2] as i32);
+        all += 1;
+        if b > 110 && b > r + 45 && b > g + 10 {
+            blue += 1;
+        }
+    }
+    all > 0 && blue * 10 >= all * 3
+}
+
+fn bubble_parts(words: &[Word]) -> Vec<(String, Vec<usize>)> {
     if words.len() < 2 {
         return Vec::new();
     }
@@ -1430,7 +1477,7 @@ pub fn bubbles(words: &[Word]) -> Vec<(String, f64)> {
         .into_iter()
         .map(|(_, _, idx)| {
             let ws: Vec<Word> = idx.iter().map(|&i| words[i].clone()).collect();
-            (clean(&ws), 1.0)
+            (clean(&ws), idx)
         })
         .filter(|(t, _)| !t.is_empty())
         .collect()
