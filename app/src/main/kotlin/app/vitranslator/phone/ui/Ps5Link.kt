@@ -252,7 +252,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
 
     private fun pinStep(): View {
         val c = k.column()
-        c.addView(k.muted(T("On the PS5: Settings › System › Remote Play › Pair Device. It shows an 8-digit PIN, for about 5 minutes."), small = true))
+        c.addView(k.muted("در PS5: Settings › System › Remote Play › Pair Device. یک کد ۸ رقمی نشان می‌دهد که حدود ۵ دقیقه کار می‌کند.", small = true))
         val p = k.input("", "0000 0000", number = true, ltr = true) {}.apply {
             textSize = k.base + 12f
             letterSpacing = 0.3f
@@ -280,8 +280,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
             Ps5.LinkResult.NOT_FOUND, Ps5.LinkResult.SCREEN_CLOSED -> return "PS5 جواب نداد. این‌ها را بررسی کنید:\n" +
                 "۱) صفحهٔ کد (Pair Device) روی PS5 باز بماند تا وصل شود؛ اگر بسته شد یا ۵ دقیقه گذشت، دوباره بازش کنید و عدد تازه را بنویسید.\n" +
                 "۲) گوشی و PS5 به یک مودم وصل باشند (نه «شبکهٔ مهمان») و VPN گوشی خاموش باشد.\n" +
-                "۳) در PS5 با همان حساب: Settings › System › Remote Play › Enable Remote Play روشن باشد.\n" +
-                "۴) اگر باز نشد، مودم و PS5 را یک بار خاموش و روشن کنید."
+                "۳) اگر باز نشد، مودم و PS5 را یک بار خاموش و روشن کنید."
             else -> Unit
         }
         val who = h.act.getSharedPreferences("ps5", android.content.Context.MODE_PRIVATE).getString("online_id", "")?.ifEmpty { null }
@@ -292,8 +291,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
             Ps5.LinkResult.ACCOUNT -> return "PS5 این حساب را قبول نکرد: حساب‌ها یکی نیستند.\n" +
                 "در PS5 صفحهٔ Pair Device با حساب دیگری باز شده؛ باید با همان حسابی باز شود که آیدی‌اش را در برنامه نوشته‌اید" + (if (who != null) ": \u2066$who\u2069" else "") + "\n" +
                 "۱) در PS5: عکس پروفایل › Switch User › $acc. اگر این حساب در PS5 نیست، Add User را بزنید و با آن وارد PSN شوید.\n" +
-                "۲) با همان حساب: Settings › System › Remote Play › Enable Remote Play را روشن کنید.\n" +
-                "۳) همان‌جا Pair Device را بزنید و عدد تازه را اینجا بنویسید.\n" +
+                "۲) با همان حساب: Settings › System › Remote Play › Pair Device را بزنید و عدد تازه را اینجا بنویسید.\n" +
                 "اگر آیدی بالا حساب شما نیست، در همین صفحه آیدی را درست کنید."
             Ps5.LinkResult.WRONG_PIN -> return "PS5 کد را قبول نکرد. هر بار که صفحهٔ Pair Device باز شود عدد عوض می‌شود.\n" +
                 "در PS5 (با $acc) دوباره Pair Device را بزنید، صفحه را باز نگه دارید و عدد تازه را فوری بنویسید."

@@ -132,8 +132,8 @@ class SourcePanel(h: Host) : Panel(h) {
         }
         // (PS5 only: WebRTC makes the Xbox's decoder itself)
         if (prefs.console != "ps5") return
-        add(k.check(T("Low-latency decoding"), prefs.streamLowLatency) { prefs.streamLowLatency = it })
-        add(k.muted(T("With the hardware decoder: asks the phone's decoder to give each frame at once (Android 11 and later, and some phone makers' decoders). Off: as before."), small = true))
+        add(k.check("رمزگشایی با تأخیر کمتر", prefs.streamLowLatency) { prefs.streamLowLatency = it })
+        add(k.muted("با رمزگشای سخت‌افزاری: از رمزگشای گوشی می‌خواهد هر تصویر را بی‌درنگ بدهد (اندروید ۱۱ و بالاتر و رمزگشای بعضی گوشی‌ها). خاموش: مثل قبل.", small = true))
     }
 
     /** stops watching USB and the cameras (while the card's setup shows) */
@@ -571,7 +571,7 @@ class SnapshotPanel(h: Host) : Panel(h) {
             // gamefa: snapshots go to gamefa's server too (no keys, no paid picture services)
             if (cfg.str("snap_service").isNotEmpty()) cfg.put("snap_service", "")
             add(k.h3("تنظیمات"))
-            add(k.field(T("Behind the translation"), k.select(listOf("blur" to T("The picture, blurred"), "solid" to T("A solid colour")), if (cfg.str("snap_style") == "solid") "solid" else "blur") { cfg.put("snap_style", it) }))
+            add(k.field(T("Behind the translation"), k.select(listOf("blur" to T("The picture, blurred"), "solid" to T("A solid color")), if (cfg.str("snap_style") == "solid") "solid" else "blur") { cfg.put("snap_style", it) }))
             add(k.check("هر عکس در گالری گوشی هم ذخیره شود", cfg.bool("snap_save", true)) { cfg.put("snap_save", it) })
             return
         }
