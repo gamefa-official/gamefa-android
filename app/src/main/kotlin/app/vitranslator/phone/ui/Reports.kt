@@ -65,6 +65,11 @@ object Reports {
                 stuck += dt
                 if (stuck > 5000 && !told) {
                     told = true
+                    // 0.6.25 (reports "stuck" with the main thread idle in nativePollOnce, or in HardwareRenderer.setStopped):
+                    // with the screen off (no vsync: the drawing waits, so does the queue behind it) or the app in the
+                    // background, nobody waited on it - not a hang the player saw. A real "isn't responding" still comes
+                    // through Android's own exit record (REASON_ANR) with its trace.
+                    if (!seen(app)) continue
                     try {
                         val st = android.os.Looper.getMainLooper().thread.stackTrace.take(40).joinToString("\n\tat ")
                         crashFile(app).appendText("Main thread stuck ${stuck / 1000} s at ${java.util.Date()} (v${BuildConfig.VERSION_NAME}):\n\tat $st\n\n")
@@ -77,6 +82,16 @@ object Reports {
             isDaemon = true
             name = "gfa-watchdog"
         }.start()
+    }
+
+    /** the screen on and this app in front of the player */
+    private fun seen(app: Application): Boolean = try {
+        val pm = app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        val me = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(me)
+        pm.isInteractive && me.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    } catch (e: Exception) {
+        true
     }
 
     /**

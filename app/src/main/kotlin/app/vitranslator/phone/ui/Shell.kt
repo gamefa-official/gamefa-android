@@ -84,6 +84,8 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
     }
     private var about: About? = null
     private var cur = ""
+    /** while the screen is built: a tab with a web engine is opened after the first frame */
+    private var building = false
     /** owner 2026-11-21: the profile's own menu, drawn by the app (not the site's); the tab before it */
     private var profileMenu: ScrollView? = null
     private var menuOpen = false
@@ -131,7 +133,12 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             addView(View(act).apply { setBackgroundColor(k.line) }, LinearLayout.LayoutParams(-1, k.dp(1)))
             addView(nav, LinearLayout.LayoutParams(-1, -2))
         }
+        // 0.6.25 (crash reports: "Main thread stuck 5 s" in WebView's own start, Shell.webView <- Shell.<init>, on weak
+        // phones and TVs): the bar and the tab come first; the site's or the map's web engine, slow to start the first
+        // time, only after the first frame is drawn
+        building = true
         show((prefs.getString("nav", "home") ?: "home").let { if (it == "about") "guide" else it })
+        building = false
     }
 
     private fun add(id: String, label: String, icon: Int) {
@@ -216,10 +223,14 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         map?.web?.visibility = if (id == "map") View.VISIBLE else View.GONE
         when (id) {
             "map" -> {
-                if (map == null) map = MapPane(act).also { panes.addView(it.web, FrameLayout.LayoutParams(-1, -1)) }
-                map?.web?.visibility = View.VISIBLE
+                if (building) {
+                    panes.post { if (cur == "map" && map == null) show("map") }
+                } else {
+                    if (map == null) map = MapPane(act).also { panes.addView(it.web, FrameLayout.LayoutParams(-1, -1)) }
+                    map?.web?.visibility = View.VISIBLE
+                }
             }
-            "home" -> openSite()
+            "home" -> if (building) panes.post { if (cur == "home") openSite() } else openSite()
             "profile" -> profile()
             "guide" -> {
                 if (guide == null) {

@@ -558,9 +558,19 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         App.reader?.close()
         App.reader = null
         App.streamStats = null
-        wake?.takeIf { it.isHeld }?.release()
-        wifi?.takeIf { it.isHeld }?.release()
-        wifiLowLatency?.takeIf { it.isHeld }?.release()
+        // 0.6.25 (crash: "Unable to stop service ... DeadSystemException" at WifiLock.release): Android's own system
+        // restarting under us; the locks go with it, nothing to close the app for
+        for (lock in listOf<() -> Unit>(
+            { wake?.takeIf { it.isHeld }?.release() },
+            { wifi?.takeIf { it.isHeld }?.release() },
+            { wifiLowLatency?.takeIf { it.isHeld }?.release() },
+        )) {
+            try {
+                lock()
+            } catch (e: RuntimeException) {
+                android.util.Log.w("TranslateService", "release", e)
+            }
+        }
         if (Live.state != Live.State.FAILED && Live.state != Live.State.ENDED) Live.set(Live.State.IDLE, null)
         super.onDestroy()
     }

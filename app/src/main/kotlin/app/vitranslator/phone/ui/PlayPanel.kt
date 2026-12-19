@@ -125,13 +125,31 @@ class PlayPanel(h: Host) : Panel(h) {
      * The translations over the picture as the TVs draw them: the core's own TV page, loaded from
      * this phone, transparent (game pages included). Touches go through to the picture.
      */
+    // 0.6.25 (crash reports: "Main thread stuck 5 s" in PlayPanel.<init> - the web engine's first start - and in
+    // refresh, tvPage.visibility asking the web engine for its accessibility tree): made only when the game's picture
+    // is on the phone (the preview: the only place it is seen), once its address is known; never in the accessibility tree
+    private var tvPage: android.webkit.WebView? = null
+    private val tvHolder = FrameLayout(h.act).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
-    private val tvPage = android.webkit.WebView(h.act).apply {
-        setBackgroundColor(Color.TRANSPARENT)
-        settings.javaScriptEnabled = true
-        isClickable = false
-        isFocusable = false
-        visibility = View.GONE
+    private fun tvPageNow(): android.webkit.WebView? {
+        tvPage?.let { return it }
+        if (!Prefs(h.act).preview) return null
+        val w = try {
+            android.webkit.WebView(h.act).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                settings.javaScriptEnabled = true
+                isClickable = false
+                isFocusable = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+        } catch (e: RuntimeException) {
+            // (no web engine on this phone, or it is being updated: the preview draws the text itself)
+            return null
+        }
+        tvHolder.addView(w, FrameLayout.LayoutParams(-1, -1))
+        tvPage = w
+        return w
     }
     private var overlayUrl: String? = null
     private val glance = k.column()
@@ -340,7 +358,7 @@ class PlayPanel(h: Host) : Panel(h) {
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
             (preview.parent as? ViewGroup)?.removeView(preview)
             addView(preview, FrameLayout.LayoutParams(-1, -2))
-            addView(tvPage, FrameLayout.LayoutParams(-1, -1))
+            addView(tvHolder, FrameLayout.LayoutParams(-1, -1))
             addView(stageMsg, FrameLayout.LayoutParams(-1, -1))
             addView(stats, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
             addView(buttons, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(k.dp(10), k.dp(10), k.dp(10), k.dp(10)) })
@@ -419,14 +437,16 @@ class PlayPanel(h: Host) : Panel(h) {
 
     override fun refresh() {
         langs = App.core.languages()
-        if (overlayUrl == null) h.io {
+        if (overlayUrl == null && Prefs(h.act).preview) h.io {
             val url = App.core.localViewerUrl()
             if (url != null) h.ui {
-                overlayUrl = url
-                tvPage.loadUrl(url)
-                tvPage.visibility = View.VISIBLE
-                // (the TV page draws the translations: the preview's own drawing of them stops)
-                preview.drawText = false
+                val w = if (overlayUrl == null) tvPageNow() else null
+                if (w != null) {
+                    overlayUrl = url
+                    w.loadUrl(url)
+                    // (the TV page draws the translations: the preview's own drawing of them stops)
+                    preview.drawText = false
+                }
             }
         }
         val running = Live.state in listOf(Live.State.STARTING, Live.State.CONNECTING, Live.State.READING)
@@ -665,7 +685,8 @@ class PlayPanel(h: Host) : Panel(h) {
     }
 
     override fun close() {
-        tvPage.destroy()
+        tvPage?.destroy()
+        tvPage = null
     }
 
     // ---- start / stop (the phone connects to the console; the desktop reads a window)

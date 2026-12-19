@@ -141,14 +141,30 @@ class PsStream(
                 }
             }
         }
-        s.setSurface(surface)
         session = s
         if (options.stats) pollStats(s, profile)
         watchStall()
         listener.onState(State.CONNECTING, null)
-        val err = s.start()
-        if (!err.isSuccess) listener.onState(State.FAILED, err.toString())
+        // 0.6.25 (crash reports: "Main thread stuck 5 s" in ChiakiNative.sessionSetSurface <- PsStream.start, 3 players):
+        // the surface starts the phone's video decoder, seconds on some phones; with the session's start, on a thread of
+        // its own. stop() waits for it (startLock) on its own thread, so the session is never freed while starting.
+        Thread({
+            synchronized(startLock) {
+                if (ended) return@Thread
+                try {
+                    s.setSurface(surface)
+                    val err = s.start()
+                    if (!err.isSuccess && !ended) listener.onState(State.FAILED, err.toString())
+                } catch (e: Throwable) {
+                    Log.w(TAG, "start", e)
+                    if (!ended) listener.onState(State.FAILED, "start: ${e.message}")
+                }
+            }
+        }, "ps-start").start()
     }
+
+    /** the session's start and its stop, never at the same time */
+    private val startLock = Any()
 
     /**
      * A stream that stops giving pictures while the session still counts as up (Wi-Fi lost the video
@@ -219,7 +235,7 @@ class PsStream(
         // All of it on a thread of its own, in the same order: the session first, then what it drew into.
         Thread({
             try {
-                if (s != null) {
+                if (s != null) synchronized(startLock) {
                     s.stop()
                     s.dispose()
                 }
