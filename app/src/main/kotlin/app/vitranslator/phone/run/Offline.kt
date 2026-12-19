@@ -372,6 +372,16 @@ object Offline {
     @Volatile
     var lowRoom = false
         private set
+
+    /** 0.6.26 (owner 2026-12-19): each try of the whole offline pack, for the support report: when, the answer, why it
+     *  was refused, the room on the phone, how many lines came */
+    @Volatile var fullLog = ""
+        private set
+
+    private fun fullNote(what: String) {
+        Log.i(TAG, "full $what")
+        fullLog = (fullLog + " | " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date()) + " " + what).takeLast(700)
+    }
     @Volatile
     var fullGot = 0
         private set
@@ -538,6 +548,14 @@ object Offline {
                 val sp = ctx.getSharedPreferences("gamefa", 0)
                 // (0.4.95: a database with no near index is downloaded again, once, to have it)
                 val ver0 = if (!again && fullFile(ctx).exists() && nearReady) sp.getString("full_version", "") ?: "" else ""
+                // 0.6.26: no room for a new pack -> not asked at all (the server counts each pack it sends)
+                if (ver0.isEmpty() && freeMb(ctx) < needMb(ctx)) {
+                    lowRoom = true
+                    fullRefused = "برای نسخهٔ کامل آفلاین حدود ${needMb(ctx)} مگابایت جای خالی لازم است، ولی گوشی فقط ${freeMb(ctx)} مگابایت جا دارد. کمی جا خالی کنید و دوباره «ترجمهٔ آفلاین» را بزنید."
+                    fullNote("no room: ${freeMb(ctx)} MB free, ${needMb(ctx)} MB needed")
+                    if (!quiet) say(ctx, fullRefused)
+                    throw NoRoom()
+                }
                 if (again) DevKey.retryNow(ctx)
                 val devParam = DevKey.param(ctx, token)
                 val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&fmt=en&part=vi&all=1&key=" + token + have(ver0) + devParam).openConnection() as HttpURLConnection
@@ -546,6 +564,7 @@ object Offline {
                     c.readTimeout = 180000
                     val ver = sp.getString("full_version", "") ?: ""
                     if (!again && ver.isNotEmpty() && fullFile(ctx).exists() && nearReady) c.setRequestProperty("If-None-Match", "\"$ver\"")
+                    fullNote("HTTP ${c.responseCode}" + (if (devParam.isEmpty()) " no device (" + DevKey.problem.ifEmpty { "?" } + ")" else "") + (if (again) " again" else "") + ", ${freeMb(ctx)} MB free")
                     when (c.responseCode) {
                         304 -> ok = true
                         // (0.4.99: the server's own reason, e.g. too many downloads this week, instead of nothing)
@@ -558,6 +577,7 @@ object Offline {
                             // "in 10 minutes" for ever)
                             if (devParam.isEmpty() && DevKey.problem == "phone") fullRefused = "این گوشی بستهٔ آفلاین را نمی‌گیرد: حافظهٔ امن خود گوشی (برای نگه‌داری بسته) کار نمی‌کند. یک بار گوشی را خاموش و روشن کنید و دوباره امتحان کنید؛ اگر نشد، ترجمهٔ آنلاین بدون مشکل کار می‌کند و فرقی با آن ندارد."
                             else if (devParam.isEmpty() && c.responseCode == 426) fullRefused = "ثبت این گوشی برای بستهٔ آفلاین هنوز انجام نشده (سرور گیمفا جواب نداد). برنامه به‌روز است؛ ۱۰ دقیقهٔ دیگر «دریافت دوبارهٔ بستهٔ ترجمهٔ آفلاین» را بزنید. تا آن موقع ترجمهٔ آنلاین کار می‌کند."
+                            fullNote("refused: " + fullRefused.take(120))
                             if (!quiet) say(ctx, fullRefused)
                         }
                         // (gtr no longer knows this phone's key: registered again at the next try)
@@ -635,6 +655,7 @@ object Offline {
                                 sp.edit().putString("full_version", version).putLong("full_checked", System.currentTimeMillis()).apply()
                                 openFull(ctx)
                                 ok = true
+                                fullNote("done: $n lines, version $version")
                                 say(ctx, "✓ نسخهٔ کامل ترجمهٔ آفلاین دانلود شد (" + fullVersion(ctx).let { if (it.isEmpty()) "" else "نسخهٔ $it، " } + "$n جمله). ترجمه بدون اینترنت می‌آید.")
                             }
                         }
@@ -643,8 +664,11 @@ object Offline {
                 } finally {
                     c.disconnect()
                 }
+            } catch (_: NoRoom) {
+                // (said above)
             } catch (e: Exception) {
                 Log.w(TAG, "downloadFull", e)
+                fullNote("cut after $fullGot lines: " + e.javaClass.simpleName + " " + (e.message ?: "").take(120))
                 if (fullGot > 0 && !quiet) say(ctx, "دانلود بستهٔ آفلاین نیمه‌کاره ماند؛ اینترنت را بررسی کنید و در «منبع ترجمه» دوباره «ترجمهٔ آفلاین» را بزنید.")
             } finally {
                 fullGot = 0
@@ -654,6 +678,8 @@ object Offline {
             done(ok)
         }
     }
+
+    private class NoRoom : Exception()
 
     /** The whole pack off the phone (back to online). */
     fun dropFull(ctx: Context) {

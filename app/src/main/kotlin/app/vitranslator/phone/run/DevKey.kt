@@ -72,6 +72,15 @@ object DevKey {
      * hardware could not do it (it never will), else the server's answer or the network's fault */
     @Volatile var problem = ""
 
+    /** 0.6.26 (owner 2026-12-19, a Samsung A70 whose offline pack never came): the last registration in detail for the
+     *  support report: when, the server's answer and its reason (422 why: software, revoked, root, boot...), the chain's
+     *  length, or the phone's own error */
+    @Volatile var detail = ""
+
+    private fun said(what: String) {
+        detail = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date()) + " " + what
+    }
+
     /** 0.5.12: the player asked for the pack again: a failed registration is tried again now */
     fun retryNow(ctx: Context) {
         sp(ctx).edit().remove("dev_fail_at").apply()
@@ -117,11 +126,16 @@ object DevKey {
                     val id = org.json.JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optString("id")
                     if (id.isNotEmpty()) {
                         problem = ""
+                        said("registered, chain ${chain.size}")
                         p.edit().putString("dev_id", id).remove("dev_fail_at").apply()
                         return id
                     }
                 }
                 Log.w(TAG, "device: HTTP ${c.responseCode}")
+                val why = try {
+                    org.json.JSONObject((c.errorStream ?: c.inputStream).bufferedReader().use { it.readText() }).optString("why")
+                } catch (_: Exception) { "" }
+                said("HTTP ${c.responseCode}" + (if (why.isNotEmpty()) " why=$why" else "") + ", chain ${chain.size}, Android ${android.os.Build.VERSION.SDK_INT}")
                 problem = if (c.responseCode == 422) "phone" else "HTTP ${c.responseCode}"
                 val wait = if (c.responseCode >= 500) 10 * 60 * 1000L else 6 * 3600 * 1000L
                 p.edit().putLong("dev_fail_at", System.currentTimeMillis()).putLong("dev_fail_wait", wait).apply()
@@ -131,6 +145,7 @@ object DevKey {
             }
         } catch (e: Exception) {
             Log.w(TAG, "device", e)
+            said("error " + e.javaClass.simpleName + ": " + (e.message ?: "").take(160))
             problem = if (e is java.security.GeneralSecurityException || e is java.security.ProviderException) "phone" else e.javaClass.simpleName
             p.edit().putLong("dev_fail_at", System.currentTimeMillis()).putLong("dev_fail_wait", 10 * 60 * 1000L).apply()
             null

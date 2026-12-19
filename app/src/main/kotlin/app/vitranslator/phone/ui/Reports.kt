@@ -220,6 +220,12 @@ object Reports {
             }
             // 0.6.5: what support had to guess before: this phone's registration, the Xbox player used, the dub
             s.append("Phone key: ").append(app.vitranslator.phone.run.DevKey.problem.ifEmpty { "ok/none" }).append('\n')
+            // 0.6.26 (owner 2026-12-19: a Samsung A70's offline pack): the registration and every whole-pack try in detail
+            s.append("Phone key detail: ").append(app.vitranslator.phone.run.DevKey.detail.ifEmpty { "-" }).append('\n')
+            app.vitranslator.phone.run.Offline.let { o ->
+                s.append("Offline full: ").append(if (o.fullRefused.isNotEmpty()) "refused (" + o.fullRefused.take(160) + ")" else "ok/none")
+                    .append(if (o.lowRoom) ", low room" else "").append(o.fullLog.ifEmpty { " | not tried since the start" }).append('\n')
+            }
             s.append("Console: ").append(app.vitranslator.phone.Prefs(ctx).console).append(if (app.vitranslator.phone.Prefs(ctx).xboxWebPlayer) " (xbox web)" else " (xbox own)").append('\n')
             s.append("TLS: ").append(app.vitranslator.phone.Tls.state).append('\n')
             s.append("PS5 search: ").append(app.vitranslator.phone.run.TranslateService.searchLog).append('\n')
