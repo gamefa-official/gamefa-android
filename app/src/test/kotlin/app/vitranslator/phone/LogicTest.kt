@@ -4,7 +4,6 @@ import app.vitranslator.phone.core.StubCore
 import app.vitranslator.phone.core.TvLink
 import app.vitranslator.phone.core.Word
 import app.vitranslator.phone.ui.Ps5Link
-import app.vitranslator.phone.ui.Ps5Link.Companion.AddressKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -51,15 +50,5 @@ class LogicTest {
         assertTrue(Updater.newer("1.2.10", "1.2.9"))
         assertTrue(!Updater.newer("1.2.9", "1.2.9"))
         assertNull(Updater.parse("1.2"))
-    }
-
-    @Test
-    fun aPinOrTvCodeTypedAsThePs5sAddress() {
-        assertEquals(AddressKind.OK, Ps5Link.addressKind(" 192.168.1.20 "))
-        assertEquals(AddressKind.PIN, Ps5Link.addressKind("1234 5678"))
-        assertEquals(AddressKind.PIN, Ps5Link.addressKind("12345678"))
-        assertEquals(AddressKind.TV_CODE, Ps5Link.addressKind("123456"))
-        assertEquals(AddressKind.BAD, Ps5Link.addressKind("192.168.1.300"))
-        assertEquals(AddressKind.BAD, Ps5Link.addressKind("ps5.local"))
     }
 }

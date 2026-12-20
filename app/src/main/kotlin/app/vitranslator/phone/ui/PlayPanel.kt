@@ -44,6 +44,51 @@ fun xboxAudioOn(ctx: android.content.Context): Boolean = ctx.getSharedPreference
 
 /** 0.5.13: the read areas of «هدف مأموریت و راهنمای بازی» and of «پیام‌های گوشی، منوها و اعلان‌ها» */
 private val INFO_IDS = listOf("instructions", "mission_card", "help")
+
+/**
+ * Gamefa (owner 2026-12-20: "on the map, in the phone app, the missions full screen: no dialogue goes on while I'm on the
+ * map"): the translated text of GTA VI's pause menu up now (the map's mission and place boxes, its list, the Brief), as
+ * blocks for the black screen: (text, kind) with kind 0 a heading over a box, 1 a box's name, 2 its sentence and lines,
+ * 3 a list's heading, 4 a list's line, 5 a gap. Null: no such page up, or nothing of it translated yet.
+ */
+internal fun pageBlocks(screenJson: String?): List<Pair<String, Int>>? {
+    val layout = try {
+        org.json.JSONObject(screenJson ?: return null).optJSONObject("layout")
+    } catch (e: Exception) {
+        null
+    } ?: return null
+    if (layout.optString("id") != "gta6_pause") return null
+    val out = ArrayList<Pair<String, Int>>()
+    fun add(t: String, kind: Int) {
+        val x = t.replace("🎮", "⌨").trim()
+        if (x.isNotEmpty()) out.add(x to kind)
+    }
+    val cards = layout.optJSONArray("cards")
+    for (i in 0 until (cards?.length() ?: 0)) {
+        val c = cards!!.optJSONObject(i) ?: continue
+        if (out.isNotEmpty()) out.add("" to 5)
+        add(c.optString("head_ar"), 0)
+        add(if (c.optBoolean("title_fixed")) c.optString("title_en") else c.optString("title_ar").ifBlank { c.optString("title_en") }, 1)
+        add(c.optString("text_ar"), 2)
+        val sub = c.optJSONArray("sub")
+        for (j in 0 until (sub?.length() ?: 0)) sub!!.optJSONObject(j)?.let { add("• " + it.optString("ar").ifBlank { it.optString("en") }, 2) }
+        val rows = c.optJSONArray("rows")
+        for (j in 0 until (rows?.length() ?: 0)) rows!!.optJSONObject(j)?.let { r ->
+            val v = r.optString("value_ar").ifBlank { r.optString("value_en") }
+            add(r.optString("ar").ifBlank { r.optString("en") } + if (v.isNotBlank()) ": $v" else "", 2)
+        }
+    }
+    val menu = layout.optJSONArray("menu")
+    var gap = out.isNotEmpty()
+    for (i in 0 until (menu?.length() ?: 0)) {
+        val m = menu!!.optJSONObject(i) ?: continue
+        val ar = m.optString("ar")
+        if (ar.isBlank()) continue
+        if (gap) { out.add("" to 5); gap = false }
+        add(ar, if (m.optBoolean("heading")) 3 else 4)
+    }
+    return out.takeIf { it.any { b -> b.second != 5 } }
+}
 private val MORE_AREAS = listOf("phone", "notices", "car_card")
 
 /** GTA VI's pages' switches (core/pages/gta6.js), if the core does not say */
@@ -774,6 +819,19 @@ class PlayPanel(h: Host) : Panel(h) {
         // phone's messages in their own half while the game's phone is up (and 3 s after), the subtitles in the other
         // (they scroll: see PhoneMessages)
         val phoneHalf = PhoneMessages(h.act)
+        // (owner 2026-12-20: the map's missions, its list and the Brief on the whole black screen while the game's map is up)
+        val pageCol = LinearLayout(h.act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(k.dp(24), k.dp(56), k.dp(24), k.dp(40))
+        }
+        val pagePanel = android.widget.ScrollView(h.act).apply {
+            setBackgroundColor(Color.BLACK)
+            isFillViewport = true
+            addView(pageCol, FrameLayout.LayoutParams(-1, -2))
+            visibility = View.GONE
+        }
+        var pageDrawn: List<Pair<String, Int>>? = null
+        var pageSeenAt = 0L
         // owner 2026-11-22: until the translation runs, never a black screen with nothing on it: what is
         // happening and what to do, large, in the middle; a start button when it is not running
         val noticeTitle = line(28f, Color.WHITE)
@@ -876,6 +934,7 @@ class PlayPanel(h: Host) : Panel(h) {
             setBackgroundColor(Color.BLACK)
             addView(center, FrameLayout.LayoutParams(-1, -1))
             addView(phoneHalf, FrameLayout.LayoutParams(-1, -1))
+            addView(pagePanel, FrameLayout.LayoutParams(-1, -1))
             addView(notice, FrameLayout.LayoutParams(-1, -1))
             addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             addView(icon("✕") { d.dismiss() }.apply { tag = "top" }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.RIGHT))
@@ -1117,6 +1176,11 @@ class PlayPanel(h: Host) : Panel(h) {
                     // (support #1247, 2026-12-13: the phone read whole by the core - its "phone" page - tells the player's
                     // own messages (blue, "me") from those received ("msg"): shown apart in the messages' half)
                     var ovPhone: org.json.JSONArray? = null
+                    val pageNow = if (!ovAsked) null else try {
+                        pageBlocks(App.core.screenJson())
+                    } catch (e: Exception) {
+                        null
+                    }
                     val ovAreas = if (!ovAsked) null else try {
                         shownAt = System.currentTimeMillis()
                         App.core.overlayJson()?.let { j ->
@@ -1311,6 +1375,47 @@ class PlayPanel(h: Host) : Panel(h) {
                             notice.visibility = View.GONE
                             center.visibility = View.VISIBLE
                             diag.visibility = View.VISIBLE
+                        }
+                        // the game's map up: its translation on the whole screen (kept 1.5 s over a frame it was missed in);
+                        // the subtitles come back with the game
+                        if (ovAsked && pageNow != null) {
+                            pageSeenAt = t
+                            if (pageNow != pageDrawn) {
+                                pageDrawn = pageNow
+                                pageCol.removeAllViews()
+                                val sz = SubStyle.size(h.act)
+                                val fc = SubStyle.face(h.act)
+                                for ((text, kind) in pageNow) {
+                                    if (kind == 5) {
+                                        pageCol.addView(View(h.act).apply { setBackgroundColor(Color.argb(60, 255, 255, 255)) }, LinearLayout.LayoutParams(-1, k.dp(1)).apply { topMargin = k.dp(14); bottomMargin = k.dp(14) })
+                                        continue
+                                    }
+                                    pageCol.addView(TextView(h.act).apply {
+                                        this.text = text
+                                        typeface = fc
+                                        textDirection = View.TEXT_DIRECTION_RTL
+                                        gravity = Gravity.RIGHT
+                                        setLineSpacing(0f, 1.25f)
+                                        when (kind) {
+                                            0 -> { textSize = sz * 0.55f; setTextColor(Color.rgb(255, 200, 120)) }
+                                            1 -> { textSize = sz * 0.85f; setTextColor(Color.WHITE); setTypeface(fc, android.graphics.Typeface.BOLD) }
+                                            2 -> { textSize = sz * 0.7f; setTextColor(Color.argb(235, 255, 255, 255)) }
+                                            3 -> { textSize = sz * 0.7f; setTextColor(Color.WHITE); setTypeface(fc, android.graphics.Typeface.BOLD) }
+                                            else -> { textSize = sz * 0.6f; setTextColor(Color.argb(220, 255, 255, 255)) }
+                                        }
+                                        setPadding(0, k.dp(4), 0, k.dp(4))
+                                    }, LinearLayout.LayoutParams(-1, -2))
+                                }
+                            }
+                        }
+                        val pageUp = pageDrawn != null && t - pageSeenAt < 1500
+                        if (pageUp) {
+                            pagePanel.visibility = View.VISIBLE
+                            notice.visibility = View.GONE
+                            center.visibility = View.INVISIBLE
+                        } else if (pagePanel.visibility != View.GONE) {
+                            pagePanel.visibility = View.GONE
+                            pageDrawn = null
                         }
                         diag.text = when (Live.state) {
                             Live.State.IDLE -> "ترجمه روشن نیست"

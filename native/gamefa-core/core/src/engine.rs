@@ -2382,16 +2382,25 @@ impl Reader {
             let help_on = c.game() == "gta6" && c.areas.iter().any(|a| a.id == "help" && a.enabled) && kept.is_none();
             if let (true, Some(f), Some(ocr)) = (help_on, frame, ocr_now) {
                 let zone = crate::helpbox::find(&f.rgba, f.w, f.h);
+                let unread = zone.is_some();
                 let read = zone.and_then(|z| {
-                    let fr = screens::Rect { x: z.0 as f64 / f.w as f64, y: z.1 as f64 / f.h as f64, w: z.2 as f64 / f.w as f64, h: z.3 as f64 / f.h as f64 };
-                    let sig = screens::region_sig(f, &fr);
-                    let mut memo = ctx.live.help_read.lock().unwrap();
-                    let same = memo.as_ref().is_some_and(|(s, _)| s.len() == sig.len() && s.iter().zip(&sig).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>() / (sig.len().max(1) as u32) < 6);
-                    if !same {
-                        *memo = Some((sig, crate::helpbox::read(ocr.reader(c.reader_paddle("area:help")), &f.rgba, f.w, f.h, z)));
+                    let mut memo = ctx.live.help_read.lock().unwrap_or_else(|e| e.into_inner());
+                    // (Gamefa, owner 2026-12-20 "the tips aren't translated in the phone app", as Windows' F168: read again only
+                    // when its own letters change. Told by the brightness of the place, the game moving under the see-through box
+                    // was a new box at every move of the camera: read again by the accurate reader each time (seconds on a phone),
+                    // and its Persian gone meanwhile)
+                    if !memo.as_ref().is_some_and(|m| m.holds(&f.rgba, f.w, f.h)) {
+                        let t0 = Instant::now();
+                        let got = crate::helpbox::read(ocr.reader(c.reader_paddle("area:help")), &f.rgba, f.w, f.h, z);
+                        // (in the support report's "Core perf", as the read areas are: what the tips' box gave, and how long it took)
+                        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                        let en: String = got.as_ref().map(|b| b.en.chars().take(300).collect()).unwrap_or_default();
+                        ctx.live.last_read.lock().unwrap_or_else(|e| e.into_inner()).insert("help".into(), serde_json::json!({ "read": en, "kept": en, "sure": got.is_some(), "at": at, "ms": t0.elapsed().as_millis() as u64 }));
+                        *memo = Some(crate::helpbox::Read::new(&f.rgba, f.w, f.h, got));
                     }
-                    memo.as_ref().and_then(|m| m.1.clone())
+                    memo.as_ref().and_then(|m| m.found.clone())
                 });
+                let unread = unread && read.is_none();
                 let v = read.and_then(|hb| {
                     let m = ctx.memory.lock().unwrap();
                     let cache = ctx.live.menu_cache.lock().unwrap();
@@ -2428,18 +2437,24 @@ impl Reader {
                     }))
                 });
                 let now = Instant::now();
-                let mut seen = HELP_SEEN.lock().unwrap();
-                let mut up = ctx.live.help.lock().unwrap();
+                let mut missed = HELP_MISSED.lock().unwrap_or_else(|e| e.into_inner());
+                let mut up = ctx.live.help.lock().unwrap_or_else(|e| e.into_inner());
                 match v {
                     Some(v) => {
-                        *seen = Some(now);
-                        if up.as_ref() != Some(&v) {
+                        *missed = None;
+                        // (its icon cut out of each frame anew is a little different each time, and the box was sent and drawn
+                        // again several times a second: the same words in the same place are the same box)
+                        let same = up.as_ref().is_some_and(|u| {
+                            u["ar"] == v["ar"] && (0..4).all(|i| (u["rect"][i].as_f64().unwrap_or(0.0) - v["rect"][i].as_f64().unwrap_or(1.0)).abs() < 0.008)
+                        });
+                        if !same {
                             *up = Some(v.clone());
                             ctx.sink.emit("help", v);
                         }
                     }
-                    // (gone a moment after it was last seen, not on a frame it was missed)
-                    None if up.is_some() && seen.is_none_or(|t| now.saturating_duration_since(t) > Duration::from_millis(400)) => {
+                    // (gone a moment after it was last seen, not on a frame it was missed; still there and only not read: later)
+                    None if up.is_some() && crate::helpbox::over(&mut missed, unread, now) => {
+                        *missed = None;
                         *up = None;
                         ctx.sink.emit("help", serde_json::Value::Null);
                     }
@@ -3538,7 +3553,7 @@ static PHONE_READ: Mutex<Option<PhoneRead>> = Mutex::new(None);
 /// its buttons at the bottom right read now or a moment ago (a light doorway has none; the phone behind the
 /// pause menu is a blur).
 /// When GTA VI's help box was last seen (its translation stays up a moment over a frame it was missed in).
-static HELP_SEEN: Mutex<Option<Instant>> = Mutex::new(None);
+static HELP_MISSED: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
 
 /// The help box's translation off the screen now (a page up, or it's switched off).
 fn put_help_away(ctx: &Context) {
