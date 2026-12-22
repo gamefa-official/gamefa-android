@@ -5,6 +5,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import app.vitranslator.phone.App
+import app.vitranslator.phone.BuildConfig
 import app.vitranslator.phone.R
 import org.json.JSONArray
 import org.json.JSONObject
@@ -53,8 +54,9 @@ class ProfilePanel(h: Host) : Panel(h) {
         add(k.h3(T("Game profile")))
         add(k.muted(T("A profile holds a game's read areas, how its translations look, and the game's own pages it translates. Built-in profiles can't be changed: make a copy to adjust one.")))
         // gamefa (owner 2026-11-21): GTA VI only for now
-        fun gta(o: org.json.JSONObject) = o.optString("game").ifEmpty { "gta6" } == "gta6"
-        if (TranslatorPanel.SIMPLE && cfg.profileGame() != "gta6") {
+        // (owner 2026-12-21: the test app has the test games too — RDR2)
+        fun gta(o: org.json.JSONObject) = o.optString("game").ifEmpty { "gta6" }.let { it == "gta6" || (BuildConfig.TEST_APP && it == "rdr2") }
+        if (TranslatorPanel.SIMPLE && cfg.activeProfile()?.let { gta(it) } != true) {
             cfg.builtins().firstOrNull { gta(it) }?.let { cfg.useProfile(it.optString("id")) }
         }
         val p = cfg.activeProfile() ?: return

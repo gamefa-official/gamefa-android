@@ -3584,8 +3584,11 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     let since = |t: Instant| now.saturating_duration_since(t);
     let mut guard = PHONE_READ.lock().unwrap();
     // (a phone with text on it: behind the pause menu it's a blur)
-    let found = crate::phone::find_phone(&f.rgba, f.w, f.h)
-        .map(|s| crate::phone::steady_screen(&mut PHONE_SCREEN.lock().unwrap(), s, now))
+    // (Gamefa, F198: a dark app's screen — BuckMe's car page — is no chat list, its "SELECT" notwithstanding)
+    let how = crate::phone::find_phone_how(&f.rgba, f.w, f.h);
+    let dark_app = how.is_some_and(|(_, dark)| dark);
+    let found = how
+        .map(|(s, _)| crate::phone::steady_screen(&mut PHONE_SCREEN.lock().unwrap(), s, now))
         .map(|scr| (scr, pr::sig(&f.rgba, f.w, f.h, pr::corners(scr))))
         .filter(|(_, (_, detail))| *detail >= pr::DETAIL_MIN);
     let Some((scr, (sig, _))) = found else {
@@ -3601,7 +3604,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     let mut list_now = None;
     let is_phone = if read_now {
         let read = crate::phone::read_buttons(ocr, &f.rgba, f.w, f.h);
-        list_now = Some(read.iter().any(|(_, t)| t == "SELECT"));
+        list_now = Some(!dark_app && read.iter().any(|(_, t)| t == "SELECT"));
         // (a phone's buttons, or "BACK" alone: a short chat has no "SCROLL")
         crate::phone::phone_buttons(&read) || read.iter().any(|(_, t)| t == "BACK")
     } else {
