@@ -9,8 +9,6 @@ import app.vitranslator.phone.read.Reader
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        // (owner 2026-12-21: Red Dead Redemption 2 in the test app only — the core's TEST_GAMES, read when its settings load)
-        if (BuildConfig.TEST_APP) runCatching { android.system.Os.setenv("GAMEFA_TEST_GAMES", "1", true) }
         // 0.6.6: Android 8 and 9: TLS 1.3, before anything asks the internet
         Tls.start()
         // 0.4.79: gamefa's server, or its backup address when the first does not answer

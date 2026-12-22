@@ -6,6 +6,9 @@ package app.vitranslator.phone.ui
  */
 object Changes {
     val list = listOf(
+        "0.6.41" to listOf(
+            "سه بازی تازه، با زیرنویس و دوبلهٔ فارسی: Red Dead Redemption 2، God of War Ragnarök و Resident Evil Requiem. از «پروفایل بازی» انتخاب کنید.",
+        ),
         "0.6.40" to listOf(
             "دو کارت برای واریز، هر کدام در تب خودش: «کارت شمارهٔ ۱» و «کارت شمارهٔ ۲».",
         ),
