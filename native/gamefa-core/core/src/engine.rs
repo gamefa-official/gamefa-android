@@ -1793,6 +1793,8 @@ impl Reader {
                         match built_in.or_else(cached).or_else(remembered) {
                             // a switcher "< Michael >" keeps its arrows
                             Some(ar) if m.en.trim().starts_with('<') && m.en.trim().ends_with('>') => m.ar = format!("< {ar} >"),
+                            // (Gamefa, F206: a sentence that came back as its own English: nothing drawn over the game's)
+                            Some(ar) if translate::echoed(&m.en, &ar, crate::langs::get(&c.target_lang).native) => m.ar = String::new(),
                             Some(ar) => m.ar = ar,
                             None => {
                                 if !menu_asked.contains(&m.en) && !menu_asked.iter().any(|a| ocr::similar(a, &m.en)) && menu_asked.insert(m.en.clone()) {
@@ -2981,6 +2983,14 @@ impl Reader {
                                 let (_, parts) = block_parts(&knows, &st.candidate, stack_parts(cr, &words));
                                 parts.len() > 1 && parts.iter().all(|(p, _)| knows(p))
                             }) || (c.reviewed_only(&area.id) && m.reviewed_like(&st.candidate).is_some())
+                        });
+                    // (Gamefa 0.6.31: a subtitle the phone's own packs have letter for letter: shown from its first clean
+                    // reading, not after a second one — see translate::pack_knows. Asked once, at the first reading.)
+                    let known = known
+                        || (is_new && sure && area.centered_only && {
+                            let parts = crop.as_ref().filter(|_| stacks).map(|cr| stack_parts(cr, &words)).unwrap_or_default();
+                            let lines: Vec<String> = if parts.len() > 1 { parts.into_iter().map(|(p, _)| p).collect() } else { vec![st.candidate.clone()] };
+                            !same_text(&st.candidate, &st.candidate_lines, &st.current, &st.current_lines) && crate::translate::pack_knows(&c, &lines)
                         });
                     // A reading the app isn't sure of (text still animating in: GTA VI's instructions
                     // fade in with a glow) waits three times as long: by then the real text has
@@ -4211,6 +4221,10 @@ fn translate_spoken(
     let color = speaker::gamefa_color(&name, &color);
     *LAST_SPEAKER.lock().unwrap() = Some((name.clone(), Instant::now()));
     let mut reviewed = reviewed_name(memory, c, &name);
+    // (as Windows since F175/F176, owner 2026-12-22 "گریس": the names' own list first)
+    if let Some(fa) = speaker::listed_fa(&name).filter(|_| c.target_lang == "fa") {
+        return (result.map(|segs| speaker::with_name(&fa, &color, segs)), hit);
+    }
     // a role ("Cop:") is translated; outside Arabic, by the translator when no reviewed line has it
     if reviewed.is_none() && c.target_lang != "ar" && speaker::is_role(&name) {
         let (r, _) = translate_line(via, c, memory, &name, &[], &[], status);

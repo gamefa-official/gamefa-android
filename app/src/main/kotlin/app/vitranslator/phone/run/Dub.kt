@@ -34,7 +34,7 @@ class Dub(private val ctx: Context) {
     private var curSpeed = 1f
 
     /** a named line waiting for its voice and its turn */
-    private class Pending(val k: String, val at: Long, val en: String = "", val tr: String = "") {
+    private class Pending(val k: String, val at: Long, val en: String = "", val tr: String = "", val game: String = "gta6") {
         var state = ASKING
         var asked = 0L
         var tries = 0
@@ -83,6 +83,7 @@ class Dub(private val ctx: Context) {
     private var namesToldAt = 0L
 
     private fun countNames(en: String) {
+        if (Offline.game != "gta6") return
         // 0.6.5 (support 2026-12-08..11, ~12 players: "only the Spanish is dubbed"): with Speaker Names off the game still
         // writes the language ("Spanish: …"): not a name, so the player is told to turn the names on
         if (SPEAKER.containsMatchIn(en) && !languageTag(en)) {
@@ -234,7 +235,9 @@ class Dub(private val ctx: Context) {
             }
             // 0.4.31 (owner 2026-11-22): a line without its speaker's name (the game's Speaker Names off) is spoken
             // only when the server knows who says it - in that character's own voice; never in a guessed one
-            if (!NAMED.containsMatchIn(l.original) || languageTag(l.original)) {
+            // (0.6.36: the other games' lines without a name too, in one voice: gtr 0.56.0)
+            val game = Offline.game
+            if ((game == "gta6" && !NAMED.containsMatchIn(l.original)) || languageTag(l.original)) {
                 val vk = Offline.voiceFor(key(l.original)) ?: continue
                 val now = System.currentTimeMillis()
                 val at = if (l.timeMs > 0) l.timeMs else now
@@ -251,14 +254,14 @@ class Dub(private val ctx: Context) {
             val now = System.currentTimeMillis()
             val at = if (l.timeMs > 0) l.timeMs else now
             lag = now - at
-            val k0 = key(l.original)
+            val k0 = key(l.original, game)
             // the game shows a line for seconds and it is read again, sometimes a letter different: once
             recentSaid.removeAll { now - it.second > 30_000 }
             if (recentSaid.any { similar(it.first, l.original) }) continue
             recentSaid.add(l.original to now)
             val k = k0
             tried++
-            val p = Pending(k, at, l.original, l.translated)
+            val p = Pending(k, at, l.original, l.translated, game)
             queue.addLast(p)
             if (Offline.audioFile(k) != null || Offline.hasAudio(k)) {
                 p.state = READY
@@ -278,7 +281,7 @@ class Dub(private val ctx: Context) {
         p.state = ASKING
         p.asked = System.currentTimeMillis()
         p.tries++
-        Offline.makeVoice(ctx, p.k, p.en, p.tr) { ok ->
+        Offline.makeVoice(ctx, p.k, p.en, p.tr, p.game) { ok ->
             handler.post {
                 if (ok) {
                     p.state = READY

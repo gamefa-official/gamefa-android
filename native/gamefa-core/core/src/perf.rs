@@ -49,5 +49,6 @@ pub fn perf_status() -> serde_json::Value {
     serde_json::json!({
         "minutes": (now - p.started).as_secs() / 60,
         "read": stat(PerfKind::Read), "translate": stat(PerfKind::Translate), "ready": stat(PerfKind::Ready),
+        "first_sight": crate::translate::FIRST_SIGHT.load(std::sync::atomic::Ordering::Relaxed),
     })
 }

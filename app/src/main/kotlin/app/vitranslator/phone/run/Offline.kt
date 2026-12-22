@@ -380,7 +380,11 @@ object Offline {
 
     private fun fullNote(what: String) {
         Log.i(TAG, "full $what")
+        val sp = appCtx?.getSharedPreferences("gamefa", 0)
+        // (0.6.32: kept over the app's restarts, so support sees why a pack was taken again)
+        if (fullLog.isEmpty()) fullLog = sp?.getString("full_log", "") ?: ""
         fullLog = (fullLog + " | " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date()) + " " + what).takeLast(700)
+        sp?.edit()?.putString("full_log", fullLog)?.apply()
     }
     @Volatile
     var fullGot = 0
@@ -496,11 +500,17 @@ object Offline {
             val d = android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
             fullLines = d.compileStatement("SELECT COUNT(*) FROM t").simpleQueryForLong().toInt()
             nearReady = d.compileStatement("SELECT COUNT(*) FROM sqlite_master WHERE name='n_suf'").simpleQueryForLong() > 0
+            // (0.6.32: its version is in the pack itself too: the app closed just after the download lost the note of it)
+            val sp = ctx.getSharedPreferences("gamefa", 0)
+            if (sp.getString("full_version", "").isNullOrEmpty() && d.compileStatement("SELECT COUNT(*) FROM sqlite_master WHERE name='m'").simpleQueryForLong() > 0) {
+                sp.edit().putString("full_version", d.compileStatement("SELECT v FROM m LIMIT 1").simpleQueryForString()).apply()
+            }
             // (0.4.94: the one before closed, never two open)
             db?.takeIf { it !== d }?.close()
             db = d
         } catch (e: Exception) {
             Log.w(TAG, "openFull", e)
+            fullNote("kept pack not opened: " + e.javaClass.simpleName + " " + (e.message ?: "").take(100))
         }
     }
 
@@ -528,6 +538,13 @@ object Offline {
     /** 0.4.99 (owner 2026-12-04): the reason the last whole-pack download was refused ("" none), for «منبع ترجمه» */
     @Volatile var fullRefused = ""
 
+    /**
+     * 0.6.32 (owner 2026-12-22: "the offline pack's message again; it was to be downloaded once, until there is a new
+     * version"): may the check by itself say in a message that [version] is coming or is here? Only of a version this phone
+     * was not told of yet ([told]: the last one told, or the one it has).
+     */
+    fun tells(quiet: Boolean, version: String, told: String): Boolean = !quiet || told.isEmpty() || (version.isNotEmpty() && version != told)
+
     fun downloadFull(ctx: Context, progress: (Int) -> Unit, done: (Boolean) -> Unit) = downloadFull(ctx, false, progress, done)
 
     /** [again]: 0.4.99 (owner 2026-12-04: "a «دریافت مجدد» for whoever's pack has a problem"): the whole pack once more,
@@ -546,6 +563,14 @@ object Offline {
                 loaded.await()
                 val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
                 val sp = ctx.getSharedPreferences("gamefa", 0)
+                // 0.6.32: the pack is on the phone but did not open this time (the phone busy, no memory): opened again, and by
+                // itself downloaded again only when it would not open in three checks, never at the first
+                if (!again && db == null && fullFile(ctx).exists()) {
+                    openFull(ctx)
+                    val bad = if (db != null) 0 else sp.getInt("full_bad", 0) + 1
+                    sp.edit().putInt("full_bad", bad).apply()
+                    if (quiet && bad in 1..2) throw NoRoom()
+                }
                 // (0.4.95: a database with no near index is downloaded again, once, to have it)
                 val ver0 = if (!again && fullFile(ctx).exists() && nearReady) sp.getString("full_version", "") ?: "" else ""
                 // 0.6.26: no room for a new pack -> not asked at all (the server counts each pack it sends)
@@ -589,13 +614,18 @@ object Offline {
                             lowRoom = false
                             fullTotal = c.getHeaderField("X-Pack-Lines")?.trim()?.toIntOrNull() ?: 0
                             fullGot = 0
-                            say(ctx, "در حال دانلود نسخهٔ کامل ترجمهٔ آفلاین (حدود ۱۵ مگابایت)… درصدش در «منبع ترجمه» است.")
-                            part.delete()
+                            val told = sp.getString("full_told", "").orEmpty().ifEmpty { ver }
+                            val coming = c.getHeaderField("ETag").orEmpty().removePrefix("W/").trim('"')
+                            val tell = tells(quiet, coming, told)
+                            if (tell && (!quiet || coming.isEmpty() || sp.getString("full_coming", "") != coming)) say(ctx, "در حال دانلود نسخهٔ کامل ترجمهٔ آفلاین (حدود ۱۵ مگابایت)… درصدش در «منبع ترجمه» است.")
+                            sp.edit().putString("full_coming", coming).apply()
+                            dropDb(part)
                             val d = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(part, null)
                             var n = 0
                             var version = ""
                             try {
                                 d.execSQL("CREATE TABLE t (h INTEGER PRIMARY KEY, fa BLOB NOT NULL)")
+                                d.execSQL("CREATE TABLE m (v TEXT NOT NULL)")
                                 d.execSQL("CREATE TABLE n (pre TEXT, mid TEXT, suf TEXT, letters TEXT, digits TEXT, neg INTEGER, h INTEGER)")
                                 val ins = d.compileStatement("INSERT OR REPLACE INTO t(h, fa) VALUES(?, ?)")
                                 val insN = d.compileStatement("INSERT INTO n VALUES(?, ?, ?, ?, ?, ?, ?)")
@@ -640,6 +670,7 @@ object Offline {
                                     }
                                 }
                                 r.endObject()
+                                d.execSQL("INSERT INTO m(v) VALUES(?)", arrayOf(version))
                                 d.execSQL("CREATE INDEX n_pre ON n(pre)")
                                 d.execSQL("CREATE INDEX n_mid ON n(mid)")
                                 d.execSQL("CREATE INDEX n_suf ON n(suf)")
@@ -656,7 +687,8 @@ object Offline {
                                 openFull(ctx)
                                 ok = true
                                 fullNote("done: $n lines, version $version")
-                                say(ctx, "✓ نسخهٔ کامل ترجمهٔ آفلاین دانلود شد (" + fullVersion(ctx).let { if (it.isEmpty()) "" else "نسخهٔ $it، " } + "$n جمله). ترجمه بدون اینترنت می‌آید.")
+                                sp.edit().putString("full_told", version).putInt("full_bad", 0).apply()
+                                if (tells(quiet, version, told)) say(ctx, "✓ نسخهٔ کامل ترجمهٔ آفلاین دانلود شد (" + fullVersion(ctx).let { if (it.isEmpty()) "" else "نسخهٔ $it، " } + "$n جمله). ترجمه بدون اینترنت می‌آید.")
                             }
                         }
                     }
@@ -819,8 +851,8 @@ object Offline {
         // tried again by itself every 6 hours, not every 30 minutes)
         val now = System.currentTimeMillis()
         val missing = db == null || !nearReady
-        if (isOffline(ctx) && (if (missing) now - sp.getLong("near_try", 0) > 6 * 3600_000L else now - sp.getLong("full_checked", 0) > 24 * 3600_000L)) {
-            if (missing) sp.edit().putLong("near_try", now).apply()
+        if (isOffline(ctx) && (if (missing) now - sp.getLong("near_try", 0) > 6 * 3600_000L else now - sp.getLong("full_checked", 0) > 24 * 3600_000L && now - sp.getLong("near_try", 0) > 6 * 3600_000L)) {
+            sp.edit().putLong("near_try", now).apply()
             downloadFull(ctx, false, true, {}, {})
         }
         if (due(sp, "gtr", gdb != null)) {
@@ -980,7 +1012,7 @@ object Offline {
      * server had no voice for the named line the dub asks for. It is sent here, the name and all, with its
      * Persian; the server makes the voice (a few seconds) and answers when the file is there.
      */
-    fun makeVoice(ctx: Context, k: String, en: String, tr: String, done: (Boolean) -> Unit) {
+    fun makeVoice(ctx: Context, k: String, en: String, tr: String, game: String = "gta6", done: (Boolean) -> Unit) {
         val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
         if (token.isEmpty()) return done(false)
         pool.execute {
@@ -993,7 +1025,7 @@ object Offline {
                     c.connectTimeout = 8000
                     c.readTimeout = 60000
                     c.setRequestProperty("Content-Type", "application/json")
-                    c.outputStream.use { it.write(JSONObject().put("key", token).put("en", en).put("tr", tr).toString().toByteArray()) }
+                    c.outputStream.use { it.write(JSONObject().put("key", token).put("en", en).put("tr", tr).apply { if (game != "gta6") put("game", game) }.toString().toByteArray()) }
                     if (c.responseCode == 200) {
                         val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
                         ok = j.optBoolean("ok") && j.optString("k") == k
@@ -1175,12 +1207,13 @@ object Offline {
             c.readTimeout = 30000
             c.setRequestProperty("Content-Type", "application/json")
             c.outputStream.use { it.write(fwd.toString().toByteArray()) }
+            if (c.responseCode == 402) appCtx?.let { Sub.fresh(it, 5000) }
             if (c.responseCode != 200) throw java.io.IOException("HTTP " + c.responseCode)
             val arr = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray("translatedText")
             for ((j, i) in miss.withIndex()) {
                 val tr = arr.optString(j, texts[i])
                 out[i] = tr
-                if (tr != texts[i]) lines[Dub.key(texts[i])] = tr
+                if (tr != texts[i]) lines[Dub.key(texts[i], req.optString("game").ifEmpty { "gta6" })] = tr
             }
         } finally {
             c.disconnect()
@@ -1201,6 +1234,10 @@ object Offline {
         val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
         if (sp.getString("cap_notice", "") == day + "|" + text) return
         sp.edit().putString("cap_notice", day + "|" + text).apply()
+        notice(ctx, text)
+    }
+
+    private fun notice(ctx: Context, text: String) {
         say(ctx, text)
         try {
             val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
@@ -1228,18 +1265,53 @@ object Offline {
         while (lastAsks.size > 8) lastAsks.pollFirst()
     }
 
+    /** 0.6.36 (owner 2026-12-22, Resident Evil): the game the core translates now; the dub's lines are that game's */
+    @Volatile var game = "gta6"
+
+    /** a line kept on the phone: GTA VI's from its packs too; another game's only from its own lines, never GTA VI's */
+    private fun kept(t: String, g: String, near: Boolean): String? =
+        if (g == "gta6") line(Dub.key(t)) ?: fromVi(t) ?: (if (near) fromNear(t) else null) else lines[Dub.key(t, g)]
+
+    @Volatile
+    private var closedAt = 0L
+
+    /** No subscription (any more): said once, and the translation stops. */
+    private fun subClosed(ctx: Context): Pair<Int, String> {
+        val text = Sub.message(ctx).first
+        val now = System.currentTimeMillis()
+        if (now - closedAt > 20000) {
+            closedAt = now
+            android.util.Log.w("gfa-sub", "closed: " + Sub.line(ctx))
+            notice(ctx, text)
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (!Sub.allowed(ctx)) TranslateService.stop(ctx) }, 1500)
+        }
+        return 402 to JSONObject().put("error", text).toString()
+    }
+
     /** The LibreTranslate answer: kept lines at once, the others from gamefa's server. */
     private fun answer(body: String): Pair<Int, String> {
         val req = JSONObject(body)
         // (only this app's own core: it sends the member's key; another app on the phone does not know it)
         val token = appCtx?.let { app.vitranslator.phone.ui.Gamefa.token(it) } ?: ""
         if (token.isEmpty() || req.optString("api_key") != token) return 403 to JSONObject().put("error", "forbidden").toString()
+        // 0.6.38: no subscription, no translation: not from the packs on the phone either
+        appCtx?.let { ctx ->
+            Sub.fresh(ctx)
+            if (!Sub.allowed(ctx)) return subClosed(ctx)
+        }
         val single = req.opt("q") is String
         val texts = if (single) listOf(req.getString("q")) else req.getJSONArray("q").let { a -> (0 until a.length()).map { a.getString(it) } }
+        // 0.6.31 (owner 2026-12-22: "less delay"): the core asks, at a line's first reading, whether the packs on the phone have
+        // it exactly: then it is no misreading and is not read a second time first (nothing is sent anywhere)
+        val g = req.optString("game").ifEmpty { "gta6" }
+        game = g
+        if (req.optBoolean("local")) {
+            return 200 to JSONObject().put("known", texts.isNotEmpty() && texts.all { kept(it, g, near = false) != null }).toString()
+        }
         val out = arrayOfNulls<String>(texts.size)
         val miss = ArrayList<Int>()
         for ((i, t) in texts.withIndex()) {
-            val tr = if (t.isBlank()) t else line(Dub.key(t)) ?: fromVi(t) ?: fromNear(t)
+            val tr = if (t.isBlank()) t else kept(t, g, near = true)
             if (tr != null) out[i] = tr else miss.add(i)
         }
         // 0.4.62 (a player 2026-11-23: "offline mostly brings the English"; the packs have about half the lines players see):
@@ -1255,7 +1327,7 @@ object Offline {
             } catch (e: Exception) {
                 // 0.4.81 (owner 2026-11-24: "use the games of those who play offline to make our offline pack bigger"): no
                 // answer at all (no internet) -> the English kept and sent when the internet is back (OfflineSeen)
-                if (e.message?.startsWith("HTTP ") != true) appCtx?.let { ctx -> OfflineSeen.add(ctx, miss.map { texts[it] }) }
+                if (g == "gta6" && e.message?.startsWith("HTTP ") != true) appCtx?.let { ctx -> OfflineSeen.add(ctx, miss.map { texts[it] }) }
                 for (i in miss) out[i] = texts[i]
                 miss.clear()
             }
@@ -1281,12 +1353,16 @@ object Offline {
                 } catch (_: Exception) {
                 }
                 noteAsk(t0, "${miss.size} lines HTTP $code")
+                if (code == 402) appCtx?.let { ctx ->
+                    Sub.ask(ctx)
+                    if (!Sub.allowed(ctx)) return subClosed(ctx)
+                }
                 if (code != 200) return code to text.ifEmpty { JSONObject().put("error", "HTTP $code").toString() }
                 val arr = JSONObject(text).getJSONArray("translatedText")
                 for ((j, i) in miss.withIndex()) {
                     val tr = arr.optString(j, texts[i])
                     out[i] = tr
-                    if (tr != texts[i]) lines[Dub.key(texts[i])] = tr
+                    if (tr != texts[i]) lines[Dub.key(texts[i], req.optString("game").ifEmpty { "gta6" })] = tr
                 }
             } catch (e: Exception) {
                 noteAsk(t0, "${miss.size} lines " + e.javaClass.simpleName + ": " + (e.message ?: ""))

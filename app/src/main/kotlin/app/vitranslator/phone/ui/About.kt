@@ -48,70 +48,35 @@ class About(private val act: Activity, private val k: Kit) {
     }
     val supportCol = col()
     val moreCol = col()
-    /** 0.5.18 (owner 2026-12-06): «نظرسنجی»: the server's poll (gtr /poll), one vote a member, the results after voting */
-    val pollCol = col()
+    /** 0.6.31 (owner 2026-12-22): «اشتراک», a part of its own in «پشتیبانی»; the test app only for now */
+    val subCol = col()
+    /** 0.6.36 (owner 2026-12-22: "news in place of the poll"): «اخبار», from the server (gtr /news), the newest first */
+    val newsCol = col()
 
-    fun loadPoll() {
-        pollCol.removeAllViews()
-        pollCol.addView(k.h3("نظرسنجی").apply { gravity = Gravity.CENTER })
+    fun loadNews() {
+        newsCol.removeAllViews()
+        newsCol.addView(k.h3("اخبار").apply { gravity = Gravity.CENTER })
         val wait = k.muted("در حال گرفتن…", small = true).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(10), 0, k.dp(10)) }
-        pollCol.addView(wait)
-        pollAsk("") { j -> if (j == null) wait.text = "گرفته نشد؛ اینترنت را بررسی کنید و دوباره همین زبانه را بزنید." else drawPoll(j) }
+        newsCol.addView(wait)
+        Api.get(app.vitranslator.phone.Gtr.url + "/news?key=" + Gamefa.token(act) + "&v=" + BuildConfig.VERSION_NAME) { j ->
+            val items = j?.optJSONArray("items")
+            if (items == null) wait.text = "گرفته نشد؛ اینترنت را بررسی کنید و دوباره همین زبانه را بزنید."
+            else {
+                newsCol.removeView(wait)
+                for (i in 0 until items.length()) newsCol.addView(newsItem(items.getJSONObject(i)))
+            }
+        }
     }
 
-    private fun pollAsk(vote: String, done: (org.json.JSONObject?) -> Unit) {
-        val u = app.vitranslator.phone.Gtr.url + "/poll?key=" + Gamefa.token(act) + "&v=" + BuildConfig.VERSION_NAME +
-            (if (vote.isNotEmpty()) "&vote=" + java.net.URLEncoder.encode(vote, "UTF-8") else "")
-        Api.get(u) { j -> done(j?.takeIf { it.has("options") }) }
-    }
-
-    private fun drawPoll(j: org.json.JSONObject) {
-        pollCol.removeAllViews()
-        pollCol.addView(k.h3("نظرسنجی").apply { gravity = Gravity.CENTER })
-        pollCol.addView(k.text(j.optString("q"), k.base, k.text, k.bold).apply {
-            gravity = Gravity.CENTER
-            setLineSpacing(0f, 1.35f)
-            setPadding(0, k.dp(6), 0, k.dp(4))
-        })
-        val opts = j.optJSONArray("options") ?: return
-        val mine = if (j.isNull("mine")) "" else j.optString("mine")
-        if (mine.isEmpty()) {
-            pollCol.addView(k.muted("هر عضو فقط یک بار می‌تواند رأی بدهد؛ بعد از رأی، نتیجه را می‌بینید.", small = true).apply { gravity = Gravity.CENTER })
-            for (i in 0 until opts.length()) {
-                val o = opts.getJSONObject(i)
-                val id = o.optString("id")
-                val name = o.optString("name")
-                pollCol.addView(k.button(name) {
-                    android.app.AlertDialog.Builder(act)
-                        .setTitle("رأی به «$name»؟")
-                        .setMessage("هر عضو فقط یک بار رأی می‌دهد و بعداً عوض نمی‌شود.")
-                        .setNegativeButton("نه", null)
-                        .setPositiveButton("رأی می‌دهم") { _, _ ->
-                            pollAsk(id) { r -> if (r != null) drawPoll(r) else android.widget.Toast.makeText(act, "ثبت نشد؛ اینترنت را بررسی کنید.", android.widget.Toast.LENGTH_LONG).show() }
-                        }
-                        .show()
-                }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
-            }
-            return
-        }
-        val counts = j.optJSONObject("counts")
-        val total = j.optInt("total").coerceAtLeast(1)
-        pollCol.addView(k.muted("رأی شما ثبت شد ✓ ممنون! نتیجه تا الان (" + j.optInt("total") + " رأی):", small = true).apply { gravity = Gravity.CENTER })
-        for (i in 0 until opts.length()) {
-            val o = opts.getJSONObject(i)
-            val id = o.optString("id")
-            val n = counts?.optInt(id) ?: 0
-            val pct = 100 * n / total
-            val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100
-                progress = pct
-                progressTintList = android.content.res.ColorStateList.valueOf(if (id == mine) Shell.RED else k.muted)
-            }
-            pollCol.addView(k.card(12,
-                k.text(o.optString("name") + (if (id == mine) "  (رأی شما)" else "") + "  ·  " + pct + "٪", k.base - 1f, k.text, if (id == mine) k.bold else k.regular),
-                bar,
-            ).apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
-        }
+    private fun newsItem(n: org.json.JSONObject): View {
+        val points = n.optJSONArray("points") ?: org.json.JSONArray()
+        val rows = arrayListOf<View>(
+            k.text(n.optString("title"), k.base + 0.5f, k.text, k.bold),
+            k.muted(n.optString("day"), small = true),
+            k.text(n.optString("text"), k.base - 0.5f, k.text).apply { setLineSpacing(0f, 1.35f) },
+        )
+        for (i in 0 until points.length()) rows += k.text("•  " + points.optString(i), k.base - 0.5f, k.text).apply { setLineSpacing(0f, 1.35f) }
+        return k.card(12, *rows.toTypedArray()).apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) } }
     }
     private val status = k.text("", k.base - 0.5f, k.text).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.3f) }
     private val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -174,8 +139,6 @@ class About(private val act: Activity, private val k: Kit) {
     private var readyName: String
         get() = Dl.ready
         set(v) { Dl.ready = v }
-    private val subText = k.text("", k.base, k.text, k.bold).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.3f) }
-    private val subNote = k.text("", k.base - 1.5f, k.muted).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.3f) }
 
     init {
         view.addView(body)
@@ -216,20 +179,8 @@ class About(private val act: Activity, private val k: Kit) {
             "حافظه" to "… از ${app.vitranslator.phone.run.Storage.budgetMb(act)} مگابایت (جدا از خود برنامه)",
         )
 
-        body.addView(k.h3("اشتراک").apply { gravity = Gravity.CENTER })
-        body.addView(k.card(14, subText, subNote, TextView(act).apply {
-            text = "خرید اشتراک (به‌زودی)"
-            textSize = 15f
-            setTextColor(k.muted)
-            gravity = Gravity.CENTER
-            background = k.round(k.panel, 14, k.line, 1)
-            setPadding(k.dp(16), k.dp(12), k.dp(16), k.dp(12))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) }
-            setOnClickListener {
-                android.widget.Toast.makeText(act, "خرید اشتراک به‌زودی از داخل برنامه ممکن می‌شود.", android.widget.Toast.LENGTH_LONG).show()
-            }
-        }), LinearLayout.LayoutParams(-1, -2))
-        sub()
+        // 0.6.30/0.6.31 (owner 2026-12-22): the subscription (card to card) in its own part
+        subCol.addView(SubShop.view(act, k), LinearLayout.LayoutParams(-1, -2))
 
         body.addView(k.h3("به‌روزرسانی").apply { gravity = Gravity.CENTER })
         body.addView(status, LinearLayout.LayoutParams(-1, -2))
@@ -363,6 +314,42 @@ class About(private val act: Activity, private val k: Kit) {
                 text = label()
             }
         })
+        // 0.6.37 (owner 2026-12-22): «سرور»: by itself, Iran or Turkey (the test app only for now)
+        if (BuildConfig.TEST_APP) moreCol.addView(TextView(act).apply {
+            val g = app.vitranslator.phone.Gtr
+            fun label() = "سرور: " + (g.CHOICES.firstOrNull { it.first == g.choice }?.second ?: "") + " · الان " + g.nowText() + " ›"
+            text = label()
+            textSize = 14f
+            setTextColor(k.text)
+            gravity = Gravity.CENTER
+            background = k.round(k.panel, 14, k.line, 1)
+            setPadding(k.dp(16), k.dp(10), k.dp(16), k.dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
+            addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) { text = label() }
+                override fun onViewDetachedFromWindow(v: View) {}
+            })
+            setOnClickListener {
+                val btn = this
+                android.app.AlertDialog.Builder(act)
+                    .setTitle("سرور ترجمه")
+                    .setSingleChoiceItems(g.CHOICES.map { it.second }.toTypedArray(), g.CHOICES.indexOfFirst { it.first == g.choice }) { d, i ->
+                        d.dismiss()
+                        val c = g.CHOICES[i].first
+                        act.getSharedPreferences("gamefa", 0).edit().putString("server", c).apply()
+                        btn.text = "سرور: " + g.CHOICES[i].second + " · در حال بررسی…"
+                        g.choose(c) {
+                            act.runOnUiThread {
+                                btn.text = label()
+                                if (c == "tr" && g.url != g.TURKEY || c == "ir" && g.url == g.TURKEY)
+                                    android.widget.Toast.makeText(act, "این سرور الان جواب نمی‌دهد؛ تا برگشتنش سرور دیگر استفاده می‌شود.", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                    .setNegativeButton("بستن", null)
+                    .show()
+            }
+        })
         // 0.5.3 (owner 2026-12-05): how much the app may keep (site pages, dub voices), 100 MB to 1 GB
         moreCol.addView(TextView(act).apply {
             fun label() = "اندازهٔ حافظهٔ موقت: " + mbText(app.vitranslator.phone.run.Storage.budgetMb(act)) + " ›"
@@ -467,29 +454,6 @@ class About(private val act: Activity, private val k: Kit) {
             }
         })
         check()
-    }
-
-    /** The subscription as msg/me last said it (Shell keeps it in prefs). */
-    fun sub() {
-        val p = act.getSharedPreferences("gamefa", Activity.MODE_PRIVATE)
-        val active = p.getBoolean("sub_active", true)
-        val free = p.getBoolean("sub_free", true)
-        val until = p.getLong("sub_until", 0)
-        when {
-            free -> {
-                subText.text = "ترجمه فعلاً برای همه رایگان است 🎉"
-                subNote.text = "بخش زیرنویس بعداً برای مشترک‌ها خواهد بود. تا آن موقع بدون اشتراک از همهٔ امکانات استفاده کنید."
-            }
-            active -> {
-                val d = android.icu.text.SimpleDateFormat("d MMMM yyyy", android.icu.util.ULocale("fa_IR@calendar=persian")).format(java.util.Date(until * 1000))
-                subText.text = "اشتراک شما فعال است ✓"
-                subNote.text = "تا $d (${(until - System.currentTimeMillis() / 1000) / 86400 + 1} روز دیگر)"
-            }
-            else -> {
-                subText.text = "اشتراک ندارید"
-                subNote.text = "برای استفاده از بخش زیرنویس اشتراک لازم است. بقیهٔ برنامه (منو، سایت، پیام‌ها) رایگان است."
-            }
-        }
     }
 
     private fun card(vararg rows: Pair<String, String>) {

@@ -55,7 +55,7 @@ class ProfilePanel(h: Host) : Panel(h) {
         add(k.muted(T("A profile holds a game's read areas, how its translations look, and the game's own pages it translates. Built-in profiles can't be changed: make a copy to adjust one.")))
         // gamefa (owner 2026-11-21): GTA VI only for now
         // (owner 2026-12-21: the test app has the test games too — RDR2)
-        fun gta(o: org.json.JSONObject) = o.optString("game").ifEmpty { "gta6" }.let { it == "gta6" || (BuildConfig.TEST_APP && it == "rdr2") }
+        fun gta(o: org.json.JSONObject) = o.optString("game").ifEmpty { "gta6" }.let { it == "gta6" || (BuildConfig.TEST_APP && it in setOf("rdr2", "gowr", "re9")) }
         if (TranslatorPanel.SIMPLE && cfg.activeProfile()?.let { gta(it) } != true) {
             cfg.builtins().firstOrNull { gta(it) }?.let { cfg.useProfile(it.optString("id")) }
         }

@@ -11,7 +11,7 @@ import android.widget.TextView
  */
 class GuidePanel(h: Host) : Panel(h) {
     private companion object {
-        val APP_PARTS = setOf("about", "support", "poll", "more")
+        val APP_PARTS = setOf("about", "support", "news", "more", "sub")
     }
 
     /** section title -> its heading, for opening the guide at one section (the «؟» popups) */
@@ -29,11 +29,13 @@ class GuidePanel(h: Host) : Panel(h) {
     // its history, the rest)"): two groups over three tabs each
     // (owner 2026-12-06, F137: «درباره برنامه» on the right, first; «راهنما» on the left)
     val parts = linkedMapOf(
-        "about" to "اطلاعات", "support" to "پشتیبانی", "poll" to "نظرسنجی", "more" to "سایر",
+        "about" to "اطلاعات", "support" to "پشتیبانی", "news" to "اخبار", "more" to "سایر",
         "ps5" to "PS5", "xbox" to "Xbox", "tv" to "TV", "faq" to "سؤال‌ها",
-    )
-    private val groups = linkedMapOf("app" to "درباره برنامه", "help" to "راهنما")
-    private fun groupOf(id: String) = if (id in APP_PARTS) "app" else "help"
+    ).apply { put("sub", "اشتراک") }
+    // 0.6.31 (owner 2026-12-22: "the support tab in three parts: about, the subscription, the guide"): «اشتراک» a group of its own, with one part and so no second row
+    private val groups = linkedMapOf("app" to "درباره", "sub" to "اشتراک", "help" to "راهنما")
+    private fun groupOf(id: String) = if (id == "sub") "sub" else if (id in APP_PARTS) "app" else "help"
+    private var subRow: View? = null
     private val groupTabs = HashMap<String, TextView>()
     /** each part's own column (shown or not), and where its sections go */
     private val outer = HashMap<String, LinearLayout>()
@@ -49,8 +51,10 @@ class GuidePanel(h: Host) : Panel(h) {
     /** «پشتیبانی» (the message and its answers) and «سایر موارد» (memory, exit, log-out, licences), from About */
     var supportView: View? = null
     var moreView: View? = null
-    /** 0.5.18: «نظرسنجی» (About's poll) and what to do when a part is shown (the poll asks the server then) */
-    var pollView: View? = null
+    /** 0.6.36: «اخبار» (About's news) and what to do when a part is shown (the news is asked of the server then) */
+    var newsView: View? = null
+    /** 0.6.31: «اشتراک» (the test app only) */
+    var subView: View? = null
     var onShow: ((String) -> Unit)? = null
 
     /** The two groups and the three tabs of the group shown, over the guide (outside its scroll); [picked] after one is pressed. */
@@ -68,7 +72,7 @@ class GuidePanel(h: Host) : Panel(h) {
                 gravity = Gravity.CENTER
                 setPadding(k.dp(6), k.dp(10), k.dp(6), k.dp(10))
                 setOnClickListener {
-                    if (groupOf(shown) != g) show(if (g == "app") lastApp else lastHelp)
+                    if (groupOf(shown) != g) show(when (g) { "app" -> lastApp; "sub" -> "sub"; else -> lastHelp })
                     picked()
                 }
             }
@@ -90,6 +94,7 @@ class GuidePanel(h: Host) : Panel(h) {
             sub.addView(t, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = k.dp(3); marginEnd = k.dp(3) })
         }
         addView(sub, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(6) })
+        subRow = sub
         paint()
     }
 
@@ -104,6 +109,7 @@ class GuidePanel(h: Host) : Panel(h) {
             t.setTextColor(if (on) android.graphics.Color.WHITE else k.text)
             t.background = if (on) k.round(Shell.RED, 12) else k.round(k.panel, 12, k.line)
         }
+        subRow?.visibility = if (g == "sub") View.GONE else View.VISIBLE
         for ((id, t) in tabs) {
             val on = id == shown
             t.visibility = if (groupOf(id) == g) View.VISIBLE else View.GONE
@@ -115,7 +121,7 @@ class GuidePanel(h: Host) : Panel(h) {
     /** Show one part of the guide. */
     fun show(id: String) {
         shown = if (id in parts) id else "about"
-        if (groupOf(shown) == "app") lastApp = shown else lastHelp = shown
+        when (groupOf(shown)) { "app" -> lastApp = shown; "help" -> lastHelp = shown }
         onShow?.invoke(shown)
         for ((p, b) in outer) b.visibility = if (p == shown) View.VISIBLE else View.GONE
         paint()
@@ -153,7 +159,7 @@ class GuidePanel(h: Host) : Panel(h) {
             view.addView(b, LinearLayout.LayoutParams(-1, -2))
         }
         // «درباره برنامه»: About's three parts (their own margins), then this guide's sections for that part
-        for ((id, v) in listOf("about" to aboutView, "support" to supportView, "poll" to pollView, "more" to moreView)) {
+        for ((id, v) in listOf("about" to aboutView, "support" to supportView, "news" to newsView, "more" to moreView, "sub" to subView)) {
             v?.let { a ->
                 (a.parent as? android.view.ViewGroup)?.removeView(a)
                 boxes[id]?.addView(a, LinearLayout.LayoutParams(-1, -2))
@@ -451,7 +457,7 @@ class GuidePanel(h: Host) : Panel(h) {
             "گوشی تصویر بازی را با ریموت پلی PS5 می‌خواند و آن را ترجمه می‌کند.",
             "گوشی تصویر را به شما نشان نمی‌دهد؛ فقط متن فارسی را برای برنامه‌ای روی تلویزیون ارسال می‌کند.",
             "آن برنامه هم زیرنویس فارسی را دقیقا روی تصویر بازی و همان جایی که زیرنویس خود بازی هست نمایش می‌دهد.",
-            "تلویزیون‌هایی که پشتیبانی می‌شوند: تلویزیونی که خودش Android TV یا Google TV باشد (مثل TCL، سونی، شیائومی، فیلیپس، هایسنس جدید) ؛ سامسونگ (Tizen) به‌زودی، بعد از تأیید فروشگاه سامسونگ.",
+            "تلویزیون‌هایی که پشتیبانی می‌شوند: تلویزیونی که خودش Android TV یا Google TV باشد (مثل TCL، سونی، شیائومی، فیلیپس، هایسنس جدید) ؛ سامسونگ (Tizen، مدل‌های ۲۰۱۸ به بعد) با نصب دستی از روی گوشی یا کامپیوتر (سؤال «سامسونگ» در سؤال‌های متداول).",
             "ال‌جی (webOS ۳ به بعد، مدل‌های ۲۰۱۶ به بعد؛ webOS ۳ و ۴ فقط با گوشی، نه ویندوز): با برنامهٔ جدای گیمفا برای ال‌جی (سؤال «تلویزیون ال‌جی» در سؤال‌های متداول).",
             "دستگاه‌هایی که پشتیبانی نمی‌شوند: ال‌جی‌های قبل از ۲۰۱۶ (webOS ۱ و ۲)، سامسونگ‌های قدیمی (مثل UA40E…) و اندروید باکس (دستگاه جدا).",
             "برای دستگاه‌هایی که پشتیبانی نمی‌شوند، روی گوشی گزینه «فقط زیرنویس فارسی (تمام‌صفحه)» را بزنید و گوشی را کنار تلویزیون بگذارید.",
@@ -514,7 +520,7 @@ class GuidePanel(h: Host) : Panel(h) {
             "اگر باز هم CE-110032-7 آمد: اگر آیدی حساب دوم را تازگی عوض کرده‌اید، سونی می‌گوید از همهٔ دستگاه‌های دیگر (PS4، اپ PlayStation و…) با آن حساب خارج شوید و کمی بعد دوباره امتحان کنید.",
             "ترجمه نمی‌آید: زیرنویس بازی روشن باشد. اگر جای زیرنویس روی صفحه فرق دارد، در زبانهٔ «ناحیه‌های خواندن» جای خواندن را درست کنید.",
             "ترجمه دیر می‌آید: جملهٔ تازه یکی دو ثانیه طول می‌کشد؛ دفعهٔ بعد فوری است. اینترنت گوشی را هم بررسی کنید.",
-            "برنامه گفت «ورود شما دیگر معتبر نیست»: دوباره با حساب گیمفا وارد شوید (حداکثر ۵ گوشی برای هر حساب).",
+            "برنامه گفت «ورود شما دیگر معتبر نیست»: دوباره با حساب گیمفا وارد شوید (هر حساب روی یک موبایل و یک کامپیوتر می‌ماند؛ ورود با گوشی تازه، گوشی قبلی را خارج می‌کند).",
         )
         part("xbox")
         dub()
@@ -720,7 +726,7 @@ class GuidePanel(h: Host) : Panel(h) {
             "تلویزیون در «اتصال یک تلویزیون» پیدا نمی‌شود: آدرس و کد ۶ رقمی‌ای را که روی تلویزیون نوشته شده دستی بزنید.",
             "پیام «موتور وب قدیمی» روی تلویزیون: از یک تلاش قبلی مانده است؛ گوشی خودش برای تلویزیون‌های قدیمی صفحهٔ مخصوص می‌فرستد. وقتی ترجمه یک بار روی تلویزیون بیاید، این پیام می‌رود.",
             "«مشکل در تجزیهٔ بسته» هنگام نصب روی تلویزیون: برنامهٔ تلویزیون اندروید ۶ به بالا می‌خواهد. روی تلویزیون‌های قدیمی‌تر زیرنویس را روی گوشی ببینید.",
-            "سامسونگ (Tizen): برنامهٔ گیمفا برای سامسونگ در حال بررسی فروشگاه سامسونگ است و هنوز دانلود نمی‌شود؛ تا آن موقع زیرنویس روی گوشی.",
+            "سامسونگ (Tizen، مدل‌های ۲۰۱۸ به بعد): هنوز در فروشگاه سامسونگ نیست، ولی از روی همین گوشی نصب می‌شود، بدون کامپیوتر: app.gamefa.net › برنامهٔ تلویزیون › سامسونگ › «نصب با گوشی» (با برنامهٔ کمکی رایگان Apps2Samsung، حدود ۱۰ دقیقه).",
             "ال‌جی: برنامهٔ جدای «Gamefa LG» از app.gamefa.com (بخش تلویزیون ال‌جی، با راهنمای نصب).",
         )
         part("more")
@@ -734,7 +740,7 @@ class GuidePanel(h: Host) : Panel(h) {
             "پیام‌ها: پیام‌های خصوصی حساب گیمفای شما. می‌توانید بخوانید، جواب بدهید و با «+ پیام جدید» به دوستانتان پیام بدهید. عدد قرمز روی دکمه یعنی پیام خوانده‌نشده دارید.",
             "زیرنویس: ترجمه و دوبله. «راه‌اندازی» برای وصل کردن کنسول (یک بار)، «بازی» برای «شروع ترجمه» و «منبع ترجمه»، و «ظاهر زیرنویس» برای اندازه، فونت و رنگ.",
             "پشتیبانی: همین صفحه، با دو زبانه: «راهنما» (PS5، Xbox، TV و «سؤال‌ها»: سؤال‌های متداول) و «درباره برنامه».",
-            "درباره برنامه: «اطلاعات» (نسخه، اشتراک، به‌روزرسانی و تغییرات نسخه‌ها)، «پشتیبانی» (پیام به پشتیبانی، با عکس یا ویدیوی مشکل، و تاریخچهٔ جواب‌ها)، «نظرسنجی» (رأی به بازی بعدی ترجمه) و «سایر» (حافظه، خروج، مجوزها و همین توضیح‌ها).",
+            "درباره برنامه: «اطلاعات» (نسخه، اشتراک، به‌روزرسانی و تغییرات نسخه‌ها)، «پشتیبانی» (پیام به پشتیبانی، با عکس یا ویدیوی مشکل، و تاریخچهٔ جواب‌ها)، «اخبار» (بازی‌ها و خبرهای تازهٔ گیمفا) و «سایر» (حافظه، خروج، مجوزها و همین توضیح‌ها).",
         )
         section(
             "به‌روزرسانی برنامه",

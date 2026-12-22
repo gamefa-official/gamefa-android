@@ -170,6 +170,13 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
     }
 
     fun show(id: String) {
+        // 0.6.31: «پشتیبانی» › «اشتراک» (from the message that a subscription is needed)
+        if (id == "sub") {
+            show("guide")
+            guidePanel?.show("sub")
+            guide?.post { guide?.scrollTo(0, 0) }
+            return
+        }
         // «درباره» is the top of the «راهنما» tab now
         if (id == "about") {
             show("guide")
@@ -241,8 +248,12 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                     g.aboutView = a.content()
                     g.supportView = a.supportCol
                     g.moreView = a.moreCol
-                    g.pollView = a.pollCol
-                    g.onShow = { id -> if (id == "poll") a.loadPoll() }
+                    g.newsView = a.newsCol
+                    g.subView = a.subCol
+                    g.onShow = { id ->
+                        if (id == "news") a.loadNews()
+                        if (id == "sub") SubShop.load(act)
+                    }
                     g.refresh()
                     val sv = ScrollView(act).apply {
                         setBackgroundColor(k.bg)
@@ -442,7 +453,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         list.addView(k.row(
             pic,
             k.grow(k.column(
-                k.text(name.ifEmpty { "حساب گیمفا" }, k.base + 2f, k.text, k.bold),
+                k.text(k.person(name.ifEmpty { "حساب گیمفا" }, prefs.getBoolean("gold", false), k.base + 2f), k.base + 2f, k.text, k.bold),
                 k.muted("حساب کاربری شما در گیمفا", small = true),
             )),
             gap = 12,
@@ -526,11 +537,8 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                 prefs.edit().putString("profile", url).apply()
             }
             setUnread(j.optInt("unread"))
-            j.optJSONObject("sub")?.let { s ->
-                prefs.edit().putBoolean("sub_active", s.optBoolean("active", true)).putBoolean("sub_free", s.optBoolean("free"))
-                    .putLong("sub_until", s.optLong("until")).apply()
-                about?.sub()
-            }
+            prefs.edit().putBoolean("gold", j.optBoolean("gold")).apply()
+            app.vitranslator.phone.run.Sub.fresh(act)
         }
     }
 
@@ -1158,7 +1166,7 @@ class Messages(private val act: Activity, private val k: Kit, private val logged
                     layoutDirection = View.LAYOUT_DIRECTION_RTL
                     setPadding(dp(4), dp(8), dp(4), dp(8))
                     addView(circle(p.optString("avatar"), 40))
-                    addView(k.text(p.optString("name"), k.base, k.text, k.bold).apply { setPadding(dp(10), 0, dp(10), 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(k.text(k.person(p), k.base, k.text, k.bold).apply { setPadding(dp(10), 0, dp(10), 0) }, LinearLayout.LayoutParams(0, -2, 1f))
                     addView(k.button("رفع مسدودی") { setBlock(p.optInt("id"), p.optString("name"), false) { blocked() } })
                 }, LinearLayout.LayoutParams(-1, -2))
             }
@@ -1232,7 +1240,7 @@ class Messages(private val act: Activity, private val k: Kit, private val logged
                     background = k.round(k.panel, 14)
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
                     addView(circle(f.optString("avatar"), 40))
-                    addView(k.text(f.optString("name"), k.base, k.text, k.bold).apply { setPadding(dp(12), 0, dp(12), 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(k.text(k.person(f), k.base, k.text, k.bold).apply { setPadding(dp(12), 0, dp(12), 0) }, LinearLayout.LayoutParams(0, -2, 1f))
                     setOnClickListener { compose(f.optInt("id"), f.optString("name")) }
                 }
                 rows += f.optString("name").lowercase() to r
@@ -1291,7 +1299,7 @@ class Messages(private val act: Activity, private val k: Kit, private val logged
             setPadding(dp(12), 0, dp(12), 0)
             addView(LinearLayout(act).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(k.text(names.ifEmpty { "گفتگو" }, k.base, k.text, if (unread > 0) k.heavy else k.bold).apply { maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(k.text(k.person(names.ifEmpty { "گفتگو" }, with.length() == 1 && t.optInt("others") == 0 && with.getJSONObject(0).optBoolean("gold")), k.base, k.text, if (unread > 0) k.heavy else k.bold).apply { maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(k.text(when_(t.optLong("date")), k.base - 3f, k.muted))
             })
             addView(k.text(t.optString("excerpt"), k.base - 1.5f, if (unread > 0) k.text else k.muted).apply { maxLines = 2 })
@@ -1424,7 +1432,7 @@ class Messages(private val act: Activity, private val k: Kit, private val logged
             orientation = LinearLayout.VERTICAL
             background = k.round(if (mine) Shell.RED else k.panel, 16)
             setPadding(dp(12), dp(8), dp(12), dp(8))
-            if (group && !mine) addView(k.text(people[m.optInt("sender")]?.optString("name") ?: "", k.base - 2.5f, Shell.RED, k.bold))
+            if (group && !mine) addView(k.text(k.person(people[m.optInt("sender")], k.base - 2.5f), k.base - 2.5f, Shell.RED, k.bold))
             addView(k.text(m.optString("text"), k.base, if (mine) Color.WHITE else k.text).apply { setTextIsSelectable(true) })
             addView(k.text(when_(m.optLong("date")), k.base - 4f, if (mine) Color.argb(200, 255, 255, 255) else k.muted).apply { gravity = Gravity.END })
         }

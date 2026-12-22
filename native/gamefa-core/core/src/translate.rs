@@ -54,6 +54,37 @@ fn file_sha256(path: &Path) -> Result<String> {
     Ok(format!("{:x}", h.finalize()))
 }
 
+/// Gamefa 0.6.31 (owner 2026-12-22: "less delay for the players"; measured on 173 phones: ~610 ms from a line's first reading
+/// to its Persian, of which gtr ~14 ms and most the second reading, there only to be sure of the first): the phone's own packs
+/// (the app's server on 127.0.0.1) have these lines letter for letter, so the reading is right and needn't be read again.
+/// Never leaves the phone; no answer in time is a no, and the line settles as before.
+pub fn pack_knows(cfg: &Config, lines: &[String]) -> bool {
+    use std::sync::LazyLock;
+    static HTTP: LazyLock<Option<reqwest::blocking::Client>> =
+        LazyLock::new(|| reqwest::blocking::Client::builder().timeout(Duration::from_millis(80)).no_proxy().build().ok());
+    let url = cfg.libre_url.trim_end_matches('/');
+    // (a scrap — "Get", "Yeah" — can be the start of a line still coming up)
+    let long = |l: &String| l.chars().filter(|c| c.is_alphanumeric()).count() >= 8;
+    if cfg.engine != "libre" || !url.starts_with("http://127.0.0.1:") || cfg.game() != "gta6" || lines.is_empty() || !lines.iter().all(long) {
+        return false;
+    }
+    let Some(http) = HTTP.as_ref() else { return false };
+    let known = http
+        .post(format!("{url}/translate"))
+        .json(&json!({ "q": lines, "local": true, "api_key": cfg.libre_key }))
+        .send()
+        .ok()
+        .and_then(|r| r.text().ok())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|v| v["known"] == true);
+    if known {
+        FIRST_SIGHT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    known
+}
+/// Lines shown from their first reading since the start (in the support report's "Core perf")
+pub static FIRST_SIGHT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[cfg(feature = "offline")]
 /// Download one model file at the pinned commit into `path` (through `path.part`, which a cut-off
 /// download goes on from next time), checking its SHA-256 when it has one.
@@ -257,6 +288,17 @@ fn english_leak(line: &str, out: &str, native: &str) -> bool {
     };
     let have: std::collections::HashSet<String> = words(line).into_iter().collect();
     words(out).iter().filter(|w| !have.contains(*w)).count() >= 2
+}
+
+/// (Gamefa, F206) True when a sentence's "translation" into a language not written in Latin letters is the English itself,
+/// without one letter of the language: four words or more, most of them in small letters (a name — "Sundown Private
+/// Airfield", "Pawn & Gun" — may stay as it is).
+pub fn echoed(line: &str, out: &str, native: &str) -> bool {
+    if native.chars().any(|c| c.is_ascii_alphabetic()) || out.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) {
+        return false;
+    }
+    let small = |t: &str| t.split_whitespace().filter(|w| w.chars().find(|c| c.is_alphabetic()).is_some_and(|c| c.is_lowercase())).count();
+    line.split_whitespace().count() >= 4 && out.split_whitespace().count() >= 3 && small(out) >= 2
 }
 
 /// True when a translation has far more letters than the line (3× and 12 more): made up, not translated.
@@ -1598,6 +1640,12 @@ mod openai_tests {
         assert!(!super::english_leak("Go to TSS", "اذهب إلى TSS office", "العربية"));
         // a language written in Latin letters: English words are its own
         assert!(!super::english_leak("Go home", "Ga naar huis", "Nederlands"));
+        // (F206) a sentence given back in English isn't shown; a name, or Persian with a name in it, is
+        assert!(super::echoed("Sundown? Left my Dodo there", "Sundown? Left my Dodo there", "فارسی"));
+        assert!(super::echoed("brother. Keep flying. Stay high.", "brother. Keep flying. Stay high.", "فارسی"));
+        assert!(!super::echoed("Sundown Private Airfield Tour", "Sundown Private Airfield Tour", "فارسی"));
+        assert!(!super::echoed("Left my Dodo there for you", "Dodo رو اونجا برات گذاشتم", "فارسی"));
+        assert!(!super::echoed("Left my Dodo there for you", "Left my Dodo there for you", "English"));
     }
 
     #[test]
@@ -1667,5 +1715,41 @@ mod device_tests {
         assert_eq!(text, "ترجمة 8 ترجمة 7");
         let cfg = Config { engine: "memory".into(), target_lang: "ar".into(), ..Config::default() };
         assert!(tr.translate(&cfg, "Something new.", &[], &[], &|_| {}).is_err());
+    }
+}
+
+#[cfg(test)]
+mod pack_knows_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    fn server(answer: &'static str, after: u64) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let _ = s.read(&mut [0u8; 4096]);
+                std::thread::sleep(Duration::from_millis(after));
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+            }
+        });
+        at
+    }
+
+    #[test]
+    fn only_the_phones_own_pack_and_only_in_time() {
+        let cfg = |url: String| Config { engine: "libre".into(), libre_url: url, ..Config::default() };
+        let line = ["Lucia: Get in the car.".to_string()];
+        assert!(pack_knows(&cfg(server(r#"{"known":true}"#, 0)), &line));
+        assert!(!pack_knows(&cfg(server(r#"{"known":false}"#, 0)), &line));
+        assert!(!pack_knows(&cfg(server(r#"{"translatedText":["x"]}"#, 0)), &line), "an older app");
+        let yes = server(r#"{"known":true}"#, 0);
+        assert!(!pack_knows(&cfg(yes.clone()), &["Get".to_string()]), "a scrap");
+        assert!(!pack_knows(&cfg(yes), &[]));
+        let t = Instant::now();
+        assert!(!pack_knows(&cfg(server(r#"{"known":true}"#, 600)), &line), "too late");
+        assert!(t.elapsed() < Duration::from_millis(300));
+        assert!(!pack_knows(&cfg("https://app.gamefa.com".into()), &line), "never over the internet");
     }
 }

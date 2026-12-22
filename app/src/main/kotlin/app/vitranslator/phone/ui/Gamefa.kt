@@ -33,7 +33,11 @@ object Gamefa {
     fun save(ctx: Context, token: String, name: String) {
         p(ctx).edit().putString("token", token).putString("name", name).apply()
         applyKey(token)
+        // (another member's subscription is not this one's)
+        app.vitranslator.phone.run.Sub.forget(ctx)
+        SubShop.forget()
         Thread {
+            app.vitranslator.phone.run.Sub.ask(ctx.applicationContext)
             try {
                 app.vitranslator.phone.run.Offline.sync(ctx.applicationContext)
             } catch (e: Exception) {
@@ -57,7 +61,8 @@ object Gamefa {
     /** Forget the key here and on the site (best effort), then back to the login screen. */
     fun logout(act: Activity) {
         val t = token(act)
-        p(act).edit().remove("token").remove("name").remove("profile").apply()
+        p(act).edit().remove("token").remove("name").remove("profile").remove("gold").apply()
+        app.vitranslator.phone.run.Sub.forget(act)
         applyKey("")
         try {
             android.webkit.CookieManager.getInstance().removeAllCookies(null)
@@ -106,7 +111,7 @@ object Gamefa {
             if (code == 403) act.runOnUiThread {
                 p(act).edit().remove("token").remove("name").apply()
                 applyKey("")
-                android.widget.Toast.makeText(act, "ورود شما دیگر معتبر نیست؛ دوباره وارد شوید.", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(act, "ورود شما دیگر معتبر نیست؛ دوباره وارد شوید. (هر حساب: یک موبایل و یک کامپیوتر)", android.widget.Toast.LENGTH_LONG).show()
                 toLogin(act)
             }
         }.start()

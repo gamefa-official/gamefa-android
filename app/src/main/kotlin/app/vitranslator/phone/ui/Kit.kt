@@ -159,6 +159,25 @@ class Kit(val ctx: Context, val dark: Boolean) {
     /** a section title (h3) */
     fun h3(s: String) = text(s, base + 2f, text, bold).apply { setPadding(0, dp(18), 0, dp(6)) }
 
+    /** a member's name, with the golden tick right after it when they have a subscription (owner 2026-12-22; the site says so) */
+    fun person(name: String, gold: Boolean, size: Float = base): CharSequence {
+        if (!gold || name.isEmpty()) return name
+        val px = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, size, ctx.resources.displayMetrics).toInt()
+        val d = ctx.getDrawable(app.vitranslator.phone.R.drawable.ic_gold) ?: return name
+        d.setBounds(0, 0, px, px)
+        // (the mark between keeps the tick after the name whatever the name's direction)
+        return android.text.SpannableStringBuilder(name).append(if (T.rtl) "\u200F " else "\u200E ").append("✓", object : android.text.style.ImageSpan(d, ALIGN_BASELINE) {
+            override fun draw(c: android.graphics.Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, p: android.graphics.Paint) {
+                c.save()
+                c.translate(x, y - px * 0.86f)
+                drawable.draw(c)
+                c.restore()
+            }
+        }, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+    fun person(p: org.json.JSONObject?, size: Float = base) = person(p?.optString("name") ?: "", p?.optBoolean("gold") == true, size)
+
     fun muted(s: CharSequence, small: Boolean = false) = text(s, if (small) base - 1f else base - 0.5f, muted)
 
     /** the desktop's small uppercase label (glance cards, sub-headings) */

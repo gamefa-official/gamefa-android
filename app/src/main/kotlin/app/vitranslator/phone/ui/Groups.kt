@@ -356,7 +356,7 @@ class Groups(private val act: Activity, private val k: Kit, private val loggedOu
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(pic(by.optString("avatar"), size))
-            addView(k.text(by.optString("name"), k.base - 1f, k.text, k.bold).apply { setPadding(dp(10), 0, dp(10), 0); maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(k.text(k.person(by, k.base - 1f), k.base - 1f, k.text, k.bold).apply { setPadding(dp(10), 0, dp(10), 0); maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(k.text(when_(p.optLong("date")), k.base - 3.5f, k.muted))
         }
     }

@@ -179,7 +179,7 @@ pub fn plain_name(en: &str) -> Option<(String, &str)> {
 /// One of the game's people (as KNOWN lists them, or the list of the game's speakers).
 pub fn is_known(name: &str) -> bool {
     let low = key(name);
-    known_ar(&low).is_some() || listed_ar(&low).is_some()
+    known_ar(&low).is_some() || listed_ar(&low).is_some() || NAMES_FA.contains_key(&low)
 }
 
 /// The game's speakers as an Arabic subtitle names them, reviewed: speaker_names_ar.tsv (English,
@@ -194,6 +194,27 @@ static NAMES_AR: std::sync::LazyLock<std::collections::HashMap<String, &'static 
         .filter(|(en, ar)| !en.is_empty() && !ar.is_empty())
         .collect()
 });
+
+/// Gamefa (owner 2026-12-17, F175/F176: "Conductor" as «سرمهندس», "Local" as «محلیه», the translator's word for the name
+/// alone): the same in Persian, speaker_names_fa.tsv, with a few roles the Arabic list has elsewhere.
+static NAMES_FA: std::sync::LazyLock<std::collections::HashMap<String, &'static str>> = std::sync::LazyLock::new(|| {
+    include_str!("speaker_names_fa.tsv")
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(en, fa)| (key(en.trim()), fa.trim()))
+        .filter(|(en, fa)| !en.is_empty() && !fa.is_empty())
+        .collect()
+});
+
+/// A speaker of the game as Persian subtitles name them, "Guard 2" with its number; None: not in the list.
+pub fn listed_fa(name: &str) -> Option<String> {
+    let low = key(name.trim());
+    if let Some(fa) = NAMES_FA.get(&low) {
+        return Some(fa.to_string());
+    }
+    let (role, n) = low.rsplit_once(' ').filter(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))?;
+    Some(format!("{} {n}", NAMES_FA.get(role)?))
+}
 
 /// A speaker of the game in Arabic, from the list (`low`: the name in lower case).
 fn listed_ar(low: &str) -> Option<&'static str> {
@@ -442,9 +463,34 @@ pub fn name_in(lang: &str, name: &str, reviewed: Option<String>) -> String {
         if let Some((_, fa)) = GAMEFA_NAMES_FA.iter().find(|(en, _)| *en == low) {
             return fa.to_string();
         }
-        return name_in_core(lang, name, reviewed).replace('ي', "ی").replace('ى', "ی").replace('ك', "ک");
+        if let Some(fa) = listed_fa(name) {
+            return fa;
+        }
+        return fa_letters(&name_in_core(lang, name, reviewed));
     }
     name_in_core(lang, name, reviewed)
+}
+
+fn fa_letters(s: &str) -> String {
+    s.replace(['ي', 'ى'], "ی").replace('ك', "ک")
+}
+
+/// The names of the test games (config::TEST_GAMES) as Iranian players write them; the server's prompt has the same.
+const TEST_GAMES_NAMES_FA: [(&str, &str); 44] = [
+    ("grace", "گریس"), ("ashcroft", "اشکرافت"), ("leon", "لئون"), ("kennedy", "کندی"), ("victor", "ویکتور"), ("gideon", "گیدئون"),
+    ("alyssa", "آلیسا"), ("nathan", "نیتن"), ("dempsey", "دمپسی"), ("kratos", "کریتوس"), ("atreus", "آترئوس"), ("loki", "لوکی"),
+    ("freya", "فریا"), ("freyr", "فریر"), ("mimir", "میمیر"), ("brok", "براک"), ("sindri", "سیندری"), ("odin", "اودین"),
+    ("thor", "ثور"), ("thrud", "ثرود"), ("sif", "سیف"), ("heimdall", "هایمدال"), ("tyr", "تیر"), ("angrboda", "آنگربودا"),
+    ("faye", "فی"), ("arthur", "آرتور"), ("morgan", "مورگان"), ("dutch", "داچ"), ("john", "جان"), ("marston", "مارستون"),
+    ("hosea", "هوزیا"), ("sadie", "سیدی"), ("micah", "مایکا"), ("charles", "چارلز"), ("javier", "خاویر"), ("bill", "بیل"),
+    ("lenny", "لنی"), ("abigail", "ابیگیل"), ("jack", "جک"), ("uncle", "عمو"), ("strauss", "اشتراوس"), ("pearson", "پیرسون"),
+    ("sean", "شان"), ("karen", "کارن"),
+];
+
+/// A word of a name in Persian letters: the known ones as they are written, any other by its sound.
+fn word_fa(word: &str) -> String {
+    let known = GAMEFA_NAMES_FA.iter().chain(TEST_GAMES_NAMES_FA.iter()).find(|(en, _)| *en == word).map(|(_, fa)| fa.to_string());
+    known.or_else(|| KNOWN.iter().find(|(en, _)| *en == word).map(|(_, ar)| fa_letters(ar))).unwrap_or_else(|| word.split('-').map(transliterate_fa).collect::<Vec<_>>().join("-"))
 }
 
 fn name_in_core(lang: &str, name: &str, reviewed: Option<String>) -> String {
@@ -475,6 +521,9 @@ fn name_in_core(lang: &str, name: &str, reviewed: Option<String>) -> String {
     if let Some(r) = reviewed.filter(|r| !r.is_empty() && r.split_whitespace().count() <= words + 1 && !r.contains(|c: char| matches!(c, '.' | '!' | '?' | '؟' | '،'))) {
         return r;
     }
+    if lang == "fa" {
+        return low.split(' ').filter(|w| !w.is_empty() && *w != "the").map(word_fa).collect::<Vec<_>>().join(" ");
+    }
     // each word on its own ("Officer Smith"); a word that is one of the known names is written as they are,
     // and an English "the" is left out (never "ذ")
     low.split(' ')
@@ -488,6 +537,85 @@ fn name_in_core(lang: &str, name: &str, reviewed: Option<String>) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Gamefa (owner 2026-12-22, playing Resident Evil: "it must write گریس, it was غریس"): English letters -> Persian ones, by
+/// sound. `transliterate` is Arabic's: no گ, پ, چ or و for v there ("Grace" with غ, "Pete" with ب), long vowels for short.
+pub fn transliterate_fa(word: &str) -> String {
+    let w: Vec<char> = word.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_lowercase()).collect();
+    let n = w.len();
+    let soft = |i: usize| i < n && matches!(w[i], 'e' | 'i' | 'y');
+    // the "magic e": the vowel before the last consonant says its own name ("Grace", "Mike", "Pete")
+    let magic = n >= 4 && w[n - 1] == 'e' && !is_vowel(w[n - 2]) && is_vowel(w[n - 3]) && !is_vowel(w[n - 4]);
+    let mut out = String::new();
+    let mut i = 0;
+    while i < n {
+        let (c, first, last) = (w[i], i == 0, i + 1 == n);
+        let next = if last { ' ' } else { w[i + 1] };
+        if !first && c == w[i - 1] && !is_vowel(c) {
+            i += 1;
+            continue;
+        }
+        let two = match (c, next) {
+            ('s', 'h') => "ش",
+            ('c', 'h') => "چ",
+            ('t', 'h') => "ت",
+            ('p', 'h') => "ف",
+            ('k', 'h') => "خ",
+            ('g', 'h') => "گ",
+            ('c', 'k') => "ک",
+            ('q', 'u') => "کو",
+            ('o', 'o') | ('o', 'u') => "و",
+            ('e', 'e') | ('e', 'a') | ('i', 'e') => if first { "ای" } else { "ی" },
+            ('e', 'y') if i + 2 == n => "ی",
+            ('a', 'i') | ('a', 'y') => if first { "ای" } else { "ی" },
+            _ => "",
+        };
+        if !two.is_empty() {
+            out.push_str(two);
+            i += 2;
+            continue;
+        }
+        if magic && i == n - 3 {
+            out.push_str(match c {
+                'i' | 'y' => "ای",
+                'a' | 'e' => "ی",
+                _ => "و",
+            });
+            i += 1;
+            continue;
+        }
+        out.push_str(match c {
+            'a' => if first { "آ" } else { "ا" },
+            // a short e between consonants is not written, nor a silent last one
+            'e' => if first { "ا" } else { "" },
+            'i' => if first { "ای" } else { "ی" },
+            'o' => if first { "او" } else { "و" },
+            'u' => if first { "ا" } else { "ا" },
+            'y' => "ی",
+            'b' => "ب",
+            'c' => if soft(i + 1) { "س" } else { "ک" },
+            'd' => "د",
+            'f' => "ف",
+            'g' => if soft(i + 1) && !first { "ج" } else { "گ" },
+            'h' => "ه",
+            'j' => "ج",
+            'k' | 'q' => "ک",
+            'l' => "ل",
+            'm' => "م",
+            'n' => "ن",
+            'p' => "پ",
+            'r' => "ر",
+            's' => "س",
+            't' => "ت",
+            'v' | 'w' => "و",
+            'x' => "کس",
+            'z' => "ز",
+            _ => "",
+        });
+        i += 1;
+    }
+    out.replace("یی", "ی")
 }
 
 fn is_vowel(c: char) -> bool {
@@ -823,6 +951,42 @@ const LANGUAGES: &[(&str, &str)] = &[
     (UNKNOWN_LANGUAGE, ""),
 ];
 
+/// The same in Persian.
+const LANGUAGES_FA: &[(&str, &str)] = &[
+    ("Spanish", "به اسپانیایی"),
+    ("Italian", "به ایتالیایی"),
+    ("French", "به فرانسوی"),
+    ("Portuguese", "به پرتغالی"),
+    ("Russian", "به روسی"),
+    ("Chinese", "به چینی"),
+    ("Mandarin", "به چینی"),
+    ("Cantonese", "به کانتونی"),
+    ("Japanese", "به ژاپنی"),
+    ("Korean", "به کره‌ای"),
+    ("German", "به آلمانی"),
+    ("Creole", "به کریول"),
+    ("Haitian Creole", "به کریول هائیتی"),
+    ("Arabic", "به عربی"),
+    ("Hindi", "به هندی"),
+    ("Vietnamese", "به ویتنامی"),
+    ("Tagalog", "به تاگالوگ"),
+    ("Polish", "به لهستانی"),
+    ("Greek", "به یونانی"),
+    ("Hebrew", "به عبری"),
+    ("Dutch", "به هلندی"),
+    ("Turkish", "به ترکی"),
+    ("Persian", "به فارسی"),
+    ("Farsi", "به فارسی"),
+    ("Ukrainian", "به اوکراینی"),
+    ("Armenian", "به ارمنی"),
+    ("Patois", "به پاتوا"),
+    ("Jamaican Patois", "به پاتوای جامائیکا"),
+    ("Swahili", "به سواحیلی"),
+    ("Filipino", "به فیلیپینی"),
+    ("Albanian", "به آلبانیایی"),
+    (UNKNOWN_LANGUAGE, ""),
+];
+
 /// The game's tag for a language nobody knows ("Unknown Language: …"): in Arabic only the speech
 /// is shown, no tag (as the reviewed lines do).
 pub const UNKNOWN_LANGUAGE: &str = "Unknown Language";
@@ -855,6 +1019,10 @@ pub fn language_tag(en: &str) -> Option<(String, &str)> {
 
 /// "In Spanish:" in the target language when the app knows it (Arabic), else None: translate it.
 pub fn language_in(lang: &str, language: &str) -> Option<String> {
+    // (Gamefa, F175: «به زبان اسپانیایی» without its colon ran into the sentence, and waited for the translator)
+    if lang == "fa" {
+        return LANGUAGES_FA.iter().find(|(en, _)| *en == language).map(|(_, fa)| if fa.is_empty() { String::new() } else { format!("{fa}:") });
+    }
     if lang != "ar" {
         return None;
     }
@@ -988,7 +1156,7 @@ pub fn any_language_tag(en: &str) -> Option<(String, &str)> {
 }
 
 /// 0..1 likeness of two words (1 - edit distance / longer length), case-insensitive.
-fn closeness(a: &str, b: &str) -> f64 {
+pub(crate) fn closeness(a: &str, b: &str) -> f64 {
     let (a, b): (Vec<char>, Vec<char>) = (a.to_lowercase().chars().collect(), b.to_lowercase().chars().collect());
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     for i in 1..=a.len() {
@@ -1267,6 +1435,24 @@ mod tests {
         assert!(!is_known("Tip"));
         assert!(is_known("Stranger"));
         assert!(is_role("Cop") && is_role("Officer Smith") && !is_role("Dobbs"));
+    }
+
+    #[test]
+    fn names_in_persian() {
+        for (en, fa) in [("Tyrone", "تایرون"), ("Conductor", "مأمور قطار"), ("Local", "اهل محل"), ("Hairdresser", "آرایشگر"), ("Dook", "دوک"), ("Guard 2", "نگهبان 2"), ("Jason", "جیسون"), ("Dre’Quan", "دریکوان")] {
+            assert_eq!(name_in("fa", en, Some("چیز دیگه".into())), fa, "{en}");
+        }
+        // (owner 2026-12-22, Resident Evil Requiem: غریس; every name not in the lists by its sound, in Persian's own letters)
+        for (en, fa) in [("Grace", "گریس"), ("GRACE", "گریس"), ("Grace Ashcroft", "گریس اشکرافت"), ("Leon", "لئون"), ("Kratos", "کریتوس"), ("Gregor", "گرگور"), ("Pavel", "پاول"),
+            ("Mitch", "میتچ"), ("Peggy", "پگی"), ("Kenton", "کنتون"), ("Vince", "وینس")] {
+            let got = name_in("fa", en, None);
+            assert!(!got.contains(['غ', 'ي', 'ك', 'إ', 'أ']), "{en}: {got}");
+            if en != "Mitch" {
+                assert_eq!(got, fa, "{en}");
+            }
+        }
+        assert_eq!(language_in("fa", "Spanish").as_deref(), Some("به اسپانیایی:"));
+        assert!(LANGUAGES.iter().all(|(en, _)| LANGUAGES_FA.iter().any(|(f, _)| f == en)));
     }
 
     #[test]

@@ -735,15 +735,15 @@ class PlayPanel(h: Host) : Panel(h) {
     }
 
     // ---- start / stop (the phone connects to the console; the desktop reads a window)
-    private fun startOrStop() {
+    private fun startOrStop(paid: Boolean = false) {
         val running = Live.state in listOf(Live.State.STARTING, Live.State.CONNECTING, Live.State.READING)
         if (running) {
             TranslateService.stop(h.act)
             return
         }
-        if (!h.act.getSharedPreferences("gamefa", 0).getBoolean("sub_active", true)) {
-            android.widget.Toast.makeText(h.act, "برای استفاده از ترجمه اشتراک لازم است.", android.widget.Toast.LENGTH_LONG).show()
-            (h.act as? MainActivity)?.showMenu("about")
+        // 0.6.31 (owner 2026-12-22: "who has no subscription gets a message to buy one, and its button goes there by itself")
+        if (!paid) {
+            SubShop.gate(h.act, k, { (h.act as? MainActivity)?.showMenu("sub") }) { startOrStop(paid = true) }
             return
         }
         if (Prefs(h.act).console == "ps5") {
