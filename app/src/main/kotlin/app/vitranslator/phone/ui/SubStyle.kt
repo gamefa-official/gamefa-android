@@ -98,6 +98,14 @@ object SubStyle {
     @Suppress("UNUSED_PARAMETER") fun tips(ctx: Context) = true
     fun before(ctx: Context) = on(ctx, "show_before")
 
+    /**
+     * 0.6.46 (owner 2026-12-23: "let the player set how long the subtitles stay; who wants them longer on the screen, can"): so many
+     * seconds more, or until the next line; the TV's (the core's gamefa_stay_s, LooksPanel) and the phone's own screens.
+     */
+    val STAYS = listOf(Triple("0", "مثل حالت اول", 0), Triple("1", "۱ ثانیه بیشتر", 1), Triple("2", "۲ ثانیه بیشتر", 2), Triple("3", "۳ ثانیه بیشتر", 3),
+        Triple("5", "۵ ثانیه بیشتر", 5), Triple("8", "۸ ثانیه بیشتر", 8), Triple("12", "۱۲ ثانیه بیشتر", 12))
+    fun stay(ctx: Context): Int = get(ctx, "sub_stay", "0").let { id -> STAYS.firstOrNull { it.first == id }?.third ?: 0 }
+
     private val faces = HashMap<String, Typeface?>()
     fun face(ctx: Context): Typeface? {
         val file = pick(FONTS, get(ctx, "sub_font", "byekan"))

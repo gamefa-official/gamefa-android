@@ -413,10 +413,11 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
             val patch = org.json.JSONObject()
             when (id) {
                 "looks" -> {
-                    val keys = listOf("sub_size", "sub_font", "sub_color", "name_size", "name_color", "show_names", "show_before", "areas_in_place",
+                    val keys = listOf("sub_size", "sub_font", "sub_color", "name_size", "name_color", "show_names", "show_before", "areas_in_place", "sub_stay",
                         "tv_size", "tv_font", "tv_color", "tv_place", "tv_bg", "tv_shift", "tv_look_set")
                     getSharedPreferences("gamefa", 0).edit().apply { keys.forEach { remove(it) } }.apply()
                     patch.put("gamefa_look", org.json.JSONObject.NULL)
+                    patch.put("gamefa_stay_s", 0)
                 }
                 "profile", "areas", "pages" -> {
                     val game = cfg.profileGame()

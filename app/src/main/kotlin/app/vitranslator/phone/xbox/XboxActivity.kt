@@ -73,7 +73,7 @@ class XboxActivity : Activity() {
                     if (big != null && sub.text.isNotEmpty() && app.vitranslator.phone.ui.SubStyle.before(me)) bigBefore?.text = sub.text
                     sub.text = styled
                 }
-                if (t - subAt > 12_000) sub.text = ""
+                if (t - subAt > 12_000 + 1000L * app.vitranslator.phone.ui.SubStyle.stay(me)) sub.text = ""
                 big?.let { b ->
                     b.text = sub.text
                     b.textSize = app.vitranslator.phone.ui.SubStyle.size(me)

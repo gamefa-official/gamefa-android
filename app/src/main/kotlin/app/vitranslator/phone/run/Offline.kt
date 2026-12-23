@@ -1051,7 +1051,7 @@ object Offline {
      * server had no voice for the named line the dub asks for. It is sent here, the name and all, with its
      * Persian; the server makes the voice (a few seconds) and answers when the file is there.
      */
-    fun makeVoice(ctx: Context, k: String, en: String, tr: String, game: String = "gta6", done: (Boolean) -> Unit) {
+    fun makeVoice(ctx: Context, k: String, en: String, tr: String, game: String = "gta6", all: Boolean = false, done: (Boolean) -> Unit) {
         val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
         if (token.isEmpty()) return done(false)
         pool.execute {
@@ -1064,7 +1064,7 @@ object Offline {
                     c.connectTimeout = 8000
                     c.readTimeout = 60000
                     c.setRequestProperty("Content-Type", "application/json")
-                    c.outputStream.use { it.write(JSONObject().put("key", token).put("en", en).put("tr", tr).apply { if (game != "gta6") put("game", game) }.toString().toByteArray()) }
+                    c.outputStream.use { it.write(JSONObject().put("key", token).put("en", en).put("tr", tr).apply { if (game != "gta6") put("game", game) }.apply { if (all) put("all", 1) }.toString().toByteArray()) }
                     if (c.responseCode == 200) {
                         val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
                         ok = j.optBoolean("ok") && j.optString("k") == k
@@ -1127,7 +1127,7 @@ object Offline {
         val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
         pool.execute {
             try {
-                val c = URL(app.vitranslator.phone.Gtr.url + "/next?n=150&k=" + k + "&key=" + token).openConnection() as HttpURLConnection
+                val c = URL(app.vitranslator.phone.Gtr.url + "/next?n=150&k=" + k + "&key=" + token + (if (DubMore.on(ctx, DubMore.STREET) || DubMore.on(ctx, DubMore.PLAIN)) "&all=1" else "")).openConnection() as HttpURLConnection
                 val keys = try {
                     c.connectTimeout = 8000
                     c.readTimeout = 15000

@@ -222,6 +222,7 @@ class PlayPanel(h: Host) : Panel(h) {
         add(k.h3("حالت نمایش"))
         add(tvNote)
         val modes = k.column()
+        var dubChanged = {}
         fun drawModes() {
             modes.removeAllViews()
             val now = showMode(h.act)
@@ -247,7 +248,10 @@ class PlayPanel(h: Host) : Panel(h) {
                             h.act.getSharedPreferences("gamefa", 0).edit().putString("show_mode", id).apply()
                             // the game's picture on the phone only in "game"
                             Prefs(h.act).preview = id == "game"
-                            if ((was == "game") != (id == "game")) h.act.recreate() else drawModes()
+                            if ((was == "game") != (id == "game")) h.act.recreate() else {
+                                drawModes()
+                                dubChanged()
+                            }
                         }
                     }
                 })
@@ -256,7 +260,27 @@ class PlayPanel(h: Host) : Panel(h) {
         drawModes()
         add(modes)
         val dubRow = k.column()
+        val dubMore = k.column()
+        // 0.6.44 (owner 2026-12-23: "a player asks for the voices of the people of the street and of everything in GTA; the
+        // default is good, but let whoever wants it turn it on"): seen while the dub is on, all off until chosen
+        fun drawMore() {
+            dubMore.removeAllViews()
+            if (!dubOn(h.act)) return
+            val card = k.card(12)
+            card.addView(k.text("دوبلهٔ بیشتر (سلیقه‌ای)", k.base, k.text, k.bold))
+            card.addView(k.muted("پیش‌فرض: فقط شخصیت‌های داستان. اگر دوست دارید، این‌ها را هم روشن کنید؛ هر وقت شخصیتی از داستان حرف بزند، نوبت با اوست.", small = true).apply { setPadding(0, k.dp(4), 0, k.dp(4)) })
+            for ((kind, name, about) in listOf(
+                Triple(app.vitranslator.phone.run.DubMore.STREET, "مردم خیابان", "محلی‌ها، توریست‌ها، راننده‌ها و بی‌خانمان‌ها، با چند صدای مختلف. بازی نمی‌گوید گوینده زن است یا مرد، پس صدا گاهی با او جور نیست."),
+                Triple(app.vitranslator.phone.run.DubMore.PLAIN, "جمله‌های بدون نام گوینده", "با یک صدای ثابت؛ اگر سرور گوینده را بشناسد، با صدای خودش."),
+                Triple(app.vitranslator.phone.run.DubMore.TEXTS, "پیامک‌ها، هدف مأموریت و راهنمای بازی", "با همان صدای ثابت خوانده می‌شوند؛ فقط آن‌هایی که ترجمه‌شان روشن است (پایین همین صفحه)."),
+            )) {
+                card.addView(k.switch(name, app.vitranslator.phone.run.DubMore.on(h.act, kind)) { app.vitranslator.phone.run.DubMore.set(h.act, kind, it) })
+                card.addView(k.muted(about, small = true))
+            }
+            dubMore.addView(card.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
+        }
         fun drawDub() {
+            drawMore()
             dubRow.removeAllViews()
             val m = showMode(h.act)
             if (m == "dub" || m == "both") return
@@ -275,7 +299,9 @@ class PlayPanel(h: Host) : Panel(h) {
             })
         }
         drawDub()
+        dubChanged = { drawDub() }
         add(dubRow)
+        add(dubMore)
         // owner 2026-11-23 ("VI Translator turned the menus and the rest Persian too, the Persian over the same English
         // title; we must have it, with an on/off, on by default"): the game's own pages (the pause menu, the weapon wheel,
         // the game's notices, «wasted»), drawn by the core in the game's look; one switch for all of them
@@ -1260,7 +1286,7 @@ class PlayPanel(h: Host) : Panel(h) {
                         }
                         if (pos < 0) {
                             // a line stays until the next one, at most 12 s (+ a little for long ones)
-                            val alive = lastSubId >= 0 && t - lastSubAt < 12000 + 50L * lastSubLen
+                            val alive = lastSubId >= 0 && t - lastSubAt < 12000 + 1000L * SubStyle.stay(h.act) + 50L * lastSubLen
                             now.text = if (alive && history.isNotEmpty()) history.last() else ""
                             before.text = if (alive && history.size >= 2 && SubStyle.before(h.act)) history[history.size - 2] else ""
                             // (the look chosen under «ظاهر زیرنویس گوشی», read each time: a change shows at once)

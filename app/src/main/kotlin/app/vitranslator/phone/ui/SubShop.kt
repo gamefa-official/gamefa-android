@@ -20,7 +20,7 @@ import java.net.URL
 
 /**
  * 0.6.30 (owner 2026-12-19/22: "the subscription: card to card, a picture of the receipt, it starts when I approve"): a plan,
- * gamefa's cards, the payer's card (only for the money back) and the receipt, to gtr's /sub (0.55.0). Shown where the server
+ * gamefa's places to pay to, the payer's card (only for the money back) and the receipt, to gtr's /sub (0.55.0). Shown where the server
  * has opened it to this member (0.58.0; [Sub]). The receipt goes with [Attach]'s pieces, apart from support's files.
  */
 object SubShop {
@@ -30,6 +30,7 @@ object SubShop {
     private var state: JSONObject? = null
     private var plan = "m12"
     private var payTo = 0
+    private var way = ""
     private var card = ""
     private var receipt: Attach.Item? = null
     private var note = ""
@@ -53,7 +54,8 @@ object SubShop {
         val key = Gamefa.token(ctx)
         if (key.isEmpty()) return null to "اول با حساب گیمفا وارد شوید."
         return try {
-            val c = URL(Sub.url(if (pay == null) key else "")).openConnection() as HttpURLConnection
+            // (pay=1: the logos of the banks too)
+            val c = URL(Sub.url(if (pay == null) key else "") + "&pay=1").openConnection() as HttpURLConnection
             try {
                 c.connectTimeout = minOf(wait, 15000)
                 c.readTimeout = wait
@@ -83,9 +85,48 @@ object SubShop {
         }
     }
 
-    /** the cards to pay to (two places from gtr 0.58.1; one before) */
-    private fun cards(j: JSONObject): List<JSONObject> =
-        j.optJSONArray("cards")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: listOfNotNull(j.optJSONObject("card"))
+    /** one number of a place to pay to: a card, a sheba or an account, its words as gtr writes them */
+    class PayNumber(val label: String, val number: String, val show: String, val note: String)
+
+    /** a place to pay to: the owner's own title, the bank and the owner, its numbers, the bank's logo (a data: picture) */
+    class Place(val title: String, val who: String, val logo: String, val numbers: List<PayNumber>)
+
+    /** a kind of payment, asked with the receipt */
+    class Way(val id: String, val name: String, val note: String)
+
+    class Pay(val how: String, val ask: String, val ways: List<Way>, val places: List<Place>)
+
+    private fun list(a: org.json.JSONArray?) = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
+
+    /**
+     * 0.6.45 (owner 2026-12-23: "sheba or account to account too, 4 of them, and I write the title myself, not card 1 or card 2"; the
+     * bank's logo; "with the receipt they say card to card, sheba or account to account"): gtr 0.65.0's `pay`; the cards alone from
+     * a server before it. No place = nothing to pay to now.
+     */
+    fun pay(j: JSONObject): Pay {
+        j.optJSONObject("pay")?.let { p ->
+            return Pay(p.optString("how"), p.optString("ask"),
+                list(p.optJSONArray("ways")).map { Way(it.optString("id"), it.optString("name"), it.optString("note")) },
+                list(p.optJSONArray("places")).map { c ->
+                    Place(c.optString("title"), c.optString("who"), c.optString("logo"), list(c.optJSONArray("numbers")).map {
+                        PayNumber(it.optString("label"), it.optString("number"), it.optString("show"), it.optString("note"))
+                    })
+                }.filter { it.numbers.isNotEmpty() })
+        }
+        val cards = if (j.has("cards")) list(j.optJSONArray("cards")) else listOfNotNull(j.optJSONObject("card"))
+        return Pay("مبلغ را کارت‌به‌کارت کنید:", "", emptyList(), cards.map { c ->
+            val n = c.optString("number")
+            Place("بانک ${c.optString("bank")}", "بانک ${c.optString("bank")} · به نام ${c.optString("owner")}", "", listOf(PayNumber("شمارهٔ کارت", n, n.chunked(4).joinToString(" "), "")))
+        })
+    }
+
+    /** the logo's picture; null = none, or not one */
+    private fun logo(data: String) = try {
+        if (!data.startsWith("data:image/")) null
+        else android.util.Base64.decode(data.substringAfter(','), android.util.Base64.DEFAULT).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+    } catch (e: IllegalArgumentException) {
+        null
+    }
 
     /** the running subscription, line by line: what is known of it (one given without a payment has only its end) */
     fun mine(j: JSONObject, now: Long, on: (Long) -> String = ::day): List<Pair<String, String>> {
@@ -209,8 +250,11 @@ object SubShop {
         if (busy) return
         val num = digits(card)
         val r = receipt
+        val ways = state?.let { pay(it).ways }.orEmpty()
+        val sent = ways.singleOrNull()?.id ?: way.takeIf { w -> ways.any { it.id == w } }.orEmpty()
         note = when {
             backDays() > 0 && num.length != 16 -> "۱۶ رقم کارتی را که با آن پرداخت کردید بنویسید."
+            ways.isNotEmpty() && sent.isEmpty() -> "نوع واریز را انتخاب کنید: " + ways.joinToString("، ") { it.name } + "."
             r == null -> "عکس رسید را انتخاب کنید."
             else -> ""
         }
@@ -230,7 +274,7 @@ object SubShop {
                 r.id = null
                 err = Attach.send(r, Gamefa.token(app)) { }
                 if (err == null) {
-                    val (a, e) = ask(app, JSONObject().put("plan", chosen).put("attach", r.id).apply { if (backDays() > 0) put("card", num) })
+                    val (a, e) = ask(app, JSONObject().put("plan", chosen).put("attach", r.id).put("way", sent).apply { if (backDays() > 0) put("card", num) })
                     j = a
                     err = e.ifEmpty { null }
                 }
@@ -244,6 +288,7 @@ object SubShop {
                     r.file.delete()
                     receipt = null
                     card = ""
+                    way = ""
                     note = "رسید شما ثبت شد ✓"
                 } else note = err ?: "ثبت نشد؛ دوباره امتحان کنید."
                 changed?.invoke()
@@ -277,6 +322,9 @@ object SubShop {
                 val new = newcomer(j, System.currentTimeMillis() / 1000)
                 // 0.6.43 (owner 2026-12-23: "write in red at the top: send the receipt's picture right here, so it is activated")
                 if (!active && !j.optBoolean("waiting")) col.addView(k.text("لطفاً عکس رسید واریزی را در همین قسمت ارسال کنید تا اشتراک شما فعال شود.", k.base + 0.5f, k.err, k.bold), wide(0).apply { bottomMargin = k.dp(10) })
+                // 0.6.46 (owner 2026-12-23: "under the red title write: as far as possible by sheba or inside the bank"): gtr's words
+                val ask = pay(j).ask
+                if (!active && !j.optBoolean("waiting") && ask.isNotEmpty()) col.addView(k.text(ask, k.base + 0.5f, k.err, k.bold), wide(0).apply { bottomMargin = k.dp(10) })
                 if (active) {
                     // 0.6.39 (owner 2026-12-23: "once it is active: no card numbers and no receipt until it ends; only the dates")
                     col.addView(k.text("اشتراک شما فعال است ✓", k.base + 1f, k.text, k.bold))
@@ -286,18 +334,18 @@ object SubShop {
                     col.addView(k.muted("با همین حساب روی یک موبایل و یک کامپیوتر کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", small = true), wide())
                 } else if (new != null) col.addView(k.text(new, k.base, k.ok, k.bold))
                 else if (!j.optBoolean("waiting")) col.addView(k.text(if (Sub.get(act).free) "ترجمه فعلاً برای همه رایگان است؛ از حالا می‌توانید اشتراک بخرید." else "اشتراک ندارید. زیرنویس و دوبلهٔ فارسی با اشتراک باز می‌شود؛ سایت، پیام‌ها و نقشه رایگان است."))
-                val to = cards(j)
+                val to = pay(j)
                 if (active) Unit
                 else if (j.optBoolean("waiting")) col.addView(k.text(
                     if (trial > 0) "رسید شما رسید ✓ تا ساعت ${hour(trial)} می‌توانید از همه چیز استفاده کنید تا گیمفا رسید را بررسی کند. بعد از تأیید، اشتراک خودش شروع می‌شود."
                     else "رسید شما رسید و در انتظار تأیید گیمفاست. بعد از تأیید، اشتراک خودش شروع می‌شود."))
-                else if (to.isEmpty()) {
+                else if (to.places.isEmpty()) {
                     // (no card to pay to yet: the plans and prices still shown)
                     val plans = j.optJSONArray("plans")
                     for (n in 0 until (plans?.length() ?: 0)) plans!!.getJSONObject(n).let { p ->
                         col.addView(k.card(14, k.row(k.grow(k.text(p.optString("name"), k.base + 1f, k.text, k.bold)), k.text(money(p.optLong("price"))))), wide(6))
                     }
-                    col.addView(k.muted("شمارهٔ کارت گیمفا هنوز ثبت نشده است (پیشخوان: «تنظیمات» › «اشتراک»)."), wide())
+                    col.addView(k.muted("جای واریز گیمفا هنوز ثبت نشده است (پیشخوان: «اشتراک» › «کارت‌ها و تنظیمات»)."), wide())
                 }
                 else form(act, k, col, j, to, ::wide, ::outline)
                 if (note.isNotEmpty()) col.addView(k.text(note, k.base - 0.5f, k.text, k.bold).apply { gravity = Gravity.CENTER }, wide())
@@ -330,7 +378,7 @@ object SubShop {
     }
 
     private fun form(
-        act: Activity, k: Kit, col: LinearLayout, j: JSONObject, to: List<JSONObject>,
+        act: Activity, k: Kit, col: LinearLayout, j: JSONObject, to: Pay,
         wide: (Int) -> LinearLayout.LayoutParams, outline: (String, () -> Unit) -> TextView,
     ) {
         val plans = j.optJSONArray("plans") ?: return
@@ -358,46 +406,111 @@ object SubShop {
             act.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText(what, text))
             android.widget.Toast.makeText(act, said, android.widget.Toast.LENGTH_SHORT).show()
         }
-        // 0.6.38 (owner 2026-12-23: "the amount in toman and in rial, copied in rial"; "two cards, to whichever they can")
-        col.addView(k.text("۲. مبلغ را کارت‌به‌کارت کنید" + (if (to.size > 1) " (فقط به یکی از دو کارت؛ اگر یکی نشد، کارت دیگر را بزنید):" else ":")), wide(14))
+        // 0.6.38 (owner 2026-12-23: "the amount in toman and in rial, copied in rial")
+        col.addView(k.text("۲. " + to.how), wide(14))
         col.addView(k.card(14,
             k.text("مبلغ: " + money(price), k.base + 1f, k.text, k.bold).apply { gravity = Gravity.CENTER },
             k.text(fa(String.format(java.util.Locale.US, "%,d", price * 10)).replace(',', '٬') + " ریال").apply { gravity = Gravity.CENTER },
             outline("کپی مبلغ به ریال") { copy("amount", (price * 10).toString(), "مبلغ به ریال کپی شد") }.apply { layoutParams = wide(8) },
         ), wide(6))
-        // 0.6.40 (owner 2026-12-23: "the cards as two tabs, not both at once: card number 1 and card number 2")
-        val at = payTo.coerceIn(to.indices)
-        if (to.size > 1) col.addView(LinearLayout(act).apply {
-            to.indices.forEach { n ->
-                addView(k.text("کارت شمارهٔ ${fa(n + 1)}", k.base, k.text, k.bold).apply {
+        // 0.6.40 (owner 2026-12-23: "the cards as tabs, not all at once"); 0.6.45: his own titles, the bank's logo, two in a row
+        val at = payTo.coerceIn(to.places.indices)
+        fun badge(p: Place, size: Int) = logo(p.logo)?.let { b ->
+            ImageView(act).apply {
+                setImageBitmap(b)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                background = k.round(0xffffffff.toInt(), 10)
+                setPadding(k.dp(3), k.dp(3), k.dp(3), k.dp(3))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                layoutParams = LinearLayout.LayoutParams(k.dp(size), k.dp(size)).apply { gravity = Gravity.CENTER }
+            }
+        }
+        if (to.places.size > 1) to.places.indices.chunked(2).forEach { two ->
+            col.addView(LinearLayout(act).apply {
+                two.forEach { n ->
+                    addView(LinearLayout(act).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER
+                        badge(to.places[n], 30)?.let { addView(it.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = k.dp(8) }) }
+                        addView(k.text(to.places[n].title, k.base, k.text, k.bold).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-2, -2, 0f))
+                        isSelected = n == at
+                        contentDescription = to.places[n].title
+                        background = if (n == at) k.round(k.panel2, 14, k.accentUi, 2) else k.round(k.panel, 14, k.line, 1)
+                        setPadding(k.dp(8), k.dp(10), k.dp(8), k.dp(10))
+                        minimumHeight = k.dp(50)
+                        setOnClickListener {
+                            if (!busy) {
+                                payTo = n
+                                changed?.invoke()
+                            }
+                        }
+                    }, LinearLayout.LayoutParams(0, -1, 1f).apply { if (n != two.first()) marginStart = k.dp(8) })
+                }
+                if (two.size == 1) addView(View(act), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = k.dp(8) })
+            }, wide(8))
+        }
+        to.places[at].let { c ->
+            val said = mutableListOf<View>()
+            badge(c, 52)?.let { said += it }
+            said += k.text(c.who, k.base, k.text, k.bold).apply { gravity = Gravity.CENTER }
+            // 0.6.46 (owner 2026-12-23: "an icon before the card's, the sheba's and the account's number, not the copy button; and
+            // write: to copy, press the icon")
+            said += k.muted("برای کپی، روی آیکن کنار شماره بزنید.", small = true).apply { gravity = Gravity.CENTER }
+            for (n in c.numbers) {
+                said += k.muted(n.label).apply {
                     gravity = Gravity.CENTER
-                    isSelected = n == at
-                    background = if (n == at) k.round(k.panel2, 14, k.accentUi, 2) else k.round(k.panel, 14, k.line, 1)
-                    setPadding(k.dp(8), k.dp(12), k.dp(8), k.dp(12))
+                    layoutParams = wide(10)
+                }
+                said += LinearLayout(act).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    layoutDirection = View.LAYOUT_DIRECTION_RTL
+                    val sign = k.iconButton(app.vitranslator.phone.R.drawable.ic_copy, "کپی " + n.label) {}
+                    sign.setImageDrawable(k.tinted(app.vitranslator.phone.R.drawable.ic_copy, k.accentUi, 21))
+                    val tap = {
+                        copy("pay", n.number, n.label + " کپی شد")
+                        sign.setImageDrawable(k.tinted(app.vitranslator.phone.R.drawable.ic_check, k.ok, 21))
+                        sign.postDelayed({ sign.setImageDrawable(k.tinted(app.vitranslator.phone.R.drawable.ic_copy, k.accentUi, 21)) }, 2000)
+                        Unit
+                    }
+                    sign.setOnClickListener { tap() }
+                    addView(sign)
+                    addView(k.text(n.show, if (n.show.length > 22) k.base else k.base + 5f, k.text, k.bold).apply {
+                        textDirection = View.TEXT_DIRECTION_LTR
+                        gravity = Gravity.CENTER
+                        setOnClickListener { tap() }
+                    }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = k.dp(8) })
+                }
+                if (n.note.isNotEmpty()) said += k.muted(n.note, small = true).apply { gravity = Gravity.CENTER }
+            }
+            col.addView(k.card(14, *said.toTypedArray()), wide(6))
+        }
+        val back = j.optInt("back_days") > 0
+        var step = 3
+        if (back) col.addView(k.text("${fa(step++)}. شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), wide(14))
+        if (back) col.addView(k.input(card, "۱۶ رقم روی کارت خودتان", ltr = true) { card = it }.apply { inputType = android.text.InputType.TYPE_CLASS_PHONE }, wide(6))
+        // 0.6.45 (owner 2026-12-23: "each kind of payment apart: with the receipt they say which"; a sheba keeps the app open longer)
+        if (to.ways.size > 1) {
+            col.addView(k.text("${fa(step++)}. واریز را با کدام روش انجام دادید؟"), wide(14))
+            for (w in to.ways) {
+                val on = w.id == way
+                col.addView(k.column().apply {
+                    addView(k.text((if (on) "◉  " else "○  ") + w.name, k.base, k.text, k.bold))
+                    if (w.note.isNotEmpty()) addView(k.muted(w.note, small = true))
+                    isSelected = on
+                    background = if (on) k.round(k.panel2, 14, k.accentUi, 2) else k.round(k.panel, 14, k.line, 1)
+                    setPadding(k.dp(14), k.dp(11), k.dp(14), k.dp(11))
                     setOnClickListener {
                         if (!busy) {
-                            payTo = n
+                            way = w.id
+                            note = ""
                             changed?.invoke()
                         }
                     }
-                }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (n > 0) marginStart = k.dp(8) })
+                }, wide(6))
             }
-        }, wide(8))
-        to[at].let { c ->
-            val number = c.optString("number")
-            col.addView(k.card(14,
-                k.text(number.chunked(4).joinToString(" "), k.base + 5f, k.text, k.bold).apply {
-                    textDirection = View.TEXT_DIRECTION_LTR
-                    gravity = Gravity.CENTER
-                },
-                k.text("بانک ${c.optString("bank")} · به نام ${c.optString("owner")}").apply { gravity = Gravity.CENTER },
-                outline("کپی شمارهٔ کارت") { copy("card", number, "شمارهٔ کارت کپی شد") }.apply { layoutParams = wide(8) },
-            ), wide(6))
         }
-        val back = j.optInt("back_days") > 0
-        if (back) col.addView(k.text("۳. شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), wide(14))
-        if (back) col.addView(k.input(card, "۱۶ رقم روی کارت خودتان", ltr = true) { card = it }.apply { inputType = android.text.InputType.TYPE_CLASS_PHONE }, wide(6))
-        col.addView(k.text(if (back) "۴. عکس رسید:" else "۳. عکس رسید:"), wide(14))
+        col.addView(k.text("${fa(step)}. عکس رسید:"), wide(14))
         receipt?.thumb?.let { t ->
             col.addView(ImageView(act).apply {
                 setImageBitmap(t)

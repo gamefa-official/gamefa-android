@@ -46,4 +46,19 @@ class SubShopTest {
         assertEquals(true, hours.active(now + 3500))
         assertEquals(false, hours.active(now + 3700))
     }
+
+    /** 0.6.45: the places to pay to with the owner's titles, every number with its own copy; a server before it: the cards */
+    @Test
+    fun placesToPayTo() {
+        val p = SubShop.pay(org.json.JSONObject("""{"cards":[{"number":"1"}],"pay":{"how":"مبلغ را واریز کنید:","ask":"لطفاً","ways":[{"id":"number","name":"کارت‌به‌کارت","note":""},{"id":"sheba","name":"شبا","note":"۲۴"}],
+            "places":[{"title":"واریز سریع","who":"بانک ملی · به نام الف","logo":"data:image/png;base64,AA==","numbers":[{"kind":"number","label":"شمارهٔ کارت","number":"6037991234567893","show":"6037 9912 3456 7893","note":""},
+            {"kind":"sheba","label":"شمارهٔ شبا","number":"IR580540105180021273113007","show":"IR58 0540","note":"پایا"}]},{"title":"خالی","numbers":[]}]}}"""))
+        assertEquals(listOf("واریز سریع"), p.places.map { it.title })
+        assertEquals(listOf("6037991234567893", "IR580540105180021273113007"), p.places[0].numbers.map { it.number })
+        assertEquals(listOf("number", "sheba"), p.ways.map { it.id })
+        val old = SubShop.pay(org.json.JSONObject("""{"cards":[{"number":"6037991234567893","bank":"ملی","owner":"الف"}]}"""))
+        assertEquals(listOf("بانک ملی", "6037 9912 3456 7893"), listOf(old.places[0].title, old.places[0].numbers[0].show))
+        assertEquals(0, old.ways.size)
+        assertEquals(0, SubShop.pay(org.json.JSONObject("""{"cards":[],"card":null,"pay":null}""")).places.size)
+    }
 }

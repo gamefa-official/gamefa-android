@@ -118,7 +118,7 @@ class LooksPanel(h: Host) : Panel(h) {
                                 text = name
                                 textSize = k.base - 1f
                                 // (a colour choice is written in its colour)
-                                setTextColor(if (on) Color.WHITE else if (v is Int) v else k.text)
+                                setTextColor(if (on) Color.WHITE else if (v is Int && key.endsWith("_color")) v else k.text)
                                 typeface = if (key == "sub_font") android.graphics.Typeface.createFromAsset(ctx.assets, "fonts/" + v) else k.bold
                                 background = k.round(if (on) k.accentUi else k.panel, 999, if (on) k.accentUi else k.line, 1)
                                 setPadding(k.dp(14), k.dp(7), k.dp(14), k.dp(7))
@@ -129,6 +129,7 @@ class LooksPanel(h: Host) : Panel(h) {
                                         TvLook.mark(ctx)
                                         TvLook.apply(ctx, cfg)
                                     }
+                                    if (key == "sub_stay") cfg.put("gamefa_stay_s", SubStyle.stay(ctx))
                                     draw()
                                 }
                             }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = k.dp(6) })
@@ -144,6 +145,9 @@ class LooksPanel(h: Host) : Panel(h) {
             choice("اندازهٔ زیرنویس", "sub_size", "m", SubStyle.SIZES)
             choice("فونت", "sub_font", "byekan", SubStyle.FONTS)
             choice("رنگ زیرنویس", "sub_color", "white", SubStyle.COLORS)
+            // 0.6.46 (owner 2026-12-23): the TV's too
+            choice("ماندن زیرنویس روی صفحه", "sub_stay", "0", SubStyle.STAYS)
+            rows.addView(k.muted("گوشی و تلویزیون: هر زیرنویس چند ثانیه بیشتر می‌ماند تا وقت خواندن داشته باشید. اگر جملهٔ بعدی زودتر برسد، جای آن را می‌گیرد.", small = true).apply { setPadding(k.dp(4), k.dp(4), k.dp(4), 0) })
             toggle("نام گوینده", "اسم کسی که حرف می‌زند (مثلاً «جیسون:») اول زیرنویس. برای دوبله، «Speaker Names» (نام گوینده) در تنظیمات زیرنویس خود بازی همیشه باید روشن باشد، حتی اگر اینجا خاموشش کنید.", "show_names")
             if (namesOn(ctx)) {
                 choice("اندازهٔ نام گوینده", "name_size", "m", SubStyle.NAME_SIZES)

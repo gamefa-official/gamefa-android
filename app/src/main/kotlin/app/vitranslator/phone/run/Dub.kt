@@ -34,7 +34,7 @@ class Dub(private val ctx: Context) {
     private var curSpeed = 1f
 
     /** a named line waiting for its voice and its turn */
-    private class Pending(val k: String, val at: Long, val en: String = "", val tr: String = "", val game: String = "gta6") {
+    private class Pending(val k: String, val at: Long, val en: String = "", val tr: String = "", val game: String = "gta6", val kind: Int = DubMore.STORY) {
         var state = ASKING
         var asked = 0L
         var tries = 0
@@ -42,6 +42,12 @@ class Dub(private val ctx: Context) {
     private val queue = ArrayDeque<Pending>()
     /** the lines queued in the last 30 s (English, when), so a line read again is spoken once */
     private val recentSaid = ArrayList<Pair<String, Long>>()
+    /** 0.6.44: the game's texts read out lately (they stay on the screen for minutes) */
+    private val recentTexts = ArrayList<Pair<String, Long>>()
+    /** 0.6.44: the lines without a name said lately in the steady voice */
+    private val recentPlain = ArrayList<Pair<String, Long>>()
+    /** what the voice now playing is (DubMore) */
+    private var curKind = DubMore.STORY
     @Volatile
     private var running = false
 
@@ -179,17 +185,9 @@ class Dub(private val ctx: Context) {
      * lines waiting, how long ago the spoken line appeared - gives its speed: 1, 1.15, 1.25, 1.35, at most 1.4
      * (the pitch kept)
      */
-    /** the speakers never dubbed (owner 2026-12-06: the locals, the tourists; as gtr's NO_DUB_WORDS) */
-    private val NO_DUB = setOf("LOCAL", "LOCALS", "TOURIST", "TOURISTS")
-
-    /** A line said by the locals ("Local:", "Locals:", "(ak ) LOCALS IN SPANISH:"): no dub (as gtr's no_dub). */
-    private fun locals(en: String): Boolean {
-        val c = en.take(48).indexOf(": ")
-        if (c < 0) return false
-        return en.substring(0, c).uppercase().split(Regex("[^A-Z]+")).any { it in NO_DUB }
-    }
-
     private fun wanted(): Float {
+        // (0.6.44: a message read out has no picture to keep up with)
+        if (curKind == DubMore.TEXTS) return 1f
         var n = queue.size
         if (newestAt > curAt + 300) n++
         // 0.6.0 b193 (owner 2026-12-06: "the dub behind the dialogue faster, so it catches up; the talk is very fast"):
@@ -227,7 +225,14 @@ class Dub(private val ctx: Context) {
             if (en.size > 1 && en.size == fa.size) en.indices.map { i -> l.copy(original = en[i], translated = fa[i]) } else listOf(l)
         }
         for (l in each) {
-            if (l.translated.isBlank() || !l.dialogue) continue
+            if (l.translated.isBlank()) continue
+            // 0.6.44: the people of the street, the lines without a name and the game's texts: only when turned on
+            val game = Offline.game
+            val kind = DubMore.kind(l.areaId, l.original, game) ?: continue
+            if (kind == DubMore.TEXTS) {
+                if (DubMore.on(ctx, kind)) more(l, kind, game)
+                continue
+            }
             // (the same subtitle read again, a letter off, is not a newer one)
             if (!similar(newestText, l.original)) {
                 newestText = l.original
@@ -236,21 +241,29 @@ class Dub(private val ctx: Context) {
             // 0.4.31 (owner 2026-11-22): a line without its speaker's name (the game's Speaker Names off) is spoken
             // only when the server knows who says it - in that character's own voice; never in a guessed one
             // (0.6.36: the other games' lines without a name too, in one voice: gtr 0.56.0)
-            val game = Offline.game
-            if ((game == "gta6" && !NAMED.containsMatchIn(l.original)) || languageTag(l.original)) {
-                val vk = Offline.voiceFor(key(l.original)) ?: continue
+            if (kind == DubMore.PLAIN || languageTag(l.original)) {
+                val vk = Offline.voiceFor(key(l.original))
+                if (vk == null) {
+                    if (kind == DubMore.PLAIN && DubMore.on(ctx, kind)) more(l, kind, game)
+                    continue
+                }
                 val now = System.currentTimeMillis()
                 val at = if (l.timeMs > 0) l.timeMs else now
                 recentSaid.removeAll { now - it.second > 30_000 }
                 if (recentSaid.any { similar(it.first, l.original) }) continue
                 recentSaid.add(l.original to now)
                 tried++
+                storyFirst()
                 queue.addLast(Pending(vk, at).apply { state = READY })
                 Offline.cacheAudio(vk)
                 continue
             }
-            // (b194, owner 2026-12-06: "the locals' voices not dubbed at all"): "Local:" / "Locals:" never said
-            if (locals(l.original)) continue
+            // (b194, owner 2026-12-06: "the locals' voices not dubbed at all"): "Local:" / "Locals:" said only for whoever
+            // turned them on (0.6.44)
+            if (kind == DubMore.STREET) {
+                if (DubMore.on(ctx, kind)) more(l, kind, game)
+                continue
+            }
             val now = System.currentTimeMillis()
             val at = if (l.timeMs > 0) l.timeMs else now
             lag = now - at
@@ -258,22 +271,54 @@ class Dub(private val ctx: Context) {
             // the game shows a line for seconds and it is read again, sometimes a letter different: once
             recentSaid.removeAll { now - it.second > 30_000 }
             if (recentSaid.any { similar(it.first, l.original) }) continue
+            // (0.6.44: said already without its name, which was read late)
+            recentPlain.removeAll { now - it.second > 30_000 }
+            if (recentPlain.any { DubMore.same(it.first, l.original) { a, b -> similar(a, b) } }) continue
             recentSaid.add(l.original to now)
             val k = k0
             tried++
-            val p = Pending(k, at, l.original, l.translated, game)
-            queue.addLast(p)
-            if (Offline.audioFile(k) != null || Offline.hasAudio(k)) {
-                p.state = READY
-                // (0.4.71, owner 2026-11-24: "players complain the dub is late"): fetched now, while the lines before it
-                // play, so it starts at once from the phone instead of being streamed when its turn comes
-                Offline.cacheAudio(k)
-            } else {
-                // not on the server yet: made now from this line (name and all)
-                make(p)
-            }
-            Offline.ahead(ctx, k)
+            storyFirst()
+            add(Pending(k, at, l.original, l.translated, game))
         }
+    }
+
+    private fun add(p: Pending) {
+        queue.addLast(p)
+        if (Offline.audioFile(p.k) != null || Offline.hasAudio(p.k)) {
+            p.state = READY
+            // (0.4.71, owner 2026-11-24: "players complain the dub is late"): fetched now, while the lines before it
+            // play, so it starts at once from the phone instead of being streamed when its turn comes
+            Offline.cacheAudio(p.k)
+        } else {
+            // not on the server yet: made now from this line (name and all)
+            make(p)
+        }
+        if (p.kind != DubMore.TEXTS) Offline.ahead(ctx, p.k)
+    }
+
+    /** 0.6.44: a line of the story is here: the street's and the texts still waiting give way, a text being read stops */
+    private fun storyFirst() {
+        queue.removeAll { it.kind != DubMore.STORY }
+        if (curKind == DubMore.TEXTS && player != null) release()
+    }
+
+    /** 0.6.44: a line said only because the player turned its kind on (DubMore) */
+    private fun more(l: app.vitranslator.phone.core.Line, kind: Int, game: String) {
+        val now = System.currentTimeMillis()
+        val at = if (l.timeMs > 0) l.timeMs else now
+        val said = if (kind == DubMore.TEXTS) recentTexts else recentSaid
+        said.removeAll { now - it.second > DubMore.again(kind) }
+        if (l.original.count { it.isLetter() } < 2 || said.any { similar(it.first, l.original) }) return
+        if (kind == DubMore.PLAIN && said.any { DubMore.same(l.original, it.first) { a, b -> similar(a, b) } }) return
+        // (left out now: a line of the street is not said later either, its moment is over; a text read again may be)
+        if (!DubMore.joins(kind, queue.map { it.kind })) {
+            if (kind != DubMore.TEXTS) said.add(l.original to now)
+            return
+        }
+        said.add(l.original to now)
+        if (kind == DubMore.PLAIN) recentPlain.add(l.original to now)
+        extra++
+        add(Pending(key(l.original, game), at, l.original, l.translated, game, kind))
     }
 
     /** Ask the server to make a line's voice; a failure is asked again (3 times in all) before it is left out. */
@@ -281,7 +326,7 @@ class Dub(private val ctx: Context) {
         p.state = ASKING
         p.asked = System.currentTimeMillis()
         p.tries++
-        Offline.makeVoice(ctx, p.k, p.en, p.tr, p.game) { ok ->
+        Offline.makeVoice(ctx, p.k, p.en, p.tr, p.game, p.kind != DubMore.STORY) { ok ->
             handler.post {
                 if (ok) {
                     p.state = READY
@@ -304,7 +349,7 @@ class Dub(private val ctx: Context) {
             val p = queue.first()
             when {
                 // (b193: far behind, the oldest lines are not said at all: more than two waiting, or 15 s after their line)
-                queue.size > 2 || System.currentTimeMillis() - p.at > 15_000L -> {
+                queue.size > 2 || System.currentTimeMillis() - p.at > DubMore.late(p.kind) -> {
                     queue.removeFirst()
                     skipped++
                 }
@@ -320,6 +365,7 @@ class Dub(private val ctx: Context) {
                 p.state == ASKING -> break
                 else -> {
                     queue.removeFirst()
+                    curKind = p.kind
                     play(p.k, 0, p.at)
                 }
             }
@@ -412,6 +458,8 @@ class Dub(private val ctx: Context) {
         /** 0.6.5: the game's lines come without their speakers' names (its Speaker Names off): said on the screen */
         @Volatile var noNames = false
         @Volatile var skipped = 0
+        /** 0.6.44: the lines said besides the story's (the street's, without a name, the game's texts) */
+        @Volatile var extra = 0
         private const val ASKING = 0
         private const val READY = 1
         private const val FAILED = 2
@@ -452,7 +500,7 @@ class Dub(private val ctx: Context) {
         fun named(en: String) = NAMED.containsMatchIn(en)
 
         // 0.4.43 (owner 2026-11-22: "check the faster dub works"): voices started faster, sped up mid-line, the top speed
-        fun status(): String = "ticks=$ticks on=$on seen=$seen named=$named tried=$tried played=$played nonames=$noNames err=$lastErr lag=$lag q=$waiting skip=$skipped fast=$fast mid=$fastMid top=${"%.2f".format(java.util.Locale.US, topSpeed)} ${perf()} live=${Live.state} last=$lastLine"
+        fun status(): String = "ticks=$ticks on=$on seen=$seen named=$named tried=$tried played=$played nonames=$noNames err=$lastErr lag=$lag q=$waiting skip=$skipped extra=$extra fast=$fast mid=$fastMid top=${"%.2f".format(java.util.Locale.US, topSpeed)} ${perf()} live=${Live.state} last=$lastLine"
 
         /**
          * 0.4.91 (owner 2026-11-25, checklist Z2: "the delay measured on the phone"): the core's last minute, in ms -
