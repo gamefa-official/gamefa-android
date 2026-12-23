@@ -197,6 +197,8 @@ class PlayPanel(h: Host) : Panel(h) {
         return w
     }
     private var overlayUrl: String? = null
+    /** the game being played, chosen right above «شروع ترجمه» (owner 2026-12-22: "no need to go to the profile for it") */
+    private val games = k.column()
     private val glance = k.column()
     private val log = k.column()
     private val paused: TextView
@@ -214,7 +216,7 @@ class PlayPanel(h: Host) : Panel(h) {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
         }
-        add(k.card(14, start, startNote, fixBtn))
+        add(k.card(14, games, start, startNote, fixBtn))
 
         // ---- gamefa: what the phone does while translating (owner 2026-11-21)
         add(k.h3("حالت نمایش"))
@@ -480,7 +482,45 @@ class PlayPanel(h: Host) : Panel(h) {
         cfg.touched("areas")
     }
 
+    /** 0.6.42: gamefa's four games, two a row; the one in use is lit. A game's own copy (a changed profile) is used again
+     *  when the player comes back to that game. */
+    private fun drawGames() {
+        games.removeAllViews()
+        val prefs = h.act.getSharedPreferences("gamefa", 0)
+        val now = cfg.activeProfile()?.optString("game")?.ifEmpty { "gta6" }
+        games.addView(k.text("بازی شما", k.base, k.text, k.bold))
+        val list = cfg.builtins().filter { it.optString("game") in GAMES }
+        for (pair in list.chunked(2)) {
+            val row = k.row(gap = 8)
+            for (g in pair) {
+                val id = g.optString("game")
+                val on = id == now
+                row.addView(k.text((if (on) "✓ " else "") + g.optString("name"), k.base - 1f, if (on) k.text else k.muted, k.bold).apply {
+                    gravity = Gravity.CENTER
+                    textDirection = View.TEXT_DIRECTION_LTR
+                    maxLines = 2
+                    minHeight = k.dp(46)
+                    background = k.round(if (on) k.accentSoft else k.panel2, 11, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
+                    setPadding(k.dp(8), k.dp(8), k.dp(8), k.dp(8))
+                    contentDescription = g.optString("name")
+                    isSelected = on
+                    setOnClickListener {
+                        if (on) return@setOnClickListener
+                        cfg.activeProfile()?.let { prefs.edit().putString("prof_" + it.optString("game").ifEmpty { "gta6" }, it.optString("id")).apply() }
+                        val last = prefs.getString("prof_$id", null)
+                        val own = cfg.profiles().any { it.optString("id") == last && it.optString("game") == id }
+                        cfg.useProfile(if (own) last!! else g.optString("id"))
+                        h.rerender()
+                    }
+                }, LinearLayout.LayoutParams(0, -1, 1f).apply { if (g !== pair[0]) marginStart = k.dp(8) })
+            }
+            games.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
+        }
+        games.setPadding(0, 0, 0, k.dp(12))
+    }
+
     override fun refresh() {
+        drawGames()
         langs = App.core.languages()
         if (overlayUrl == null && Prefs(h.act).preview) h.io {
             val url = App.core.localViewerUrl()

@@ -12,7 +12,7 @@ class App : Application() {
         // 0.6.6: Android 8 and 9: TLS 1.3, before anything asks the internet
         Tls.start()
         // 0.4.79: gamefa's server, or its backup address when the first does not answer
-        Gtr.start(if (BuildConfig.TEST_APP) getSharedPreferences("gamefa", 0).getString("server", "auto") ?: "auto" else "ir")
+        Gtr.start(getSharedPreferences("gamefa", 0).getString("server", "auto") ?: "auto")
         // G3: testgamefa on the test server, if its switch is on
         Gtr.useTest(getSharedPreferences("gamefa", 0).getBoolean("test_server", false))
         // 0.5.3: the game's sound on the phone while connected to the PS5 («صدای بازی روی گوشی»)

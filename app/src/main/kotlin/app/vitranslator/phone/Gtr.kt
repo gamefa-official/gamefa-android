@@ -18,7 +18,7 @@ object Gtr {
     val CHOICES = listOf("auto" to "خودکار", "ir" to "ایران", "tr" to "ترکیه")
     private val ALL = listOf(MAIN, BACKUP, TURKEY)
 
-    /** «خودکار», «ایران» or «ترکیه» (the choice is shown in the test app only for now: everyone else server 1 first) */
+    /** «خودکار», «ایران» or «ترکیه» (0.6.42, owner 2026-12-22: in the main app too) */
     @Volatile
     var choice = "ir"
         private set

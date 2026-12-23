@@ -161,7 +161,29 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
 
     override val coreVersion: String = coreVersion()
 
-    override fun startServer(): Int = engine.startTvServer(PORT.toUShort()).toInt()
+    /**
+     * 0.6.42 (support #1448, #1452: "Address already in use (os error 98)", then "this phone isn't on a home network" for the
+     * TV's right code): another app on the phone may hold the usual port (VI Translator, Gamefa's test app, or this app's last
+     * process still closing). Then the next free one, kept for the next starts too: the TV remembers it with the phone's address.
+     */
+    override fun startServer(): Int {
+        val p = ctx.getSharedPreferences("gamefa", Context.MODE_PRIVATE)
+        var why: Exception? = null
+        for ((i, port) in ports(p.getInt("tv_port", PORT)).withIndex()) {
+            for (again in 0 until if (i == 0) 3 else 1) {
+                try {
+                    val got = engine.startTvServer(port.toUShort()).toInt()
+                    if (got != p.getInt("tv_port", PORT)) p.edit().putInt("tv_port", got).apply()
+                    if (got != PORT) android.util.Log.i("App", "TV page on port $got")
+                    return got
+                } catch (e: Exception) {
+                    why = e
+                    if (i == 0 && again < 2) Thread.sleep(400)
+                }
+            }
+        }
+        throw why ?: IllegalStateException("no port")
+    }
 
     override fun stopServer() {
         engine.stopTvServer()
@@ -170,6 +192,12 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
     override fun findTvs(): List<Tv> = engine.findTvs().filter { !it.connected }.map { Tv(it.id, it.name, it.address) }
 
     override fun pairTv(address: String, code: String): PairResult = try {
+        // (the TV page not up yet: once more before the TV is told where it is)
+        try {
+            startServer()
+        } catch (e: Exception) {
+            android.util.Log.w("App", "the TV page before pairing", e)
+        }
         engine.pairTv(address.trim(), code.trim(), deviceName())
         PairResult.OK
     } catch (e: PairException.WrongCode) {
@@ -202,6 +230,9 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
     companion object {
         /** the TV page's port, as the desktop app's */
         const val PORT = 8791
+
+        /** the ports to try for the TV page, the one used last time first */
+        internal fun ports(last: Int): List<Int> = (listOf(last) + listOf(PORT, 8795, 8796, 8797)).distinct()
     }
 
     /** Debug builds: the game's pages script on every frame in [dir], with ML Kit or PaddleOCR for the pages' text (the core's read_pages_folder). */

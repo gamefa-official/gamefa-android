@@ -314,8 +314,8 @@ class About(private val act: Activity, private val k: Kit) {
                 text = label()
             }
         })
-        // 0.6.37 (owner 2026-12-22): «سرور»: by itself, Iran or Turkey (the test app only for now)
-        if (BuildConfig.TEST_APP) moreCol.addView(TextView(act).apply {
+        // 0.6.37 (owner 2026-12-22): «سرور»: by itself, Iran or Turkey (0.6.42: in the main app too)
+        moreCol.addView(TextView(act).apply {
             val g = app.vitranslator.phone.Gtr
             fun label() = "سرور: " + (g.CHOICES.firstOrNull { it.first == g.choice }?.second ?: "") + " · الان " + g.nowText() + " ›"
             text = label()
