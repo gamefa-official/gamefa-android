@@ -9,14 +9,21 @@ import java.net.URL
  * 0.6.37 (owner 2026-12-22: "two servers, the player can choose the server"): server 1 (Iran; two names, the second through
  * the CDN) and server 2 (Turkey, gtr2: the same translations and voices, all that is new made by server 1). [choice] says
  * which goes first; the other one takes over by itself when it does not answer. «خودکار» measures both.
+ * 0.6.51 (owner 2026-12-23: "one more address; if app.diginoy.com or app.gamefa.com has a problem the app goes to it by itself;
+ * app.diginoy.com and app2.diginoy.com first, then app2.gamefa.net, the last app.gamefa.com"): [NET] is server 2 under a name
+ * of another domain, for the day diginoy.com does not work. Every look begins at the top, so it comes back by itself.
  */
 object Gtr {
     const val MAIN = BuildConfig.GTR_URL
     // (owner 2026-12-07: "the app's data from app.diginoy.com, gamefa.com out of it")
     const val BACKUP = "https://app.gamefa.com"
     const val TURKEY = "https://app2.diginoy.com"
+    const val NET = "https://app2.gamefa.net"
     val CHOICES = listOf("auto" to "خودکار", "ir" to "ایران", "tr" to "ترکیه")
-    private val ALL = listOf(MAIN, BACKUP, TURKEY)
+    private val ALL = listOf(MAIN, TURKEY, NET, BACKUP)
+
+    /** only when neither server answers under its own name, in this order */
+    private val SPARE = listOf(NET, BACKUP)
 
     /** «خودکار», «ایران» or «ترکیه» (0.6.42, owner 2026-12-22: in the main app too) */
     @Volatile
@@ -61,7 +68,7 @@ object Gtr {
 
     /** the server used now, for the player and for support */
     fun nowText(): String {
-        val t = now == TURKEY
+        val t = now == TURKEY || now == NET
         val m = ms[now] ?: 0
         return (if (t) "ترکیه" else "ایران") + if (m > 0) " ($m میلی‌ثانیه)" else ""
     }
@@ -96,7 +103,7 @@ object Gtr {
      * «خودکار»: server 2 only when it is clearly faster (a quarter and 20 ms), so it does not go back and forth.
      */
     fun pick(choice: String, now: String, measured: (String) -> Int): String {
-        val order = if (choice == "tr") listOf(TURKEY, MAIN, BACKUP) else listOf(MAIN, BACKUP, TURKEY)
+        val order = (if (choice == "tr") listOf(TURKEY, MAIN) else listOf(MAIN, TURKEY)) + SPARE
         if (choice != "auto") return order.firstOrNull { measured(it) >= 0 } ?: now
         val a = measured(MAIN)
         val b = measured(TURKEY)
@@ -104,7 +111,7 @@ object Gtr {
             val faster = if (now == TURKEY) b <= a else b * 4 <= a * 3 && a - b >= 20
             return if (faster) TURKEY else MAIN
         }
-        return if (a >= 0) MAIN else if (b >= 0) TURKEY else if (measured(BACKUP) >= 0) BACKUP else now
+        return if (a >= 0) MAIN else if (b >= 0) TURKEY else SPARE.firstOrNull { measured(it) >= 0 } ?: now
     }
 
     /** ms of an answer over an open connection (any answer but the CDN's own 5xx), or -1 */

@@ -45,7 +45,7 @@ object Fonts {
 // ------------------------------------------------------------------------------------- Game profile
 
 /** gamefa's own games (owner 2026-12-22: "four games allowed"; 2026-12-23: "eight games so far") */
-internal val GAMES = setOf("gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz")
+internal val GAMES = setOf("gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6")
 
 /**
  * Game profile: a game's read areas, how its translations look, and the game pages it translates.

@@ -909,6 +909,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_engine_remove_tv(
     ): Int
+    external fun uniffi_vi_translator_ffi_checksum_method_engine_say_on_tv(
+    ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_engine_screen_json(
     ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_engine_set_target_lang(
@@ -922,6 +924,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_vi_translator_ffi_checksum_method_engine_stop_tv_server(
     ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_engine_take_snapshot(
+    ): Int
+    external fun uniffi_vi_translator_ffi_checksum_method_engine_tv_voice_ready(
+    ): Int
+    external fun uniffi_vi_translator_ffi_checksum_method_engine_tv_voice_taken(
     ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_engine_update_config(
     ): Int
@@ -1075,6 +1081,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_vi_translator_ffi_fn_method_engine_remove_tv(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_vi_translator_ffi_fn_method_engine_say_on_tv(`ptr`: Long,`file`: RustBuffer.ByValue,`speed`: Float,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
     external fun uniffi_vi_translator_ffi_fn_method_engine_screen_json(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_vi_translator_ffi_fn_method_engine_set_target_lang(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1089,6 +1097,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_vi_translator_ffi_fn_method_engine_take_snapshot(`ptr`: Long,`rgba`: RustBuffer.ByValue,`width`: Int,`height`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_vi_translator_ffi_fn_method_engine_tv_voice_ready(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    external fun uniffi_vi_translator_ffi_fn_method_engine_tv_voice_taken(`ptr`: Long,`n`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_vi_translator_ffi_fn_method_engine_update_config(`ptr`: Long,`patch`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_vi_translator_ffi_fn_clone_enginelistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1553,6 +1565,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_remove_tv() and 0xFFFF) != 14340) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_say_on_tv() and 0xFFFF) != 50104) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_screen_json() and 0xFFFF) != 59828) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1572,6 +1587,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_take_snapshot() and 0xFFFF) != 51815) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_tv_voice_ready() and 0xFFFF) != 6839) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_tv_voice_taken() and 0xFFFF) != 31976) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_update_config() and 0xFFFF) != 49896) {
@@ -1998,6 +2019,29 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 
     override fun write(value: ULong, buf: ByteBuffer) {
         buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterFloat: FfiConverter<Float, Float> {
+    override fun lift(value: Float): Float {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Float {
+        return buf.getFloat()
+    }
+
+    override fun lower(value: Float): Float {
+        return value
+    }
+
+    override fun allocationSize(value: Float) = 4UL
+
+    override fun write(value: Float, buf: ByteBuffer) {
+        buf.putFloat(value)
     }
 }
 
@@ -2699,6 +2743,11 @@ public interface EngineInterface {
     fun `removeTv`(`id`: kotlin.String): kotlin.Boolean
     
     /**
+     * Say this voice (a sound file of this device) on the TV: its number, 0 when no TV waits for one.
+     */
+    fun `sayOnTv`(`file`: kotlin.String, `speed`: kotlin.Float): kotlin.ULong
+    
+    /**
      * The game page on show now, for a view opened after it appeared: {"layout", "reason"}.
      */
     fun `screenJson`(): kotlin.String
@@ -2736,6 +2785,16 @@ public interface EngineInterface {
      * "blocks" [{"rect", "en", "segs", "lines", "align", "fg", "bg", …}], "service", "lang", "rtl", "ms"}.
      */
     fun `takeSnapshot`(`rgba`: kotlin.ByteArray, `width`: kotlin.UInt, `height`: kotlin.UInt): kotlin.String
+    
+    /**
+     * Is a connected TV waiting to say the dub from its own speakers (a TV app that can)?
+     */
+    fun `tvVoiceReady`(): kotlin.Boolean
+    
+    /**
+     * Did a TV take that voice? If not, it is called off, for this device to say.
+     */
+    fun `tvVoiceTaken`(`n`: kotlin.ULong): kotlin.Boolean
     
     /**
      * Change some settings: `patch` is a JSON object of the settings to change (as in
@@ -3328,6 +3387,24 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Say this voice (a sound file of this device) on the TV: its number, 0 when no TV waits for one.
+     */override fun `sayOnTv`(`file`: kotlin.String, `speed`: kotlin.Float): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_vi_translator_ffi_fn_method_engine_say_on_tv(
+        it,
+        
+        FfiConverterString.lower(`file`),
+        FfiConverterFloat.lower(`speed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * The game page on show now, for a view opened after it appeared: {"layout", "reason"}.
      */override fun `screenJson`(): kotlin.String {
             return FfiConverterString.lift(
@@ -3443,6 +3520,39 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         FfiConverterByteArray.lower(`rgba`),
         FfiConverterUInt.lower(`width`),
         FfiConverterUInt.lower(`height`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Is a connected TV waiting to say the dub from its own speakers (a TV app that can)?
+     */override fun `tvVoiceReady`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_vi_translator_ffi_fn_method_engine_tv_voice_ready(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Did a TV take that voice? If not, it is called off, for this device to say.
+     */override fun `tvVoiceTaken`(`n`: kotlin.ULong): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_vi_translator_ffi_fn_method_engine_tv_voice_taken(
+        it,
+        
+        FfiConverterULong.lower(`n`),_status)
 }
     }
     )

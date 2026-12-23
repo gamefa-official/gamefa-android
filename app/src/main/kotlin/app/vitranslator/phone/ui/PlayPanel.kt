@@ -266,6 +266,11 @@ class PlayPanel(h: Host) : Panel(h) {
         fun drawMore() {
             dubMore.removeAllViews()
             if (!dubOn(h.act)) return
+            // 0.6.51 (owner 2026-12-23): the voice from the TV's own speakers, off until chosen
+            val tvCard = k.card(12)
+            tvCard.addView(k.switch("دوبله از بلندگوی تلویزیون", app.vitranslator.phone.run.Dub.tvOut(h.act)) { app.vitranslator.phone.run.Dub.setTvOut(h.act, it) })
+            tvCard.addView(k.muted("فقط برای تلویزیون و تی‌وی‌باکس اندرویدی: برنامهٔ Gamefa TV نسخهٔ 1.0.17 یا بالاتر روی تلویزیون وصل باشد. خاموش: صدا از گوشی. اگر تلویزیون جواب ندهد، صدا خودش از گوشی می‌آید.", small = true))
+            dubMore.addView(tvCard.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
             val card = k.card(12)
             card.addView(k.text("دوبلهٔ بیشتر (سلیقه‌ای)", k.base, k.text, k.bold))
             card.addView(k.muted("پیش‌فرض: فقط شخصیت‌های داستان. اگر دوست دارید، این‌ها را هم روشن کنید؛ هر وقت شخصیتی از داستان حرف بزند، نوبت با اوست.", small = true).apply { setPadding(0, k.dp(4), 0, k.dp(4)) })

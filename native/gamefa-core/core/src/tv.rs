@@ -94,6 +94,8 @@ pub struct Tvs {
     local: Mutex<String>,
     /// when each connected TV's page last asked for the overlays, by TV id (not saved)
     seen: Mutex<Vec<(String, Instant)>>,
+    /// the dub from a TV's own speakers
+    pub voice: crate::tv_voice::TvVoice,
 }
 
 /// An offer this old is from a TV that stopped showing its code.

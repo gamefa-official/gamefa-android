@@ -1112,6 +1112,14 @@ object Offline {
         pool.execute { download(k) }
     }
 
+    /** The line's dub on the phone, fetched if it is not (0.6.51: what the TV is to say is given to it from here). */
+    fun fetchAudio(k: String, done: () -> Unit) {
+        pool.execute {
+            if (::audioDir.isInitialized && audioFile(k) == null) download(k)
+            done()
+        }
+    }
+
     private fun download(k: String): Boolean = AUDIO.any { download(it, k) }
 
     private fun download(base: String, k: String): Boolean {

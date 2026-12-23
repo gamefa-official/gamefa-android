@@ -373,12 +373,19 @@ class Dub(private val ctx: Context) {
         waiting = queue.size
     }
 
-    private fun play(k: String, attempt: Int, at: Long) {
+    private fun play(k: String, attempt: Int, at: Long, fetched: Boolean = false) {
         release()
         current = k
         curAt = at
         val mp = MediaPlayer()
         player = mp
+        // 0.6.51 (owner 2026-12-23: "someone with an Android TV: the dub from the TV's speaker, optional"): the TV gets the
+        // phone's copy of the voice; the phone plays it too, silently, so the queue goes on as always, and aloud when no TV takes it
+        val tv = tvOut(ctx) && App.core.tvSpeaks()
+        if (tv && !fetched && Offline.audioFile(k) == null) {
+            Offline.fetchAudio(k) { handler.post { if (running && player === mp) play(k, attempt, at, true) } }
+            return
+        }
         try {
             mp.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             // the phone's own copy first (offline, instant); else the server's, kept for next time
@@ -398,6 +405,23 @@ class Dub(private val ctx: Context) {
                     topSpeed = maxOf(topSpeed, speed)
                 } catch (e: Exception) {
                     // (a phone that cannot: at its own speed)
+                }
+                val n = if (tv && local != null) App.core.sayOnTv(local.path, speed) else 0L
+                if (n > 0) {
+                    it.setVolume(0f, 0f)
+                    handler.postDelayed({
+                        if (App.core.tvTook(n)) {
+                            onTv++
+                        } else {
+                            tvMissed++
+                            if (player === it) try {
+                                it.seekTo(0)
+                                it.setVolume(1f, 1f)
+                            } catch (e: IllegalStateException) {
+                                // (over already)
+                            }
+                        }
+                    }, TV_TAKES_MS)
                 }
                 it.start()
                 played++
@@ -460,6 +484,16 @@ class Dub(private val ctx: Context) {
         @Volatile var skipped = 0
         /** 0.6.44: the lines said besides the story's (the street's, without a name, the game's texts) */
         @Volatile var extra = 0
+        /** 0.6.51: the lines a TV said from its own speakers, and those it did not take (the phone said them) */
+        @Volatile var onTv = 0
+        @Volatile var tvMissed = 0
+        /** the TV asks all the time and fetches from the phone at once; past this it is not there */
+        private const val TV_TAKES_MS = 600L
+
+        /** 0.6.51: the dub from the TV's speakers (off until chosen) */
+        fun tvOut(ctx: Context): Boolean = ctx.getSharedPreferences("gamefa", 0).getBoolean("dub_tv", false)
+
+        fun setTvOut(ctx: Context, on: Boolean) = ctx.getSharedPreferences("gamefa", 0).edit().putBoolean("dub_tv", on).apply()
         private const val ASKING = 0
         private const val READY = 1
         private const val FAILED = 2
@@ -500,7 +534,7 @@ class Dub(private val ctx: Context) {
         fun named(en: String) = NAMED.containsMatchIn(en)
 
         // 0.4.43 (owner 2026-11-22: "check the faster dub works"): voices started faster, sped up mid-line, the top speed
-        fun status(): String = "ticks=$ticks on=$on seen=$seen named=$named tried=$tried played=$played nonames=$noNames err=$lastErr lag=$lag q=$waiting skip=$skipped extra=$extra fast=$fast mid=$fastMid top=${"%.2f".format(java.util.Locale.US, topSpeed)} ${perf()} live=${Live.state} last=$lastLine"
+        fun status(): String = "ticks=$ticks on=$on seen=$seen named=$named tried=$tried played=$played nonames=$noNames err=$lastErr lag=$lag q=$waiting skip=$skipped extra=$extra tv=${App.core.tvSpeaks()}/$onTv/$tvMissed fast=$fast mid=$fastMid top=${"%.2f".format(java.util.Locale.US, topSpeed)} ${perf()} live=${Live.state} last=$lastLine"
 
         /**
          * 0.4.91 (owner 2026-11-25, checklist Z2: "the delay measured on the phone"): the core's last minute, in ms -

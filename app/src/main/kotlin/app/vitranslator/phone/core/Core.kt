@@ -122,6 +122,15 @@ interface Core {
      * shows nothing while off (kept with the TV). False when there's no such TV (or no core to do it).
      */
     fun setTvOn(id: String, on: Boolean): Boolean = false
+
+    /** 0.6.51: is a connected TV waiting to say the dub from its own speakers (Gamefa TV 1.0.17 and later on Android TV)? */
+    fun tvSpeaks(): Boolean = false
+
+    /** Say this sound file on the TV: its number, 0 when no TV waits for one. */
+    fun sayOnTv(file: String, speed: Float): Long = 0L
+
+    /** Did a TV take that voice? If not, it is called off, and the phone says it. */
+    fun tvTook(n: Long): Boolean = false
 }
 
 /**

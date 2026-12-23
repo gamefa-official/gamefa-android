@@ -838,6 +838,21 @@ impl Engine {
         self.live.tvs.set_on(&id, on)
     }
 
+    /// Is a connected TV waiting to say the dub from its own speakers (a TV app that can)?
+    pub fn tv_voice_ready(&self) -> bool {
+        self.live.tvs.voice.ready()
+    }
+
+    /// Say this voice (a sound file of this device) on the TV: its number, 0 when no TV waits for one.
+    pub fn say_on_tv(&self, file: String, speed: f32) -> u64 {
+        std::fs::read(&file).map(|sound| self.live.tvs.voice.say(sound, speed)).unwrap_or(0)
+    }
+
+    /// Did a TV take that voice? If not, it is called off, for this device to say.
+    pub fn tv_voice_taken(&self, n: u64) -> bool {
+        self.live.tvs.voice.taken(n)
+    }
+
     /// Disconnect a TV: its key stops working, and the TV shows a new code.
     pub fn remove_tv(&self, id: String) -> bool {
         self.live.tvs.remove_id(&id)

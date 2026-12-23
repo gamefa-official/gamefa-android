@@ -103,7 +103,7 @@ pub fn route(req: &Request, s: TcpStream, cfg: &Mutex<Config>, live: &Live, serv
     let (path, query) = (req.path.as_str(), req.query.as_str());
     match path {
         // the TV app's page: the overlays over the whole picture, for a connected TV only (its key in t=)
-        "/tv" | "/tv.json" | "/tv/forget" if !live.tvs.allowed(param(query, "t")) => respond(s, "403 Forbidden", "text/plain", b"not connected"),
+        "/tv" | "/tv.json" | "/tv/forget" | "/tv/voice" if !live.tvs.allowed(param(query, "t")) => respond(s, "403 Forbidden", "text/plain", b"not connected"),
         "/tv" => {
             live.tvs.touch(param(query, "t"));
             serve(s, if old_browser(&req.user_agent) { "legacy/tv.html" } else { "tv.html" })
@@ -114,6 +114,8 @@ pub fn route(req: &Request, s: TcpStream, cfg: &Mutex<Config>, live: &Live, serv
             live.tvs.touch(param(query, "t"));
             tv_state(cfg, live, s, param(query, "t"), param(query, "h"))
         }
+        // the dub for the TV's own speakers: the next voice after the last one it played (`n`)
+        "/tv/voice" => tv_voice(live, s, param(query, "t"), param(query, "n").parse().unwrap_or(0)),
         // the TV disconnected itself: its key is forgotten
         "/tv/forget" => {
             live.tvs.remove_token(param(query, "t"));
@@ -202,6 +204,29 @@ pub fn tv_state(cfg: &Mutex<Config>, live: &Live, mut s: TcpStream, token: &str,
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// The next voice of the dub, for a TV app that plays it from the TV's own speakers: its number in `X-Voice`, its speed
+/// in `X-Speed`. The answer waits a few seconds for one, then is 204. A TV switched off in the app gets none.
+fn tv_voice(live: &Live, mut s: TcpStream, token: &str, seen: u64) {
+    use std::io::Write;
+    let start = std::time::Instant::now();
+    while start.elapsed() < crate::tv_voice::ANSWER_WITHIN {
+        if live.tvs.showing(token) {
+            live.tvs.voice.ask();
+            if let Some((n, speed, sound)) = live.tvs.voice.after(seen) {
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nX-Voice: {n}\r\nX-Speed: {speed:.2}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    sound.len()
+                );
+                let _ = s.set_nodelay(true);
+                let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&sound));
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 }
 
 /// The font families the pages have (fonts.css): what an area's font can be on a device without
@@ -361,6 +386,31 @@ mod tests {
         assert!(!live.tvs.allowed("key1"));
         server.stop();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The dub from the TV's speakers: a connected TV's question waits for the voice and gets it once.
+    #[test]
+    fn a_connected_tv_gets_the_next_voice() {
+        let (cfg, live) = (Arc::new(Mutex::new(Config::default())), Arc::new(Live::default()));
+        live.tvs.add(crate::tv::PairedTv { id: "tv1".into(), name: "TV".into(), token: "key1".into(), off: false });
+        let server = TvServer::start(0, cfg, live.clone(), None).unwrap();
+        assert!(get(server.port, "/tv/voice?t=nope").0.starts_with("HTTP/1.1 403"));
+        assert_eq!(live.tvs.voice.say(vec![7], 1.0), 0, "no TV has asked yet");
+        let port = server.port;
+        let tv = std::thread::spawn(move || get(port, "/tv/voice?t=key1&n=0"));
+        let n = (0..200)
+            .find_map(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                Some(live.tvs.voice.say(vec![7, 8, 9], 1.3)).filter(|n| *n > 0)
+            })
+            .expect("the TV's question waits");
+        let (head, body) = tv.join().unwrap();
+        assert!(head.starts_with("HTTP/1.1 200") && head.contains(&format!("X-Voice: {n}")) && head.contains("X-Speed: 1.30"), "{head}");
+        assert_eq!(body, [7, 8, 9]);
+        assert!(live.tvs.voice.taken(n));
+        // switched off in the app: it says nothing
+        live.tvs.set_on("tv1", false);
+        assert!(get(server.port, "/tv/voice?t=key1&n=0").0.starts_with("HTTP/1.1 204"));
     }
 
     #[test]
