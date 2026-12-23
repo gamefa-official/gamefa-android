@@ -508,41 +508,34 @@ class PlayPanel(h: Host) : Panel(h) {
         cfg.touched("areas")
     }
 
-    /** 0.6.42: gamefa's four games, two a row; the one in use is lit. A game's own copy (a changed profile) is used again
-     *  when the player comes back to that game. */
+    /** 0.6.42: the game being played, chosen right here. A game's own copy (a changed profile) is used again when the player
+     *  comes back to that game. 0.6.50 (owner 2026-12-23: "a drop-down, not so crowded"): one line that opens the list, in
+     *  place of nine buttons. */
     private fun drawGames() {
+        val list = cfg.builtins().filter { it.optString("game") in GAMES }.map { it.optString("game") to it.optString("name") }
+        val now = cfg.activeProfile()?.optString("game")?.ifEmpty { "gta6" } ?: "gta6"
+        // (refresh() comes with every change of state: the same choice is not built again under the player's finger)
+        if (games.tag == now to list) return
+        games.tag = now to list
         games.removeAllViews()
-        val prefs = h.act.getSharedPreferences("gamefa", 0)
-        val now = cfg.activeProfile()?.optString("game")?.ifEmpty { "gta6" }
-        games.addView(k.text("بازی شما", k.base, k.text, k.bold))
-        val list = cfg.builtins().filter { it.optString("game") in GAMES }
-        for (pair in list.chunked(2)) {
-            val row = k.row(gap = 8)
-            for (g in pair) {
-                val id = g.optString("game")
-                val on = id == now
-                row.addView(k.text((if (on) "✓ " else "") + g.optString("name"), k.base - 1f, if (on) k.text else k.muted, k.bold).apply {
-                    gravity = Gravity.CENTER
-                    textDirection = View.TEXT_DIRECTION_LTR
-                    maxLines = 2
-                    minHeight = k.dp(46)
-                    background = k.round(if (on) k.accentSoft else k.panel2, 11, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
-                    setPadding(k.dp(8), k.dp(8), k.dp(8), k.dp(8))
-                    contentDescription = g.optString("name")
-                    isSelected = on
-                    setOnClickListener {
-                        if (on) return@setOnClickListener
-                        cfg.activeProfile()?.let { prefs.edit().putString("prof_" + it.optString("game").ifEmpty { "gta6" }, it.optString("id")).apply() }
-                        val last = prefs.getString("prof_$id", null)
-                        val own = cfg.profiles().any { it.optString("id") == last && it.optString("game") == id }
-                        cfg.useProfile(if (own) last!! else g.optString("id"))
-                        h.rerender()
-                    }
-                }, LinearLayout.LayoutParams(0, -1, 1f).apply { if (g !== pair[0]) marginStart = k.dp(8) })
-            }
-            games.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
+        val pick = k.select(list, now, "بازی شما") { playGame(it) }.apply {
+            typeface = k.bold
+            background = k.round(k.accentSoft, 11, k.accentUi, 1.5)
+            contentDescription = "بازی شما: " + (list.firstOrNull { it.first == now }?.second ?: "")
         }
+        games.addView(k.text("بازی شما", k.base, k.text, k.bold))
+        games.addView(pick, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
         games.setPadding(0, 0, 0, k.dp(12))
+    }
+
+    private fun playGame(id: String) {
+        val prefs = h.act.getSharedPreferences("gamefa", 0)
+        cfg.activeProfile()?.let { prefs.edit().putString("prof_" + it.optString("game").ifEmpty { "gta6" }, it.optString("id")).apply() }
+        val last = prefs.getString("prof_$id", null)
+        val own = cfg.profiles().any { it.optString("id") == last && it.optString("game") == id }
+        val first = cfg.builtins().firstOrNull { it.optString("game") == id }?.optString("id") ?: return
+        cfg.useProfile(if (own) last!! else first)
+        h.rerender()
     }
 
     override fun refresh() {
