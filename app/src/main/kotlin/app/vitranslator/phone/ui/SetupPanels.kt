@@ -155,7 +155,7 @@ class SourcePanel(h: Host) : Panel(h) {
         val st = app.vitranslator.phone.card.UsbCards.check(h.act)
         // (a card seen over USB the app may use is read with its own USB video driver)
         val found = st.kind == app.vitranslator.phone.card.UsbCards.Kind.CAMERA || st.kind == app.vitranslator.phone.card.UsbCards.Kind.USB_NOT_CAMERA
-        add(k.row(k.grow(k.text(CardText.status(st), k.base - 1f, if (found) k.text else k.muted, k.bold)),
+        add(k.row(k.grow(k.text(CardText.status(st), k.base - 1f, if (found) k.ok else k.muted, k.bold)),
             k.button(T("Check again")) { refresh() }, gap = 10).apply { layoutParams = lp(10) })
         val dev = st.device
         if (st.kind == app.vitranslator.phone.card.UsbCards.Kind.USB_NEEDS_PERMISSION && dev != null) {

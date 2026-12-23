@@ -522,7 +522,10 @@ class PlayPanel(h: Host) : Panel(h) {
     override fun refresh() {
         drawGames()
         langs = App.core.languages()
-        if (overlayUrl == null && Prefs(h.act).preview) h.io {
+        val running = Live.state in listOf(Live.State.STARTING, Live.State.CONNECTING, Live.State.READING)
+        // (0.6.43, crash #2113, "Main thread stuck 5 s" on a phone of 3 GB: the web engine started with the app, for a picture
+        // that comes only with the translation)
+        if (running && overlayUrl == null && Prefs(h.act).preview) h.io {
             val url = App.core.localViewerUrl()
             if (url != null) h.ui {
                 val w = if (overlayUrl == null) tvPageNow() else null
@@ -534,7 +537,6 @@ class PlayPanel(h: Host) : Panel(h) {
                 }
             }
         }
-        val running = Live.state in listOf(Live.State.STARTING, Live.State.CONNECTING, Live.State.READING)
         start.text = if (running) T("Stop") else T("Start translating")
         start.background = if (running) k.round(k.panel2, 9, k.line) else k.sunset(9)
         start.setTextColor(if (running) k.text else Color.WHITE)

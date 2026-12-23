@@ -7,16 +7,16 @@ import app.vitranslator.phone.card.UsbCards
 object CardText {
     /** The Source panel's line for the card. */
     fun status(s: UsbCards.Status): String = when (s.kind) {
-        UsbCards.Kind.CAMERA -> T("A capture card is plugged in.")
+        UsbCards.Kind.CAMERA -> READY
         UsbCards.Kind.USB_NEEDS_PERMISSION -> T("The phone sees {name} over USB. Allow the app to use it: it is read with the app's own USB video driver.", "name" to s.name)
-        UsbCards.Kind.USB_NOT_CAMERA -> notCamera(s)
+        UsbCards.Kind.USB_NOT_CAMERA -> READY
         UsbCards.Kind.USB_OTHER -> T("A USB device is plugged in ({name}), but not a video one. If it's the capture card: try another cable or adapter, or a powered USB hub (some cards need more power than the phone gives).", "name" to s.name)
         UsbCards.Kind.NOTHING -> T("No capture card found. Plug it in, then check again. Some phones need USB OTG turned on in their settings.")
         UsbCards.Kind.NO_HOST -> T("No USB device found, and this phone doesn't say it supports USB devices (USB OTG). Plug the card in, then check again.")
     }
 
-    private fun notCamera(s: UsbCards.Status) =
-        T("The phone sees {name} over USB, and the app may use it. Android doesn't offer it to apps as a camera (some Galaxy phones and tablets don't), so the app reads it with its own USB video driver.", "name" to s.name)
+    /** 0.6.43 (support #1472: the long sentence about the card's driver was taken for an error, «بررسی دوباره» pressed again and again) */
+    const val READY = "✓ کارت کپچر وصل و آماده است. «شروع ترجمه» را بزنید."
 
     /** Why translating from the card couldn't start (the card not offered as a camera). */
     fun failure(s: UsbCards.Status, driver: String = CardStream.DRIVER_AUTO): String = when (s.kind) {

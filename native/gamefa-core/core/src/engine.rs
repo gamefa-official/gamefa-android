@@ -1051,6 +1051,8 @@ mod cover_tests {
             let (sink, live): (Arc<dyn crate::Sink>, _) = (sink.clone(), live.clone());
             std::thread::spawn(move || present_loop(sink, rx, live));
         }
+        // (the first box is up before the page looks: on a busy computer it looked before anything was there, and that was counted)
+        live.covers.lock().unwrap_or_else(|e| e.into_inner()).insert("subtitles".into(), serde_json::json!({ "seq": 1 }));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let reader = {
             let (live, stop) = (live.clone(), stop.clone());
@@ -3753,6 +3755,8 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         // still — a night or a sunset's light, a dim screen found a little bigger or smaller each frame — though
         // what it said didn't change)
         "wait": s.shown.is_none(),
+        // (Gamefa, F207: a list of chats: no bubbles will come, see live::phone_once)
+        "list": s.list,
     });
     *ctx.live.phone_seen.lock().unwrap() = Some(now);
     let mut up = ctx.live.phone.lock().unwrap();

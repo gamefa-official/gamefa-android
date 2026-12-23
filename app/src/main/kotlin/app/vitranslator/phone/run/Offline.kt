@@ -249,6 +249,7 @@ object Offline {
             if (c.responseCode == 409) appCtx?.let { DevKey.forget(it) }
             if (c.responseCode != 200) {
                 note("vi HTTP ${c.responseCode}")
+                if (c.responseCode == 402) appCtx?.let { shut(it) }
                 return if (c.responseCode == 409 || c.responseCode == 503) null else c.responseCode == 304 && vdb != null
             }
             // (0.5.6: read piece by piece straight into a new database beside the old, then swapped; never whole in memory)
@@ -607,6 +608,12 @@ object Offline {
                         }
                         // (gtr no longer knows this phone's key: registered again at the next try)
                         409 -> DevKey.forget(ctx)
+                        // (0.6.43: no subscription yet: it comes by itself once the access opens, see opened)
+                        402 -> {
+                            shut(ctx)
+                            fullRefused = "بستهٔ ترجمهٔ آفلاین با اشتراک باز می‌شود. بعد از فرستادن رسید، خودش دانلود می‌شود."
+                            if (!quiet) say(ctx, fullRefused)
+                        }
                         200 -> if (freeMb(ctx) < needMb(ctx)) {
                             if (!quiet) say(ctx, "برای نسخهٔ کامل آفلاین حدود ${needMb(ctx)} مگابایت جای خالی لازم است، ولی گوشی فقط ${freeMb(ctx)} مگابایت جا دارد. کمی جا خالی کنید و دوباره «ترجمهٔ آفلاین» را بزنید.")
                             lowRoom = true
@@ -826,6 +833,37 @@ object Offline {
         return past < 0 || past > if (here && sp.getBoolean("pack_ok_$name", false)) CHECK_MS else RETRY_MS
     }
 
+    /**
+     * 0.6.43 (support #1472: offline translation chosen, and no pack on the phone after the receipt was sent: gtr had refused it
+     * before, 402, and it was asked again only hours later): a pack was refused for want of a subscription...
+     */
+    private fun shut(ctx: Context) {
+        ctx.getSharedPreferences("gamefa", 0).edit().putBoolean("pack_shut", true).apply()
+        Sub.fresh(ctx, 5000)
+    }
+
+    @Volatile
+    private var openedAt = 0L
+
+    /** ...and the access is open now ([Sub.heard]): the refused packs asked for at once (at most every 10 minutes). */
+    fun opened(ctx: Context) {
+        val sp = ctx.getSharedPreferences("gamefa", 0)
+        if (!sp.getBoolean("pack_shut", false)) return
+        val now = System.currentTimeMillis()
+        if (now - openedAt in 0 until 600_000L) return
+        openedAt = now
+        note("asked again: the access is open")
+        sp.edit().putBoolean("pack_shut", false).remove("pack_at_vi").remove("pack_at_gtr").remove("near_try").apply()
+        val app = ctx.applicationContext
+        pool.execute {
+            try {
+                sync(app)
+            } catch (e: Exception) {
+                Log.w(TAG, "sync, access open", e)
+            }
+        }
+    }
+
     private fun checked(sp: android.content.SharedPreferences, name: String, ok: Boolean?) {
         if (ok != null) sp.edit().putLong("pack_at_$name", System.currentTimeMillis()).putBoolean("pack_ok_$name", ok).apply()
     }
@@ -880,6 +918,7 @@ object Offline {
             if (c.responseCode == 409) DevKey.forget(ctx)
             if (c.responseCode != 200) {
                 note("gtr HTTP ${c.responseCode}")
+                if (c.responseCode == 402) shut(ctx)
                 return if (c.responseCode == 409 || c.responseCode == 503) null else c.responseCode == 304 && gdb != null
             }
             // (a server before 0.48.0 sends its whole old pack, without this header: not read)

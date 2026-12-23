@@ -101,6 +101,18 @@ object SubShop {
         )
     }
 
+    /** 0.6.43: a newcomer's free hours (gtr 0.61.0), what the page says of them; null: none */
+    fun newcomer(j: JSONObject, now: Long, at: (Long) -> String = ::hour): String? {
+        val n = j.optJSONObject("newcomer") ?: return null
+        val until = n.optLong("until")
+        if (until <= now) return null
+        return if (n.optLong("start") > 0) "آزمایش رایگان شما تا ساعت ${at(until)} باز است ✓ زیرنویس و دوبله کار می‌کند. برای بعد از آن، همین‌جا اشتراک بخرید."
+        else "${fa((until - now + 1800) / 3600)} ساعت آزمایش رایگان دارید ✓ زمانش از اولین ترجمه شروع می‌شود، نه از حالا. برای بعد از آن، همین‌جا اشتراک بخرید."
+    }
+
+    /** gamefa's Telegram for questions about the subscription (the owner writes it in the panel); null: none */
+    fun telegram(j: JSONObject): String? = j.optJSONObject("support")?.optString("url")?.takeIf { Regex("https://t\\.me/\\w{4,40}").matches(it) }
+
     fun forget() {
         state = null
         note = ""
@@ -262,6 +274,9 @@ object SubShop {
             } else if (j != null) {
                 val trial = j.optLong("trial")
                 val active = j.optBoolean("active") && trial == 0L
+                val new = newcomer(j, System.currentTimeMillis() / 1000)
+                // 0.6.43 (owner 2026-12-23: "write in red at the top: send the receipt's picture right here, so it is activated")
+                if (!active && !j.optBoolean("waiting")) col.addView(k.text("لطفاً عکس رسید واریزی را در همین قسمت ارسال کنید تا اشتراک شما فعال شود.", k.base + 0.5f, k.err, k.bold), wide(0).apply { bottomMargin = k.dp(10) })
                 if (active) {
                     // 0.6.39 (owner 2026-12-23: "once it is active: no card numbers and no receipt until it ends; only the dates")
                     col.addView(k.text("اشتراک شما فعال است ✓", k.base + 1f, k.text, k.bold))
@@ -269,7 +284,8 @@ object SubShop {
                         k.row(k.grow(k.muted(what)), k.text(said, k.base, k.text, k.bold)).apply { setPadding(0, k.dp(5), 0, k.dp(5)) }
                     }.toTypedArray()), wide())
                     col.addView(k.muted("با همین حساب روی یک موبایل و یک کامپیوتر کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", small = true), wide())
-                } else if (!j.optBoolean("waiting")) col.addView(k.text(if (Sub.get(act).free) "ترجمه فعلاً برای همه رایگان است؛ از حالا می‌توانید اشتراک بخرید." else "اشتراک ندارید. زیرنویس و دوبلهٔ فارسی با اشتراک باز می‌شود؛ سایت، پیام‌ها و نقشه رایگان است."))
+                } else if (new != null) col.addView(k.text(new, k.base, k.ok, k.bold))
+                else if (!j.optBoolean("waiting")) col.addView(k.text(if (Sub.get(act).free) "ترجمه فعلاً برای همه رایگان است؛ از حالا می‌توانید اشتراک بخرید." else "اشتراک ندارید. زیرنویس و دوبلهٔ فارسی با اشتراک باز می‌شود؛ سایت، پیام‌ها و نقشه رایگان است."))
                 val to = cards(j)
                 if (active) Unit
                 else if (j.optBoolean("waiting")) col.addView(k.text(
@@ -286,15 +302,25 @@ object SubShop {
                 else form(act, k, col, j, to, ::wide, ::outline)
                 if (note.isNotEmpty()) col.addView(k.text(note, k.base - 0.5f, k.text, k.bold).apply { gravity = Gravity.CENTER }, wide())
                 if (!active) col.addView(k.muted("اشتراک بعد از بررسی رسید شروع می‌شود." + (if (j.optInt("back_days") > 0) " تا ${fa(j.optInt("back_days"))} روز بعد از تأیید، با پیام به پشتیبانی کل پول به همان کارت برمی‌گردد. شمارهٔ کارت و عکس رسید بعد از این مهلت پاک می‌شوند." else ""), small = true), wide(10))
-                val pays = j.optJSONArray("pays")
-                if (!active && pays != null && pays.length() > 0) {
+                // (a newcomer's free hours are said above, not as a payment)
+                val pays = j.optJSONArray("pays")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("state") != "new" } }.orEmpty()
+                if (!active && pays.isNotEmpty()) {
                     col.addView(k.text("پرداخت‌های من", k.base - 0.5f, k.text, k.bold), wide(10))
-                    for (n in 0 until pays.length()) pays.getJSONObject(n).let { p ->
+                    for (p in pays) {
                         val why = p.optString("why")
                         col.addView(k.muted("${day(p.optLong("at"))} · ${p.optString("plan")} · ${money(p.optLong("price"))} · ${p.optString("text")}${if (why.isEmpty()) "" else ": $why"}", small = true), wide(4))
                     }
                 }
             } else col.addView(k.muted(note.ifEmpty { "در حال گرفتن…" }))
+            j?.let { telegram(it) }?.let { url ->
+                col.addView(outline("پشتیبانی تلگرامی (فقط اشتراک)") {
+                    try {
+                        act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (e: Exception) {
+                        android.widget.Toast.makeText(act, "برنامه‌ای برای باز کردن تلگرام پیدا نشد: \u2066${url.removePrefix("https://")}\u2069", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }, wide(10))
+            }
             col.addView(outline("تازه کردن") { load(act) }.apply { alpha = if (busy) 0.5f else 1f }, wide(10))
         }
         changed = { draw() }

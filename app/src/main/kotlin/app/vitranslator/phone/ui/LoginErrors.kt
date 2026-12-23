@@ -12,6 +12,9 @@ import javax.net.ssl.SSLException
 import javax.net.ssl.SSLPeerUnverifiedException
 
 internal object LoginErrors {
+    /** A phone number inside a Persian sentence: no spaces, and whole from left to right ("0912 345 6789" came out as "6789 345 0912"). */
+    fun ltr(number: String) = if (number.isEmpty()) number else "\u2066" + number.replace(" ", "") + "\u2069"
+
     const val offline = "گوشی اکنون به شبکه‌ای وصل نیست. وای‌فای یا دادهٔ همراه را روشن کنید."
     const val dns = "نشانی سایت گیمفا پیدا نشد (DNS). با شبکهٔ دیگری امتحان کنید."
     const val connect = "اتصال به سایت گیمفا برقرار نشد. با شبکهٔ دیگری امتحان کنید."

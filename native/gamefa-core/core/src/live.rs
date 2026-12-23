@@ -45,6 +45,9 @@ pub struct Live {
     pub phone_pieces: Mutex<Vec<crate::phone::Seen>>,
     /// The phone's translations are up (its overlay window shows).
     pub phone_active: AtomicBool,
+    /// (Gamefa, F207) when the phone's bubbles were last on the TV, and since when the first reading is waited for: see
+    /// [`phone_once`]
+    pub phone_twice: Mutex<(Option<std::time::Instant>, Option<std::time::Instant>)>,
     /// The game's buttons bottom right, translated (a pages script's `alongside` page: its layout), drawn
     /// beside whatever else is up.
     pub buttons: Mutex<Option<serde_json::Value>>,
@@ -145,6 +148,44 @@ pub fn overlay_state(cfg: &Mutex<crate::config::Config>, live: &Live) -> serde_j
     })
 }
 
+/// (Gamefa, F207, support #1471, a player with an LG TV, 2026-12-23: "the phone's texts are in two places, the picture is
+/// crowded"): GTA VI's phone in the hand is read twice, whole (its messages in bubbles beside it) and by the plain read
+/// area `phone`, whose words stood in a dark box at the left as well. The TV draws one of them: the bubbles, and the box
+/// only where there are none (a list of chats, an app's page). While the first reading of the phone is awaited the box
+/// waits too, 5 s at most, and it does not come up for a moment when the bubbles go.
+/// Only for the TV page: the phone's own screen shows the messages of the read area in a half of its own.
+pub fn phone_once(live: &Live, state: &mut serde_json::Value, now: std::time::Instant) {
+    let since = |t: &Option<std::time::Instant>| t.map(|t| now.saturating_duration_since(t));
+    let (hide, wait) = {
+        let p = &state["phone"];
+        let some = |v: &serde_json::Value| v.as_array().is_some_and(|a| !a.is_empty());
+        // (the kinds the page draws: renderPhoneRead in common.js)
+        const DRAWN: [&str; 13] = ["msg", "me", "choice", "note", "card", "card_alone", "contact", "contact_alone", "link", "photo", "photo_in", "photo_me", "photo_alone"];
+        let drawn = |i: &serde_json::Value| {
+            let k = i["k"].as_str().unwrap_or("");
+            DRAWN.contains(&k) && (i["text"].as_str().is_some_and(|t| !t.trim().is_empty()) || some(&i["emojis"]) || k.starts_with("photo"))
+        };
+        let up = p["chat"].is_object() || some(&p["pieces"]) || p["read"]["items"].as_array().is_some_and(|a| a.iter().any(drawn));
+        (up, p["wait"] == true && p["list"] != true)
+    };
+    let mut at = live.phone_twice.lock().unwrap();
+    if hide {
+        *at = (Some(now), None);
+    } else if wait {
+        at.1.get_or_insert(now);
+    } else {
+        at.1 = None;
+    }
+    let waiting = wait && since(&at.1).is_some_and(|d| d < std::time::Duration::from_secs(5));
+    if hide || waiting || since(&at.0).is_some_and(|d| d < std::time::Duration::from_secs(3)) {
+        for what in ["shown", "covers"] {
+            if let Some(m) = state[what].as_object_mut() {
+                m.remove("phone");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +209,35 @@ mod tests {
         let ids: Vec<u64> = log.iter().map(|l| l["id"].as_u64().unwrap()).collect();
         assert!(ids.windows(2).all(|w| w[0] < w[1]), "ids increase");
         assert_eq!(log.front().unwrap()["en"], "Line 6");
+    }
+
+    #[test]
+    fn f207_the_phones_messages_are_on_the_tv_once() {
+        use std::time::{Duration, Instant};
+        let live = Live::default();
+        let t0 = Instant::now();
+        // (what the box shows at `s` seconds, with the phone read as `phone`)
+        let boxed = |phone: serde_json::Value, s: f64| {
+            let mut v = serde_json::json!({"shown": {"phone": {"ar": "x"}, "subtitles": {"ar": "y"}}, "covers": {"phone": {"seq": 0}}, "phone": phone});
+            phone_once(&live, &mut v, t0 + Duration::from_secs_f64(s));
+            assert!(v["shown"].get("subtitles").is_some(), "the subtitles are never touched");
+            assert_eq!(v["shown"].get("phone").is_some(), v["covers"].get("phone").is_some());
+            v["shown"].get("phone").is_some()
+        };
+        let wait = || serde_json::json!({"read": null, "wait": true, "list": false});
+        let read = || serde_json::json!({"read": {"items": [{"k": "title", "text": "Lucia"}, {"k": "me", "text": "تقریباً رسیدیم."}]}, "wait": false, "list": false});
+        // the phone comes up: its first reading is awaited, then its bubbles (the picture of #1471)
+        assert!(!boxed(wait(), 0.0) && !boxed(wait(), 2.0) && !boxed(read(), 2.5) && !boxed(read(), 30.0));
+        // put away: no box in the bubbles' place a moment later
+        assert!(!boxed(serde_json::Value::Null, 31.0) && boxed(serde_json::Value::Null, 34.0));
+        // a phone whose messages never come: the box after 5 s, not nothing
+        assert!(!boxed(wait(), 40.0) && !boxed(wait(), 44.0) && boxed(wait(), 45.5));
+        // a list of chats, or a page with nothing the bubbles draw: the box, as before
+        assert!(boxed(serde_json::json!({"read": null, "wait": true, "list": true}), 60.0));
+        assert!(boxed(serde_json::json!({"read": {"items": [{"k": "title", "text": "Contacts"}]}, "wait": false}), 61.0));
+        // a message's bubble at the bottom right, and the phone read piece by piece
+        assert!(!boxed(serde_json::json!({"chat": {"ar": "سلام"}}), 70.0));
+        assert!(!boxed(serde_json::json!({"pieces": [{"ar": "سلام"}]}), 80.0));
     }
 
     #[test]

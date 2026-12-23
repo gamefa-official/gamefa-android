@@ -83,10 +83,12 @@ object Sub {
 
     /** what the server answered to /sub, whoever asked it */
     fun heard(ctx: Context, code: Int, j: JSONObject?) {
-        of(code, j, now())?.let { keep(ctx, it) }
+        val s = of(code, j, now()) ?: return
+        keep(ctx, s)
+        if (s.active(now())) Offline.opened(ctx)
     }
 
-    fun url(key: String) = Gtr.url + "/sub?t=" + (if (BuildConfig.TEST_APP) 1 else 0) + (if (key.isEmpty()) "" else "&key=$key")
+    fun url(key: String) = Gtr.url + "/sub?tg=1&t=" + (if (BuildConfig.TEST_APP) 1 else 0) + (if (key.isEmpty()) "" else "&key=$key")
 
     /** Asks the server now (not on the main thread). */
     fun ask(ctx: Context, wait: Int = 15000) {

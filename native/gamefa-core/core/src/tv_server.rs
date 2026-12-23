@@ -178,6 +178,7 @@ pub fn tv_state(cfg: &Mutex<Config>, live: &Live, mut s: TcpStream, token: &str,
     let start = std::time::Instant::now();
     loop {
         let mut state = crate::live::overlay_state(cfg, live);
+        crate::live::phone_once(live, &mut state, std::time::Instant::now());
         let off = if live.tvs.is_local(token) { !cfg.lock().unwrap().device_overlays } else { !live.tvs.showing(token) };
         if off {
             state["overlays"] = serde_json::Value::Bool(false);

@@ -279,8 +279,9 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         when (r) {
             Ps5.LinkResult.NOT_FOUND, Ps5.LinkResult.SCREEN_CLOSED -> return "PS5 جواب نداد. این‌ها را بررسی کنید:\n" +
                 "۱) صفحهٔ کد (Pair Device) روی PS5 باز بماند تا وصل شود؛ اگر بسته شد یا ۵ دقیقه گذشت، دوباره بازش کنید و عدد تازه را بنویسید.\n" +
-                "۲) گوشی و PS5 به یک مودم وصل باشند (نه «شبکهٔ مهمان») و VPN گوشی خاموش باشد.\n" +
-                "۳) اگر باز نشد، مودم و PS5 را یک بار خاموش و روشن کنید."
+                "۲) PS5 روشن باشد و گوشی و PS5 به یک مودم وصل باشند (نه «شبکهٔ مهمان») و VPN گوشی خاموش باشد.\n" +
+                "۳) با هات‌اسپات گوشی: هات‌اسپات روشن باشد و PS5 به همان وصل باشد (با هر بار خاموش و روشن کردن هات‌اسپات، آدرس PS5 عوض می‌شود). در «پیدا کردن PS5» کنار آدرس «تغییر» و بعد «جستجوی دوباره» را بزنید.\n" +
+                "۴) اگر باز نشد، مودم (یا هات‌اسپات) و PS5 را یک بار خاموش و روشن کنید."
             else -> Unit
         }
         val who = h.act.getSharedPreferences("ps5", android.content.Context.MODE_PRIVATE).getString("online_id", "")?.ifEmpty { null }
@@ -315,9 +316,18 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         linking = true
         msg.text = T("Linking…")
         msg.setTextColor(k.muted)
+        register(p.toInt(), msg, true)
+    }
+
+    /** [again]: a PS5 that didn't answer is looked for once, and linked to at its new address with the same code */
+    private fun register(pin: Int, msg: TextView, again: Boolean) {
         regist?.dispose()
-        regist = Ps5.register(address, Ps5.accountId(h.act), p.toInt(), { line -> android.util.Log.i("Regist", line) }) { result, console ->
+        regist = Ps5.register(address, Ps5.accountId(h.act), pin, { line -> android.util.Log.i("Regist", line) }) { result, console ->
             h.ui {
+                if (console == null && again && (result == Ps5.LinkResult.NOT_FOUND || result == Ps5.LinkResult.SCREEN_CLOSED)) {
+                    msg.text = "PS5 در آدرس قبلی جواب نداد؛ دارم دوباره دنبالش می‌گردم…"
+                    return@ui lookAgain(pin, msg, result)
+                }
                 linking = false
                 if (console != null) {
                     Ps5.save(h.act, console)
@@ -333,6 +343,39 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
             linking = false
             msg.text = refusedText()
             msg.setTextColor(k.err)
+        }
+    }
+
+    /**
+     * 0.6.43 (support #1473, on the phone's hotspot; a modem does it too): the PS5 gets a new address when the hotspot or the
+     * modem is turned off and on, and the one kept here was tried for ever. Looked for on the network: at another address, that
+     * one is kept and the same code tried there at once; else what is really wrong is said.
+     */
+    private fun lookAgain(pin: Int, msg: TextView, was: Ps5.LinkResult) {
+        val kept = address
+        val called = name
+        h.io {
+            val found = try {
+                Ps5.look()
+            } catch (e: Exception) {
+                android.util.Log.w("Ps5Link", "look again", e)
+                emptyList()
+            }
+            val to = Ps5.movedTo(found.map { (it.hostAddr ?: "") to (it.hostName ?: "") }, kept, called)
+            Ps5.noteLook(if (to != null) "found, address changed" else if (found.isEmpty()) "not found" else if (found.any { it.hostAddr == kept }) "found, same address" else "${found.size} found")
+            h.ui {
+                if (to != null) {
+                    address = to
+                    found.firstOrNull { it.hostAddr == to }?.hostName?.let { name = it }
+                    msg.text = "PS5 با آدرس تازه‌اش پیدا شد؛ در حال وصل شدن…"
+                    return@ui register(pin, msg, false)
+                }
+                linking = false
+                msg.text = if (found.isEmpty()) refusedText(was) else if (found.any { it.hostAddr == kept })
+                    "PS5 روشن است و پیدا شد، ولی صفحهٔ کد جواب نداد. در PS5 دوباره Pair Device را بزنید، صفحه را باز نگه دارید و عدد تازه را بنویسید (هر عدد حدود ۵ دقیقه کار می‌کند)."
+                else "آدرس PS5 عوض شده و چند PS5 در شبکه هست. در «پیدا کردن PS5» کنار آدرس «تغییر» و بعد «جستجوی دوباره» را بزنید و PS5 خودتان را انتخاب کنید."
+                msg.setTextColor(k.err)
+            }
         }
     }
 

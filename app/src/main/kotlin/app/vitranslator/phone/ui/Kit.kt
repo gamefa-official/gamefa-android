@@ -159,14 +159,18 @@ class Kit(val ctx: Context, val dark: Boolean) {
     /** a section title (h3) */
     fun h3(s: String) = text(s, base + 2f, text, bold).apply { setPadding(0, dp(18), 0, dp(6)) }
 
-    /** a member's name, with the golden tick right after it when they have a subscription (owner 2026-12-22; the site says so) */
+    /**
+     * a member's name, and «مشترک گیمفا» with a crown after it while they have a subscription (the site says so; owner 2026-12-23:
+     * these words in place of the golden tick, as on the site, not to be taken for the blue one of verified members)
+     */
     fun person(name: String, gold: Boolean, size: Float = base): CharSequence {
         if (!gold || name.isEmpty()) return name
         val px = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, size, ctx.resources.displayMetrics).toInt()
         val d = ctx.getDrawable(app.vitranslator.phone.R.drawable.ic_gold) ?: return name
         d.setBounds(0, 0, px, px)
-        // (the mark between keeps the tick after the name whatever the name's direction)
-        return android.text.SpannableStringBuilder(name).append(if (T.rtl) "\u200F " else "\u200E ").append("✓", object : android.text.style.ImageSpan(d, ALIGN_BASELINE) {
+        val out = android.text.SpannableStringBuilder(name)
+        // (the mark between keeps the crown after the name whatever the name's direction)
+        out.append(if (T.rtl) "\u200F " else "\u200E ").append("♛", object : android.text.style.ImageSpan(d, ALIGN_BASELINE) {
             override fun draw(c: android.graphics.Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, p: android.graphics.Paint) {
                 c.save()
                 c.translate(x, y - px * 0.86f)
@@ -174,6 +178,11 @@ class Kit(val ctx: Context, val dark: Boolean) {
                 c.restore()
             }
         }, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val at = out.length
+        out.append("\u00A0مشترک\u00A0گیمفا")
+        out.setSpan(android.text.style.ForegroundColorSpan(GOLD), at, out.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        out.setSpan(android.text.style.RelativeSizeSpan(0.8f), at, out.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return out
     }
 
     fun person(p: org.json.JSONObject?, size: Float = base) = person(p?.optString("name") ?: "", p?.optBoolean("gold") == true, size)
@@ -559,6 +568,9 @@ class Kit(val ctx: Context, val dark: Boolean) {
     }
 
     companion object {
+        /** the words «مشترک گیمفا»: the site's gold, readable on light and dark */
+        private val GOLD = 0xffc98f00.toInt()
+
         /**
          * A font bundled with the shared core (uiFont: the TV page's fonts, SIL Open Font License), as a
          * file in the app's cache that Typeface can open; written once per core version. Null in a build

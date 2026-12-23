@@ -226,6 +226,9 @@ class LoginActivity : Activity() {
     private var busy = false
     private var phone = ""
     private var local = ""
+
+    /** the number in a sentence, whole and left to right (owner 2026-12-23: its groups, with spaces between, came in reverse) */
+    private val shown get() = LoginErrors.ltr(local)
     private var ticket = ""
     private var purpose = ""
     private var waitUntil = 0L
@@ -483,7 +486,7 @@ class LoginActivity : Activity() {
     private fun passScreen(byName: Boolean = false) {
         lateinit var who: EditText
         lateinit var pass: EditText
-        screen("pass$byName", { passScreen(byName) }, "ورود با رمز", if (byName) null else "رمز حساب گیمفای $local را بنویسید.") {
+        screen("pass$byName", { passScreen(byName) }, "ورود با رمز", if (byName) null else "رمز حساب گیمفای $shown را بنویسید.") {
             if (byName) who = box("نام کاربری، ایمیل یا شمارهٔ موبایل", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
             pass = box("رمز", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
             main("ورود") {
@@ -502,9 +505,9 @@ class LoginActivity : Activity() {
         lateinit var code: EditText
         lateinit var again: TextView
         val words = when (purpose) {
-            "register" -> "کد پیامک‌شده به $local را بنویسید؛ بعد حساب گیمفایتان را می‌سازید."
-            "forgot" -> "کد پیامک‌شده به $local را بنویسید؛ بعد رمز تازه می‌گذارید."
-            else -> "کد پیامک‌شده به $local را بنویسید."
+            "register" -> "کد پیامک‌شده به $shown را بنویسید؛ بعد حساب گیمفایتان را می‌سازید."
+            "forgot" -> "کد پیامک‌شده به $shown را بنویسید؛ بعد رمز تازه می‌گذارید."
+            else -> "کد پیامک‌شده به $shown را بنویسید."
         }
         screen("code", ::codeScreen, "کد پیامکی", words) {
             code = box("کد", InputType.TYPE_CLASS_NUMBER)
@@ -631,7 +634,7 @@ class LoginActivity : Activity() {
             return
         }
         j.optString("phone").takeIf { it.isNotEmpty() }?.let { phone = it }
-        j.optString("local").takeIf { it.isNotEmpty() }?.let { local = it }
+        j.optString("local").takeIf { it.isNotEmpty() }?.let { local = it.replace(" ", "") }
         if (j.has("ticket")) ticket = j.optString("ticket")
         when (j.optString("step")) {
             "password" -> passScreen()

@@ -127,6 +127,43 @@ object Ps5 {
         return c.copy(host = h.hostAddr ?: c.host) to (h.state == DiscoveryHost.State.STANDBY)
     }
 
+    /**
+     * 0.6.43 (support #1473: "PS5 didn't answer" at every code; the phone's hotspot had given the PS5 a new address since it was
+     * found): every PS5 that answers on the network now (blocking, at most [ms]; a moment longer after the first one).
+     */
+    fun look(ms: Long = 5000): List<DiscoveryHost> {
+        val got = java.util.concurrent.atomic.AtomicReference<List<DiscoveryHost>>(emptyList())
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val services = discover { hosts ->
+            if (hosts.isNotEmpty()) {
+                got.set(hosts)
+                latch.countDown()
+            }
+        }
+        try {
+            if (latch.await(ms, java.util.concurrent.TimeUnit.MILLISECONDS)) Thread.sleep(700)
+        } finally {
+            services.forEach { it.dispose() }
+        }
+        return got.get()
+    }
+
+    /**
+     * Where the PS5 that was at [kept] (called [name]) answers now, of the ones [found] (address to name): the only one, or the
+     * only one of its name; null when it is still there, none answered, or it can't be told which.
+     */
+    fun movedTo(found: List<Pair<String, String>>, kept: String, name: String): String? {
+        val all = found.filter { it.first.isNotEmpty() }.distinctBy { it.first }
+        if (all.isEmpty() || all.any { it.first == kept }) return null
+        return (all.singleOrNull() ?: all.filter { name.isNotEmpty() && it.second == name }.singleOrNull())?.first
+    }
+
+    /** what the search after a failed link found, for the support report */
+    fun noteLook(what: String) {
+        linkLog.add(java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " looked again: " + what)
+        while (linkLog.size > 8) linkLog.removeAt(0)
+    }
+
     /** Wake a PS5 in rest mode. */
     fun wakeup(c: PsConsole) {
         val cred = c.credential ?: return
