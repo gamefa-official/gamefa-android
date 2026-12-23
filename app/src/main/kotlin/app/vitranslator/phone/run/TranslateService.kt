@@ -68,6 +68,8 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
                         val body = org.json.JSONObject().put("key", app.vitranslator.phone.ui.Gamefa.token(ctx)).put("seconds", 60)
                             .put("v", app.vitranslator.phone.BuildConfig.VERSION_NAME).put("device", Build.MANUFACTURER + " " + Build.MODEL)
                             .put("dub", Dub.status())
+                            // (0.6.48, owner 2026-12-23: "how many hours each game was played")
+                            .put("game", Offline.game)
                         val c = java.net.URL(app.vitranslator.phone.Gtr.url + "/beat").openConnection() as java.net.HttpURLConnection
                         c.requestMethod = "POST"
                         c.doOutput = true

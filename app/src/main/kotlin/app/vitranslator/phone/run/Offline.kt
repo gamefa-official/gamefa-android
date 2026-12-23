@@ -1064,10 +1064,12 @@ object Offline {
                     c.connectTimeout = 8000
                     c.readTimeout = 60000
                     c.setRequestProperty("Content-Type", "application/json")
-                    c.outputStream.use { it.write(JSONObject().put("key", token).put("en", en).put("tr", tr).apply { if (game != "gta6") put("game", game) }.apply { if (all) put("all", 1) }.toString().toByteArray()) }
+                    c.outputStream.use { it.write(JSONObject().put("key", token).put("en", en).put("tr", tr).apply { if (game != "gta6") put("game", game) }.apply { if (all) put("all", 1) }.put("inline", 1).toString().toByteArray()) }
                     if (c.responseCode == 200) {
                         val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
                         ok = j.optBoolean("ok") && j.optString("k") == k
+                        // (0.6.48, owner 2026-12-23: "the dub late in Evil": the voice comes in the same answer)
+                        if (ok) keepVoice(k, j.optString("a"))
                     }
                 } finally {
                     c.disconnect()
@@ -1081,6 +1083,23 @@ object Offline {
                 if (::audioDir.isInitialized && audioFile(k) == null) download(k)
             }
             done(ok)
+        }
+    }
+
+    /** 0.6.48: the voice the server sent in its answer (gtr 0.67.0), kept as a downloaded one is */
+    private fun keepVoice(k: String, a: String) {
+        if (a.isEmpty() || !::audioDir.isInitialized) return
+        val part = File(audioDir, "$k.m4a.${Thread.currentThread().id}.part")
+        try {
+            val b = android.util.Base64.decode(a, android.util.Base64.DEFAULT)
+            if (b.size > 500) {
+                part.writeBytes(b)
+                part.renameTo(File(audioDir, "$k.m4a"))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "keepVoice", e) // (downloaded then, as before)
+        } finally {
+            part.delete()
         }
     }
 

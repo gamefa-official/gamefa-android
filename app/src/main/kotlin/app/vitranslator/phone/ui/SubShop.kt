@@ -462,6 +462,7 @@ object SubShop {
                     layoutParams = wide(10)
                 }
                 said += LinearLayout(act).apply {
+                    val row = this
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
                     layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -475,9 +476,19 @@ object SubShop {
                     }
                     sign.setOnClickListener { tap() }
                     addView(sign)
+                    // (owner 2026-12-23: "the sheba small, without spaces, on one line"): as small as this phone needs
                     addView(k.text(n.show, if (n.show.length > 22) k.base else k.base + 5f, k.text, k.bold).apply {
                         textDirection = View.TEXT_DIRECTION_LTR
                         gravity = Gravity.CENTER
+                        setSingleLine()
+                        row.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
+                            val room = r - l - sign.width - k.dp(8)
+                            val need = paint.measureText(n.show)
+                            if (sign.width > 0 && room > 0 && need > room) {
+                                val px = textSize * room / need * 0.98f
+                                post { setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px) }
+                            }
+                        }
                         setOnClickListener { tap() }
                     }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = k.dp(8) })
                 }

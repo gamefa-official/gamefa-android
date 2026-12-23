@@ -140,6 +140,10 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
     }
 
     companion object {
+        /** the status at the top (F210): its writing between these sizes, in dp */
+        const val STATUS_MIN_DP = 8
+        const val STATUS_MAX_DP = 12
+
         /** the camera permission, asked for when translating from a capture card starts */
         const val ASK_CAMERA = 3
         const val ASK_MIC = 4
@@ -223,17 +227,25 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
         }
         statusDot = View(this).apply {
             background = k.round(k.muted, 999)
-            layoutParams = LinearLayout.LayoutParams(k.dp(7), k.dp(7))
+            layoutParams = LinearLayout.LayoutParams(k.dp(6), k.dp(6))
         }
-        status = k.text(T("Starting…"), k.base - 2.5f, k.muted, k.bold).apply {
-            maxLines = 2
+        // 0.6.49 (F210, owner 2026-12-23: "this «متوقف» button at the top looks bad, make its writing small"): one line that
+        // shrinks to the room left, whatever the phone's own text size (two broken lines made the pill a ball)
+        status = k.text(T("Starting…"), STATUS_MAX_DP.toFloat(), k.muted, k.bold).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            includeFontPadding = false
+            setLineSpacing(0f, 1f)
+            maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
+            setAutoSizeTextTypeUniformWithConfiguration(STATUS_MIN_DP, STATUS_MAX_DP, 1, android.util.TypedValue.COMPLEX_UNIT_DIP)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
-        val pill = k.row(statusDot, k.grow(status), gap = 7).apply {
+        val pill = k.row(statusDot, status, gap = 5).apply {
             background = k.round(k.panel2, 999, k.line)
-            setPadding(k.dp(12), k.dp(8), k.dp(12), k.dp(8))
+            setPadding(k.dp(10), 0, k.dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, k.dp(32), 1f)
         }
-        val second = k.row(modes, k.grow(pill), gap = 10)
+        val second = k.row(modes, pill, gap = 8)
 
         // the quick switches (the desktop header's chips)
         val chips = k.row(
@@ -265,7 +277,8 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
     private fun modeButton(label: String, icon: Int, click: () -> Unit) = k.text(label, k.base, k.muted, k.bold).apply {
         gravity = Gravity.CENTER
         minHeight = k.dp(40)
-        setPadding(k.dp(16), k.dp(8), k.dp(18), k.dp(8))
+        maxLines = 1
+        setPadding(k.dp(13), k.dp(8), k.dp(14), k.dp(8))
         compoundDrawablePadding = k.dp(6)
         tag = icon
         setOnClickListener { click() }
@@ -617,11 +630,11 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
         val (txt, color) = when (Live.state) {
             Live.State.IDLE -> (coreStatus ?: T("Ready")) to k.muted
             Live.State.STARTING -> T("Starting…") to k.warn
-            Live.State.CONNECTING -> T("Connecting to the PS5…") to k.warn
+            Live.State.CONNECTING -> "در حال اتصال" to k.warn
             Live.State.READING -> (coreStatus ?: T("Translating")) to k.ok
             // (0.4.70, owner 2026-11-24: "at the top «خطا در اتصا…» does not fit; one word is enough"): the reason is in the
             // card below «شروع ترجمه»
-            Live.State.ENDED -> T("Stopped") to k.muted
+            Live.State.ENDED -> "متوقف" to k.muted
             Live.State.FAILED -> "خطا" to k.err
         }
         status.text = txt

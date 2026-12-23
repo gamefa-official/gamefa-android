@@ -1,4 +1,4 @@
-// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 f8777beab4a9fbcc3e47e004424874e22ec934be5cb945c4ebbf987143e30cb1): don't edit by hand
+// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 88a8ec1860cc8e43f9f96a03c2c2b0f37539142e359e6070121f2de8c136e95d): don't edit by hand
 var _excluded = ["tail"];
 function _callSpread(a, e, l) { return a.apply(e, l); }
 function _toConsumableArray(r) { var a = _iterableToArray(r); return a === r ? _arrayLikeToArray(r) : a || _unsupportedIterableToArray(r) || _nonIterableSpread(); }
@@ -398,7 +398,55 @@ window.AS = function () {
       return "<span style=\"white-space:nowrap\">".concat(imgs.join(""), "</span>").concat(/\s$/.test(run) ? " " : "");
     });
   }
+  function renderPaper(root, D) {
+    var W = root.clientWidth,
+      H = root.clientHeight;
+    if (!W || !H) return;
+    var x = D.at[0] * W,
+      y = D.at[1] * H,
+      w = D.at[2] * W,
+      h = D.at[3] * H;
+    var line = D.look === "line",
+      panel = D.look === "panel",
+      card = D.look === "card";
+    var d = document.createElement("div");
+    Object.assign(d.style, {
+      position: "absolute",
+      left: "".concat(x.toFixed(1), "px"),
+      top: "".concat(y.toFixed(1), "px"),
+      width: "".concat(w.toFixed(1), "px"),
+      boxSizing: "border-box",
+      padding: panel ? "".concat((0.03 * H).toFixed(1), "px ").concat((0.02 * W).toFixed(1), "px") : "0",
+      background: panel ? "rgba(10,13,20,0.84)" : "none",
+      borderRadius: panel ? "".concat((0.008 * H).toFixed(1), "px") : "0",
+      direction: dir(),
+      textAlign: line ? "center" : rtl() ? "right" : "left",
+      fontFamily: "\"Tajawal\", ".concat(fonts()),
+      color: "#f2f2f4",
+      textShadow: panel ? "none" : "0 0 3px #000, 0 0 3px #000, 0 0 5px #000, 0 1px 3px #000, 0 0 12px rgba(0,0,0,0.85)",
+      pointerEvents: "none"
+    });
+    root.appendChild(d);
+    var small = 0.0185 * H;
+    for (var fs = (line ? 0.036 : card ? 0.026 : 0.029) * H;; fs *= 0.94) {
+      d.innerHTML = D.doc.map(function (b, i) {
+        var s = b.title ? "font-weight:700;font-size:1.2em;" : "font-weight:400;";
+        var gap = i ? card ? 0.15 : D.doc[i - 1].title ? 0.7 : 0.6 : 0;
+        return "<div style=\"".concat(s, "line-height:1.45;margin-top:").concat(gap, "em;unicode-bidi:plaintext\">").concat(b.t.map(esc).join(" "), "</div>");
+      }).join("");
+      d.style.fontSize = "".concat(fs.toFixed(1), "px");
+      if (d.offsetHeight <= h || fs < small) break;
+    }
+    if (D.look === "page" && D.doc.length > 1) {
+      var at = Math.max(y, Math.min(D.doc[1].top * H - d.offsetHeight * 0.4, y + h - d.offsetHeight));
+      d.style.top = "".concat(at.toFixed(1), "px");
+    }
+  }
   function renderHelp(root, Hb) {
+    if (Hb && Hb.doc) {
+      renderPaper(root, Hb);
+      return;
+    }
     var W = root.clientWidth,
       H = root.clientHeight;
     if (!Hb || !Hb.ar || !W || !H) return;

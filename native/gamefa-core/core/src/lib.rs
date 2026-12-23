@@ -9,6 +9,7 @@
 //! `tv_server`).
 
 pub mod config;
+pub mod doctext;
 pub mod engine;
 pub mod frame;
 pub mod gamefa_vault;
@@ -26,6 +27,7 @@ pub mod ocr;
 pub mod ocr_paddle;
 pub mod pagescript;
 pub mod perf;
+pub mod papers;
 pub mod phone;
 pub mod phone_read;
 /// the game's own emojis, to tell which one a phone's picture is (phone_read.rs)
