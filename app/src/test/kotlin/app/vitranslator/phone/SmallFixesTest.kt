@@ -1,6 +1,8 @@
 package app.vitranslator.phone
 
 import app.vitranslator.phone.ps.Ps5
+import app.vitranslator.phone.ps.PsStream
+import app.vitranslator.phone.run.Reconnect
 import app.vitranslator.phone.ui.CardText
 import app.vitranslator.phone.ui.LoginErrors
 import app.vitranslator.phone.ui.SubShop
@@ -61,5 +63,32 @@ class SmallFixesTest {
     fun theCardIsReady() {
         assertTrue(CardText.READY.startsWith("✓") && CardText.READY.length < 70)
         assertFalse("درایور" in CardText.READY)
+    }
+
+    /** F221, support #1548: the PS5 stopped hearing the phone (the Wi-Fi gone for some seconds) and the app stayed cut off */
+    @Test
+    fun aBreakOfTheWifiThePs5SawFirstIsConnectedAgain() {
+        assertTrue(PsStream.lostConnection(11, "heartbeat failure"))
+        assertTrue(PsStream.lostConnection(10, null))
+        // ended on purpose, refused or in use: left as it is
+        assertFalse(PsStream.lostConnection(11, "Server shutting down"))
+        assertFalse(PsStream.lostConnection(11, null))
+        for (kept in listOf(0, 1, 3, 4, 5, 6, 9, 12, 13)) assertFalse("$kept", PsStream.lostConnection(kept, "heartbeat failure"))
+        val r = Reconnect()
+        r.streaming(0L)
+        assertTrue(r.shouldRetry(PsStream.lostConnection(11, "heartbeat failure"), wasStreaming = true, now = 90_000L))
+        assertEquals(3_000L, r.delayMs())
+    }
+
+    /** #1571: the support report says which ways an Xbox connection had, never an address */
+    @Test
+    fun anXboxsWaysAreCountedWithoutAddresses() {
+        val ways = listOf(
+            "candidate:1 1 udp 2122260223 192.168.1.20 51000 typ host generation 0",
+            "candidate:2 1 udp 2122194687 10.8.0.2 51001 typ host generation 0",
+            "candidate:3 1 udp 1686052607 5.6.7.8 51000 typ srflx raddr 192.168.1.20 rport 51000",
+        )
+        assertEquals("host 2, srflx 1", app.vitranslator.phone.xbox.XboxStream.kinds(ways))
+        assertEquals("none", app.vitranslator.phone.xbox.XboxStream.kinds(emptyList()))
     }
 }

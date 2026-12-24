@@ -831,7 +831,7 @@ pub const BUILTINS: [&str; 1] = ["gta6"];
 /// Gamefa's other games (owner 2026-12-21 in the test apps; 2026-12-22: "four games allowed, for the dub and the subtitles":
 /// in every app): built-in profiles of their own beside GTA VI's. gtr keeps each game's lines and voices apart.
 /// 2026-12-23 (owner: "add Cyberpunk, The Witcher 3, Death Stranding 2 and Elden Ring: eight games"): four more.
-pub const MORE_GAMES: [&str; 10] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6"];
+pub const MORE_GAMES: [&str; 12] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson"];
 
 /// The built-in profiles' ids this app has.
 pub fn builtin_ids() -> Vec<&'static str> {
@@ -1061,6 +1061,11 @@ fn place_of(id: &str) -> Place {
         "mw4" => p("Call of Duty: Modern Warfare 4", [0.24, 0.765, 0.52, 0.175], (0.585, 0.175, "bottom")),
         // (0.861-0.92 on foot and in films, 0.306-0.694 across; in a tank or a boat 0.732-0.788, over its buttons at 0.858-0.927)
         "bf6" => p("Battlefield 6", [0.26, 0.715, 0.48, 0.22], (0.535, 0.175, "bottom")),
+        // (U6, owner 2026-12-24: "every game that has a map"; from players' videos. In a talk's black band: who speaks at 0.897-0.933, the line at
+        // 0.925-0.968, a third row to 0.979; walking about, at 0.863-0.887 over the health bar. The answers to choose from are on the left, 0.35-0.55)
+        "kcd2" => p("Kingdom Come: Deliverance II", [0.17, 0.845, 0.66, 0.14], (0.655, 0.18, "bottom")),
+        // (one row at 0.817-0.84, the one before it at 0.778-0.80; larger ones 0.767-0.833, at a shop's 0.86-0.878; the game's own hints from 0.905)
+        "crimson" => p("Crimson Desert", [0.15, 0.755, 0.70, 0.14], (0.57, 0.175, "bottom")),
         // (0.796-0.86, in films 0.812-0.856; three lines from 0.765)
         _ => p("Red Dead Redemption 2", [0.12, 0.765, 0.76, 0.185], (0.585, 0.18, "bottom")),
     }
@@ -1841,6 +1846,11 @@ impl Config {
             if active.game != "gta6" && look.place == "game" {
                 look.place.clear();
             }
+            // (#1563: The Witcher 3's Persian is under its English, the answers to choose from are over it: moved up for GTA VI, it
+            // covered them. "Top" and "middle" are there for whoever wants it higher)
+            if active.game == "witcher3" && look.place.is_empty() {
+                look.shift = look.shift.min(0);
+            }
             let style = self.style.clone();
             for a in self.areas.iter_mut().filter(|a| a.id == "subtitles") {
                 look.apply(a, &style);
@@ -2091,7 +2101,7 @@ mod profile_tests {
     #[test]
     fn eleven_games_in_every_app() {
         let c = Config::default();
-        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6"]);
+        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson"]);
         assert_eq!(c.game(), "gta6");
         for (id, name) in [
             ("rdr2", "Red Dead Redemption 2"),
@@ -2104,6 +2114,8 @@ mod profile_tests {
             ("pbz", "Phantom Blade Zero"),
             ("mw4", "Call of Duty: Modern Warfare 4"),
             ("bf6", "Battlefield 6"),
+            ("kcd2", "Kingdom Come: Deliverance II"),
+            ("crimson", "Crimson Desert"),
         ] {
             let p = builtin_profile(id).unwrap();
             assert_eq!((p.id.as_str(), p.game.as_str(), p.areas.len(), p.areas[0].id.as_str()), (id, id, 1, "subtitles"));
@@ -2143,6 +2155,10 @@ mod profile_tests {
             ("mw4", 0.364, 0.844, 0.632, 0.868),
             ("bf6", 0.302, 0.858, 0.694, 0.921),
             ("bf6", 0.307, 0.732, 0.689, 0.788),
+            ("kcd2", 0.201, 0.892, 0.799, 0.974),
+            ("kcd2", 0.438, 0.863, 0.560, 0.887),
+            ("crimson", 0.215, 0.767, 0.787, 0.840),
+            ("crimson", 0.373, 0.858, 0.787, 0.880),
         ] {
             let a = at(id);
             assert!(a.x <= x0 && a.y + 0.01 <= y0 && a.x + a.w >= x1 && a.y + a.h >= y1 + 0.01, "{id}: {y0}-{y1} in {}-{}", a.y, a.y + a.h);
@@ -2195,7 +2211,9 @@ mod profile_tests {
             c.normalize();
             let a = &c.areas[0];
             assert_eq!((a.font_scale, a.style.as_ref().unwrap().text_color.as_str()), (1.45, "#ffd25a"), "{id}");
-            assert!((was.out_y - 0.05 - a.out_y).abs() < 1e-9, "{id}: {} {}", was.out_y, a.out_y);
+            // (F227: not up in The Witcher 3: it would cover its English, or the answers to choose from)
+            let up = if id == "witcher3" { 0.0 } else { 0.05 };
+            assert!((was.out_y - up - a.out_y).abs() < 1e-9, "{id}: {} {}", was.out_y, a.out_y);
             assert_eq!((a.x, a.y, a.w, a.h), (was.x, was.y, was.w, was.h), "what is read stays");
         }
     }
@@ -2903,6 +2921,23 @@ mod gamefa_look_tests {
         let mut b = Area::default();
         GamefaLook { place: "game".into(), shift: -90, ..Default::default() }.apply(&mut b, &Style::default());
         assert!((b.out_y - 0.76).abs() < 1e-9, "at most 20 down: {}", b.out_y);
+    }
+
+    /// F227 (#1563): moved up for GTA VI, The Witcher 3's Persian would cover the answers to choose from: it stays under its English;
+    /// the other games' moves, and "top" and "middle" do here too.
+    #[test]
+    fn f227_the_witchers_subtitle_never_covers_the_answers() {
+        let y = |game: &str, place: &str, shift: i32| {
+            let mut c = Config { profile: game.into(), ..Config::default() };
+            c.gamefa_look = Some(GamefaLook { place: place.into(), shift, ..Default::default() });
+            c.normalize();
+            c.areas.iter().find(|a| a.id == "subtitles").map(|a| a.out_y).expect("subtitles")
+        };
+        assert_eq!(y("witcher3", "", 0), y("witcher3", "", 20));
+        assert_eq!(y("witcher3", "", 0), y("witcher3", "game", 9));
+        assert!(y("witcher3", "", 0) > 0.88);
+        assert!(y("witcher3", "top", 0) < 0.1 && y("witcher3", "middle", 0) < 0.4);
+        assert!(y("cyberpunk", "", 10) < y("cyberpunk", "", 0) - 0.09);
     }
 
     #[test]

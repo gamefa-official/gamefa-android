@@ -128,7 +128,7 @@ class PsStream(
                 is LoginPinRequestEvent -> listener.onLoginPin(ev.pinIncorrect)
                 is QuitEvent -> if (!ended) {
                     ended = true
-                    lostConnection = lostConnection(ev.reason.value)
+                    lostConnection = lostConnection(ev.reason.value, ev.reasonString)
                     stillInUse = ev.reason.value == QUIT_IN_USE
                     listener.onState(if (ev.reason.isError) State.FAILED else State.ENDED, ev.reasonString ?: ev.reason.toString())
                 }
@@ -267,8 +267,13 @@ class PsStream(
          * 8 CTRL_CONNECT_FAILED, 10 STREAM_CONNECTION_UNKNOWN; not 1 STOPPED, 3 refused, 4 in use
          * elsewhere, 5 crashed, 6 version, 9 refused, 11 the PS5 disconnected, 12 it shut down, 13 PSN.
          * The same as the iPhone app's.
+         *
+         * F221 (#1548): 11 with "heartbeat failure" is a lost network too. When the Wi-Fi is gone for some
+         * seconds and one packet to the PS5 is given up, the PS5 takes nothing that comes after it, stops
+         * hearing the phone and ends the session itself: the phone has to connect again.
          */
-        fun lostConnection(reason: Int) = reason == 2 || reason == 7 || reason == 8 || reason == 10
+        fun lostConnection(reason: Int, words: String? = null) =
+            reason == 2 || reason == 7 || reason == 8 || reason == 10 || (reason == 11 && words.orEmpty().contains("heartbeat", ignoreCase = true))
 
         /**
          * The video profile chiaki asks the PS5 for: the resolution's preset, at the options' frame rate,

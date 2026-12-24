@@ -102,6 +102,9 @@ class MapPane(private val ctx: Activity) {
         }
     }
 
+    /** when this map's tiles were last repaired on the server (ms), as its data.json said; 0 = never */
+    private fun tilesAt(game: String) = ctx.getSharedPreferences("gamefa", Context.MODE_PRIVATE).getLong("map_tiles_$game", 0)
+
     private fun remote(p: String): WebResourceResponse {
         if (!PATH.matches(p) || p.contains("..")) return empty(404)
         val cache = File(ctx.cacheDir, "map/" + p + ".gfm")
@@ -113,11 +116,14 @@ class MapPane(private val ctx: Activity) {
         }
         // (owner 2026-11-27: "not a loading every time the app opens; some of it offline"): what the phone has opens at
         // once, without the internet; the game's data, a day old, is asked again behind it for the next time
+        // (0.6.53, F222: tiles repaired on the server - black round some maps - stayed as they were on every phone that had
+        // seen them): one kept from before its map's repair comes again when it is looked at, the kept one without internet
+        val stale = p.startsWith("t/") && cache.exists() && MapTiles.stale(cache.lastModified(), tilesAt(p.split('/')[1]))
         val body: ByteArray
         // (0.4.94, owner F072: RDR2's icons stayed black - the phone showed its kept data.json and fetched the new one
         // only for the next time): a game's data (f/) comes fresh from the server each time the map opens, the kept
         // copy only without the internet
-        val fresh = if (p.startsWith("f/")) fetch(p, quick = true).second else null
+        val fresh = if (p.startsWith("f/") || stale) fetch(p, quick = true).second else null
         if (fresh != null) {
             body = fresh
         } else if (cache.exists()) {
@@ -134,6 +140,10 @@ class MapPane(private val ctx: Activity) {
             cache.delete()
             val (code, again) = fetch(p)
             again?.let { open(p, it) } ?: return empty(if (again == null) code else 409)
+        }
+        if (fresh != null && p.startsWith("f/") && p.endsWith("/data.json")) MapTiles.at(plain).let { at ->
+            val g = p.split('/')[1]
+            if (at != tilesAt(g)) ctx.getSharedPreferences("gamefa", Context.MODE_PRIVATE).edit().putLong("map_tiles_$g", at).apply()
         }
         return WebResourceResponse(if (p.startsWith("t/") || p.startsWith("i/")) "image/jpeg" else mime(p), null, ByteArrayInputStream(plain)).apply {
             responseHeaders = mapOf("Cache-Control" to "no-store")

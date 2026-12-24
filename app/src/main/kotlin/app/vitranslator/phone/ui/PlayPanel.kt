@@ -89,9 +89,6 @@ internal fun pageBlocks(screenJson: String?): List<Pair<String, Int>>? {
     }
     return out.takeIf { it.any { b -> b.second != 5 } }
 }
-/** (owner 2026-12-24) over the games' list, and in it */
-private const val GAME_NOTE = "همان بازی‌ای را انتخاب کنید که الان بازی می‌کنید؛ اگر بازی اشتباه انتخاب شود، ترجمه و دوبله اشتباه می‌آید."
-
 private val MORE_AREAS = listOf("phone", "notices", "car_card")
 
 /** GTA VI's pages' switches (core/pages/gta6.js), if the core does not say */
@@ -520,23 +517,18 @@ class PlayPanel(h: Host) : Panel(h) {
      *  comes back to that game. 0.6.50 (owner 2026-12-23: "a drop-down, not so crowded"): one line that opens the list, in
      *  place of nine buttons. */
     private fun drawGames() {
-        val list = cfg.builtins().filter { it.optString("game") in GAMES }.map { it.optString("game") to it.optString("name") }
-        val now = cfg.activeProfile()?.optString("game")?.ifEmpty { "gta6" } ?: "gta6"
+        val list = GamePick.list(cfg)
+        val now = GamePick.now(cfg)
+        app.vitranslator.phone.run.Offline.useGame(h.act, now)
         // (refresh() comes with every change of state: the same choice is not built again under the player's finger)
         val wrong = app.vitranslator.phone.run.WrongGame.shown(now)?.takeIf { w -> list.any { it.first == w.game } }
         if (games.tag == Triple(now, list, wrong)) return
         games.tag = Triple(now, list, wrong)
         games.removeAllViews()
-        val pick = k.select(list, now, "بازی شما", note = GAME_NOTE, unit = "بازی") { playGame(it) }.apply {
-            typeface = k.bold
-            textSize = k.base + 1f
-            minHeight = k.dp(54)
-            background = k.round(k.panel2, 11, Kit.BRAND, 2)
-            contentDescription = "بازی شما: " + (list.firstOrNull { it.first == now }?.second ?: "")
-        }
+        val pick = GamePick.select(h) { h.rerender() }
         games.addView(k.row(k.grow(k.text("بازی شما", k.base + 2f, k.text, k.heavy)), k.badge("${k.fa(list.size)} بازی"), gap = 8))
         // (owner 2026-12-24: "a warning above the translation: the wrong game chosen, and the translation comes incomplete")
-        games.addView(k.warnBox(GAME_NOTE), LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
+        games.addView(k.warnBox(GamePick.NOTE), LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
         games.addView(pick, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
         games.addView(k.muted("برای دیدن همهٔ بازی‌ها روی نام بازی بزنید و فهرست را پایین بکشید.", small = true).apply { setPadding(0, k.dp(6), 0, 0) })
         if (wrong != null) games.addView(k.column(
@@ -554,13 +546,7 @@ class PlayPanel(h: Host) : Panel(h) {
     }
 
     private fun playGame(id: String) {
-        val prefs = h.act.getSharedPreferences("gamefa", 0)
-        cfg.activeProfile()?.let { prefs.edit().putString("prof_" + it.optString("game").ifEmpty { "gta6" }, it.optString("id")).apply() }
-        val last = prefs.getString("prof_$id", null)
-        val own = cfg.profiles().any { it.optString("id") == last && it.optString("game") == id }
-        val first = cfg.builtins().firstOrNull { it.optString("game") == id }?.optString("id") ?: return
-        cfg.useProfile(if (own) last!! else first)
-        h.rerender()
+        if (GamePick.choose(h, id)) h.rerender()
     }
 
     override fun refresh() {
@@ -740,7 +726,8 @@ class PlayPanel(h: Host) : Panel(h) {
         // 0.4.65 (owner 2026-11-23: "«منبع ترجمه» up, beside «منبع تصویر», and its menu like that one"): a card like the
         // picture source's, its «تغییر» opening the «منبع ترجمه» tab (online or offline, the whole pack's state there)
         val off = app.vitranslator.phone.run.Offline
-        val isOff = off.isOffline(h.act)
+        // (0.6.53: the chosen game's own pack; a game that has none shows only the online translation)
+        val isOff = app.vitranslator.phone.run.Packs.wanted(h.act, off.packGame) && (off.isOffline(h.act) || off.fullLines > 0 || off.fullBusy)
         val fullV = off.fullVersion(h.act).toIntOrNull() ?: 0
         val trNote = when {
             !isOff -> "بستهٔ روی گوشی فوری؛ جملهٔ تازه از سرور گیمفا"
@@ -749,12 +736,12 @@ class PlayPanel(h: Host) : Panel(h) {
             off.fullLines > 0 -> "بستهٔ آفلاین روی گوشی (${off.fullLines} جمله)؛ برای نسخهٔ کامل «تغییر» را بزنید"
             else -> "بستهٔ کامل هنوز دریافت نشده؛ «تغییر» را بزنید"
         }
-        glance.addView(glanceCard(R.drawable.ic_globe, "منبع ترجمه", if (isOff) "ترجمهٔ آفلاین" else "ترجمهٔ آنلاین", trNote) { h.go("trsource") })
+        glance.addView(glanceCard(R.drawable.ic_globe, "منبع ترجمه", if (isOff) "بستهٔ آفلاین" else "ترجمهٔ آنلاین", trNote) { h.go("trsource") })
         val lang = langs.firstOrNull { it.code == cfg.str("target_lang", "ar") }
         val engine = TranslatorPanel.engineName(cfg.str("engine", "local"))
         glance.addView(glanceCard(R.drawable.ic_translator, T("Language"), lang?.name ?: cfg.str("target_lang"), engine) { h.go("translator") })
         val areas = cfg.areas()
-        val names = (0 until areas.length()).map { areas.getJSONObject(it) }.filter { it.optBoolean("enabled", true) }.joinToString(", ") { it.optString("name") }
+        val names = (0 until areas.length()).map { areas.getJSONObject(it) }.filter { it.optBoolean("enabled", true) }.joinToString("، ") { AREA_FA[it.optString("id")] ?: T(it.optString("name")) }
         if (showMode(h.act) != "dub") glance.addView(glanceCard(R.drawable.ic_subtitle, "ظاهر زیرنویس", SubStyle.summary(h.act), "صفحهٔ سیاه زیرنویس") { h.go("looks") })
         glance.addView(glanceCard(R.drawable.ic_areas, T("Read areas"), names.ifEmpty { "—" }, cfg.activeProfile()?.optString("name") ?: "") { h.go("areas") })
     }

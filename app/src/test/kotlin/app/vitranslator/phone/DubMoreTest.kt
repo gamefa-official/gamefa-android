@@ -16,6 +16,18 @@ class DubMoreTest {
             assertFalse(t, DubMore.street(t))
     }
 
+    /** F226 (support #1547): in fast talk a line is left out only when it is really late */
+    @Test
+    fun fastTalkIsSaid() {
+        assertFalse(DubMore.leaveOut(3, 2_500L, DubMore.STORY))
+        assertFalse(DubMore.leaveOut(5, 5_900L, DubMore.STORY))
+        assertTrue(DubMore.leaveOut(3, 6_100L, DubMore.STORY))
+        assertFalse(DubMore.leaveOut(2, 14_000L, DubMore.STORY))
+        assertTrue(DubMore.leaveOut(1, 15_100L, DubMore.STORY))
+        assertTrue(DubMore.leaveOut(7, 0L, DubMore.STORY))
+        assertTrue(DubMore.leaveOut(1, 8_100L, DubMore.STREET))
+    }
+
     /** the default stays the story's characters: every other kind has its own switch, and nothing else is said */
     @Test
     fun whatALineIs() {

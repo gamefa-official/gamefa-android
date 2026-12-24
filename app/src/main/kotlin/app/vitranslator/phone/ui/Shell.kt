@@ -319,6 +319,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             settings.setSupportZoom(false)
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            SiteTheme.follow(act, k.dark)
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String) {
                     // owner 2026-11-22: the last page seen (in «سایت» or from the menu), for the next start
@@ -463,7 +464,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         list.addView(k.card(12, k.row(
             k.icon(if (k.dark) R.drawable.ic_moon else R.drawable.ic_sun, k.accentUi, 22),
             k.grow(k.text("ظاهر برنامه", k.base, k.text, k.bold)),
-            k.segmented(listOf("dark" to "مشکی", "light" to "روشن"), if (k.dark) "dark" else "light") { (act as? MainActivity)?.useTheme(it == "dark") }
+            k.segmented(listOf("dark" to "تیره", "light" to "روشن"), if (k.dark) "dark" else "light") { (act as? MainActivity)?.useTheme(it == "dark") }
                 .apply { layoutParams = LinearLayout.LayoutParams(k.dp(168), -2) },
             gap = 12,
         )), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = k.dp(12) })

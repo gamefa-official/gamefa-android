@@ -193,6 +193,7 @@ object Offline {
         started = true
         file = File(ctx.filesDir, "pack-gta6-fa.bin")
         appCtx = ctx.applicationContext
+        packGame = ctx.getSharedPreferences("gamefa", 0).getString("pack_game", null) ?: "gta6"
         viFile = File(ctx.filesDir, "pack-vi-gta6-fa.bin")
         audioDir = File(ctx.filesDir, "audio").apply { mkdirs() }
         pool.execute {
@@ -355,7 +356,88 @@ object Offline {
      */
     private val loaded = java.util.concurrent.CountDownLatch(1)
 
-    fun isOffline(ctx: Context) = ctx.getSharedPreferences("gamefa", 0).getBoolean("tr_offline", false)
+    // (a lock of its own: [sync] holds this object's while it talks to the server, and a game is chosen on the screen's thread)
+    private val packLock = Any()
+
+    /** 0.6.53: the game whose whole pack is the open one ([db], [fullLines]…): the game chosen in the app, each with its own file */
+    @Volatile
+    var packGame = "gta6"
+        private set
+
+    /** a note about the whole pack of [g] (GTA VI's keep the names they had before there were others) */
+    private fun pk(name: String, g: String = packGame) = if (g == "gta6") name else name + "_" + g
+
+    fun isOffline(ctx: Context) = Packs.of(ctx, packGame) != null && Packs.choice(ctx, packGame) == true
+
+    /** 0.6.53: another game chosen: its own whole pack opened (when it is here), the other one's closed */
+    fun useGame(ctx: Context, g: String) {
+        if (g.isEmpty() || g == packGame) return
+        val app = ctx.applicationContext
+        app.getSharedPreferences("gamefa", 0).edit().putString("pack_game", g).apply()
+        synchronized(packLock) {
+            if (g == packGame) return
+            packGame = g
+            val old = db
+            db = null
+            nearReady = false
+            fullLines = 0
+            fullRefused = ""
+            lowRoom = false
+            old?.close()
+        }
+        pool.execute {
+            loaded.await()
+            openFull(app)
+            try {
+                wantFull(app)
+            } catch (e: Exception) {
+                Log.w(TAG, "wantFull", e)
+            }
+        }
+    }
+
+    /** the switch in «منبع ترجمه» turned on: now, not at the next half hour */
+    fun want(ctx: Context) {
+        val app = ctx.applicationContext
+        pool.execute {
+            loaded.await()
+            wantFull(app)
+        }
+    }
+
+    /** the chosen game's pack asked for by itself: see [Packs.wanted]; the player's own choice as before 0.6.53 */
+    private fun wantFull(ctx: Context) {
+        val g = packGame
+        if (!Packs.wanted(ctx, g)) return
+        val sp = ctx.getSharedPreferences("gamefa", 0)
+        // (0.6.5: a pack that is here is only asked about (a 304), once a day; one that is missing or could not be had is
+        // tried again by itself every 6 hours, not every 30 minutes)
+        val now = System.currentTimeMillis()
+        val tried = now - sp.getLong(pk("near_try", g), 0) in 0..6 * 3600_000L
+        val missing = db == null || !nearReady
+        if (tried || (!missing && now - sp.getLong(pk("full_checked", g), 0) in 0..24 * 3600_000L)) return
+        if (Packs.choice(ctx, g) == null) {
+            val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+            if (!Packs.quietly(cm?.isActiveNetworkMetered != false, Live.state in listOf(Live.State.STARTING, Live.State.CONNECTING, Live.State.READING), freeMb(ctx), needMb(ctx))) return
+        }
+        sp.edit().putLong(pk("near_try", g), now).apply()
+        downloadFull(ctx, false, true, {}, {})
+    }
+
+    /** 0.6.53: which games have a whole pack (twice a day) */
+    private fun askPacks(ctx: Context, token: String, sp: android.content.SharedPreferences) {
+        if (!due(sp, "list", sp.contains("packs"))) return
+        val c = URL(app.vitranslator.phone.Gtr.url + "/packs?key=" + token).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 15000
+            c.readTimeout = 20000
+            val ok = c.responseCode == 200 && Packs.keep(ctx, c.inputStream.bufferedReader().use { it.readText() })
+            if (!ok) note("list HTTP ${c.responseCode}")
+            checked(sp, "list", ok)
+        } finally {
+            c.disconnect()
+        }
+    }
 
     /** 0.4.66: the version this phone has, as ?have= (gtr 0.29.11 answers 304 to it; Sotoon drops If-None-Match) */
     private fun have(v: String) = if (v.isEmpty()) "" else "&have=" + java.net.URLEncoder.encode(v, "UTF-8")
@@ -401,7 +483,7 @@ object Offline {
         }
     }
 
-    private fun fullFile(ctx: Context) = File(ctx.noBackupFilesDir, "pack-full-gta6.v2.db")
+    private fun fullFile(ctx: Context, g: String = packGame) = File(ctx.noBackupFilesDir, "pack-full-$g.v2.db")
 
     private fun dropDb(f: File) {
         for (x in listOf("", "-journal", "-wal", "-shm", ".part", ".part-journal")) File(f.path + x).delete()
@@ -439,9 +521,9 @@ object Offline {
             dropDb(legacy)
             return
         }
-        var ok = fullFile(ctx).exists()
+        var ok = fullFile(ctx, "gta6").exists()
         if (!ok && freeMb(ctx) > legacy.length() / 1048576 + 20) {
-            val part = File(fullFile(ctx).path + ".part")
+            val part = File(fullFile(ctx, "gta6").path + ".part")
             try {
                 dropDb(part)
                 val src = android.database.sqlite.SQLiteDatabase.openDatabase(legacy.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
@@ -466,7 +548,7 @@ object Offline {
                     d.close()
                     src.close()
                 }
-                ok = n > 1000 && part.renameTo(fullFile(ctx))
+                ok = n > 1000 && part.renameTo(fullFile(ctx, "gta6"))
             } catch (e: Exception) {
                 Log.w(TAG, "secureOld full", e)
                 ok = false
@@ -482,7 +564,7 @@ object Offline {
      * as gtr names it (vi-all-v<n>, GTR_OFFLINE_VERSION; 2 is the first complete one, every Arabic line made Persian), "" if none
      */
     fun fullVersion(ctx: Context): String =
-        Regex("^vi-all-v(\\d+)$").find(ctx.getSharedPreferences("gamefa", 0).getString("full_version", "") ?: "")?.groupValues?.get(1) ?: ""
+        Regex("^(?:vi|own)-all-v(\\d+)$").find(ctx.getSharedPreferences("gamefa", 0).getString(pk("full_version"), "") ?: "")?.groupValues?.get(1) ?: ""
 
     /** the downloaded whole pack's size in MB (0: none) */
     fun fullMb(ctx: Context): Int = (fullFile(ctx).length() / 1048576).toInt()
@@ -495,20 +577,30 @@ object Offline {
     }
 
     private fun openFull(ctx: Context) {
+        val g = packGame
         try {
-            val f = fullFile(ctx)
+            val f = fullFile(ctx, g)
             if (!f.exists()) return
             val d = android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
-            fullLines = d.compileStatement("SELECT COUNT(*) FROM t").simpleQueryForLong().toInt()
-            nearReady = d.compileStatement("SELECT COUNT(*) FROM sqlite_master WHERE name='n_suf'").simpleQueryForLong() > 0
+            val lines = d.compileStatement("SELECT COUNT(*) FROM t").simpleQueryForLong().toInt()
+            val near = d.compileStatement("SELECT COUNT(*) FROM sqlite_master WHERE name='n_suf'").simpleQueryForLong() > 0
             // (0.6.32: its version is in the pack itself too: the app closed just after the download lost the note of it)
             val sp = ctx.getSharedPreferences("gamefa", 0)
-            if (sp.getString("full_version", "").isNullOrEmpty() && d.compileStatement("SELECT COUNT(*) FROM sqlite_master WHERE name='m'").simpleQueryForLong() > 0) {
-                sp.edit().putString("full_version", d.compileStatement("SELECT v FROM m LIMIT 1").simpleQueryForString()).apply()
+            if (sp.getString(pk("full_version", g), "").isNullOrEmpty() && d.compileStatement("SELECT COUNT(*) FROM sqlite_master WHERE name='m'").simpleQueryForLong() > 0) {
+                sp.edit().putString(pk("full_version", g), d.compileStatement("SELECT v FROM m LIMIT 1").simpleQueryForString()).apply()
             }
-            // (0.4.94: the one before closed, never two open)
-            db?.takeIf { it !== d }?.close()
-            db = d
+            synchronized(packLock) {
+                // (0.6.53: another game was chosen while this one opened)
+                if (g != packGame) {
+                    d.close()
+                    return
+                }
+                fullLines = lines
+                nearReady = near
+                // (0.4.94: the one before closed, never two open)
+                db?.takeIf { it !== d }?.close()
+                db = d
+            }
         } catch (e: Exception) {
             Log.w(TAG, "openFull", e)
             fullNote("kept pack not opened: " + e.javaClass.simpleName + " " + (e.message ?: "").take(100))
@@ -533,7 +625,7 @@ object Offline {
 
     /** MB the download needs free: ~60 for the first, ~120 when one is already there (made beside it, then swapped) */
     // (0.4.95: the near index beside the Persian: ~40 MB more)
-    fun needMb(ctx: Context): Int = if (fullFile(ctx).exists()) 200 else 100
+    fun needMb(ctx: Context, g: String = packGame): Int = (Packs.of(ctx, g)?.room ?: 100) * (if (fullFile(ctx, g).exists()) 2 else 1)
 
     /** The whole pack downloaded into the phone's database (again when it changed); [progress] gets the lines so far. */
     /** 0.4.99 (owner 2026-12-04): the reason the last whole-pack download was refused ("" none), for «منبع ترجمه» */
@@ -554,42 +646,47 @@ object Offline {
 
     /** [quiet] (0.6.5): the check by itself in the background: what went wrong stands in «منبع ترجمه», no message over the game */
     private fun downloadFull(ctx: Context, again: Boolean, quiet: Boolean, progress: (Int) -> Unit, done: (Boolean) -> Unit) {
-        if (fullBusy) return
+        synchronized(packLock) {
+            if (fullBusy) return
+            fullBusy = true
+        }
         fullRefused = ""
-        fullBusy = true
+        // (0.6.53: this game's from here to the end, whatever game is chosen meanwhile)
+        val g = packGame
+        val mb = Packs.of(ctx, g)?.mb ?: 15
         pool.execute {
             var ok = false
-            val part = File(fullFile(ctx).path + ".part")
+            val part = File(fullFile(ctx, g).path + ".part")
             try {
                 loaded.await()
                 val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
                 val sp = ctx.getSharedPreferences("gamefa", 0)
                 // 0.6.32: the pack is on the phone but did not open this time (the phone busy, no memory): opened again, and by
                 // itself downloaded again only when it would not open in three checks, never at the first
-                if (!again && db == null && fullFile(ctx).exists()) {
+                if (!again && g == packGame && db == null && fullFile(ctx, g).exists()) {
                     openFull(ctx)
-                    val bad = if (db != null) 0 else sp.getInt("full_bad", 0) + 1
-                    sp.edit().putInt("full_bad", bad).apply()
+                    val bad = if (db != null) 0 else sp.getInt(pk("full_bad", g), 0) + 1
+                    sp.edit().putInt(pk("full_bad", g), bad).apply()
                     if (quiet && bad in 1..2) throw NoRoom()
                 }
                 // (0.4.95: a database with no near index is downloaded again, once, to have it)
-                val ver0 = if (!again && fullFile(ctx).exists() && nearReady) sp.getString("full_version", "") ?: "" else ""
+                val ver0 = if (!again && fullFile(ctx, g).exists() && nearReady) sp.getString(pk("full_version", g), "") ?: "" else ""
                 // 0.6.26: no room for a new pack -> not asked at all (the server counts each pack it sends)
-                if (ver0.isEmpty() && freeMb(ctx) < needMb(ctx)) {
+                if (ver0.isEmpty() && freeMb(ctx) < needMb(ctx, g)) {
                     lowRoom = true
-                    fullRefused = "برای نسخهٔ کامل آفلاین حدود ${needMb(ctx)} مگابایت جای خالی لازم است، ولی گوشی فقط ${freeMb(ctx)} مگابایت جا دارد. کمی جا خالی کنید و دوباره «ترجمهٔ آفلاین» را بزنید."
-                    fullNote("no room: ${freeMb(ctx)} MB free, ${needMb(ctx)} MB needed")
+                    fullRefused = "برای نسخهٔ کامل آفلاین حدود ${needMb(ctx, g)} مگابایت جای خالی لازم است، ولی گوشی فقط ${freeMb(ctx)} مگابایت جا دارد. کمی جا خالی کنید و دوباره «ترجمهٔ آفلاین» را بزنید."
+                    fullNote("no room: ${freeMb(ctx)} MB free, ${needMb(ctx, g)} MB needed")
                     if (!quiet) say(ctx, fullRefused)
                     throw NoRoom()
                 }
                 if (again) DevKey.retryNow(ctx)
                 val devParam = DevKey.param(ctx, token)
-                val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=gta6&fmt=en&part=vi&all=1&key=" + token + have(ver0) + devParam).openConnection() as HttpURLConnection
+                val c = URL(app.vitranslator.phone.Gtr.url + "/pack?game=$g&fmt=en&part=vi&all=1&none=404&key=" + token + have(ver0) + devParam).openConnection() as HttpURLConnection
                 try {
                     c.connectTimeout = 15000
                     c.readTimeout = 180000
-                    val ver = sp.getString("full_version", "") ?: ""
-                    if (!again && ver.isNotEmpty() && fullFile(ctx).exists() && nearReady) c.setRequestProperty("If-None-Match", "\"$ver\"")
+                    val ver = sp.getString(pk("full_version", g), "") ?: ""
+                    if (!again && ver.isNotEmpty() && fullFile(ctx, g).exists() && nearReady) c.setRequestProperty("If-None-Match", "\"$ver\"")
                     fullNote("HTTP ${c.responseCode}" + (if (devParam.isEmpty()) " no device (" + DevKey.problem.ifEmpty { "?" } + ")" else "") + (if (again) " again" else "") + ", ${freeMb(ctx)} MB free")
                     when (c.responseCode) {
                         304 -> ok = true
@@ -606,6 +703,8 @@ object Offline {
                             fullNote("refused: " + fullRefused.take(120))
                             if (!quiet) say(ctx, fullRefused)
                         }
+                        // (0.6.53: this game's pack was taken back)
+                        404 -> fullRefused = "برای این بازی الان بستهٔ آفلاین نیست؛ ترجمه آنلاین می‌آید."
                         // (gtr no longer knows this phone's key: registered again at the next try)
                         409 -> DevKey.forget(ctx)
                         // (0.6.43: no subscription yet: it comes by itself once the access opens, see opened)
@@ -614,18 +713,18 @@ object Offline {
                             fullRefused = "بستهٔ ترجمهٔ آفلاین با اشتراک باز می‌شود. بعد از فرستادن رسید، خودش دانلود می‌شود."
                             if (!quiet) say(ctx, fullRefused)
                         }
-                        200 -> if (freeMb(ctx) < needMb(ctx)) {
-                            if (!quiet) say(ctx, "برای نسخهٔ کامل آفلاین حدود ${needMb(ctx)} مگابایت جای خالی لازم است، ولی گوشی فقط ${freeMb(ctx)} مگابایت جا دارد. کمی جا خالی کنید و دوباره «ترجمهٔ آفلاین» را بزنید.")
+                        200 -> if (freeMb(ctx) < needMb(ctx, g)) {
+                            if (!quiet) say(ctx, "برای نسخهٔ کامل آفلاین حدود ${needMb(ctx, g)} مگابایت جای خالی لازم است، ولی گوشی فقط ${freeMb(ctx)} مگابایت جا دارد. کمی جا خالی کنید و دوباره «ترجمهٔ آفلاین» را بزنید.")
                             lowRoom = true
                         } else {
                             lowRoom = false
                             fullTotal = c.getHeaderField("X-Pack-Lines")?.trim()?.toIntOrNull() ?: 0
                             fullGot = 0
-                            val told = sp.getString("full_told", "").orEmpty().ifEmpty { ver }
+                            val told = sp.getString(pk("full_told", g), "").orEmpty().ifEmpty { ver }
                             val coming = c.getHeaderField("ETag").orEmpty().removePrefix("W/").trim('"')
                             val tell = tells(quiet, coming, told)
-                            if (tell && (!quiet || coming.isEmpty() || sp.getString("full_coming", "") != coming)) say(ctx, "در حال دانلود نسخهٔ کامل ترجمهٔ آفلاین (حدود ۱۵ مگابایت)… درصدش در «منبع ترجمه» است.")
-                            sp.edit().putString("full_coming", coming).apply()
+                            if (tell && (!quiet || coming.isEmpty() || sp.getString(pk("full_coming", g), "") != coming)) say(ctx, "در حال دانلود نسخهٔ کامل ترجمهٔ آفلاین (حدود $mb مگابایت)… درصدش در «منبع ترجمه» است.")
+                            sp.edit().putString(pk("full_coming", g), coming).apply()
                             dropDb(part)
                             val d = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(part, null)
                             var n = 0
@@ -654,15 +753,15 @@ object Offline {
                                                 ins.bindLong(1, h)
                                                 ins.bindBlob(2, Vault.sealText(ctx, fa) ?: throw IllegalStateException("no key"))
                                                 ins.executeInsert()
-                                                val g = sig(lk)
-                                                if (g.letters.length >= 8) {
-                                                    val l = g.letters
+                                                val x = sig(lk)
+                                                if (x.letters.length >= 8) {
+                                                    val l = x.letters
                                                     insN.bindString(1, l.take(6))
                                                     insN.bindString(2, l.substring(l.length / 2 - 3, l.length / 2 + 3))
                                                     insN.bindString(3, l.takeLast(6))
                                                     insN.bindString(4, l)
-                                                    insN.bindString(5, g.digits)
-                                                    insN.bindLong(6, g.neg.toLong())
+                                                    insN.bindString(5, x.digits)
+                                                    insN.bindLong(6, x.neg.toLong())
                                                     insN.bindLong(7, h)
                                                     insN.executeInsert()
                                                 }
@@ -686,20 +785,24 @@ object Offline {
                                 if (d.inTransaction()) d.endTransaction()
                                 d.close()
                             }
-                            if (n > 1000) {
-                                db?.close()
-                                db = null
-                                if (!part.renameTo(fullFile(ctx))) throw java.io.IOException("the new pack could not be put in its place")
-                                sp.edit().putString("full_version", version).putLong("full_checked", System.currentTimeMillis()).apply()
-                                openFull(ctx)
+                            if (n >= 500) {
+                                synchronized(packLock) {
+                                    if (g == packGame) {
+                                        db?.close()
+                                        db = null
+                                    }
+                                }
+                                if (!part.renameTo(fullFile(ctx, g))) throw java.io.IOException("the new pack could not be put in its place")
+                                sp.edit().putString(pk("full_version", g), version).putLong(pk("full_checked", g), System.currentTimeMillis()).apply()
+                                if (g == packGame) openFull(ctx)
                                 ok = true
                                 fullNote("done: $n lines, version $version")
-                                sp.edit().putString("full_told", version).putInt("full_bad", 0).apply()
+                                sp.edit().putString(pk("full_told", g), version).putInt(pk("full_bad", g), 0).apply()
                                 if (tells(quiet, version, told)) say(ctx, "✓ نسخهٔ کامل ترجمهٔ آفلاین دانلود شد (" + fullVersion(ctx).let { if (it.isEmpty()) "" else "نسخهٔ $it، " } + "$n جمله). ترجمه بدون اینترنت می‌آید.")
                             }
                         }
                     }
-                    if (ok) sp.edit().putLong("full_checked", System.currentTimeMillis()).apply()
+                    if (ok) sp.edit().putLong(pk("full_checked", g), System.currentTimeMillis()).apply()
                 } finally {
                     c.disconnect()
                 }
@@ -727,7 +830,7 @@ object Offline {
         nearReady = false
         fullLines = 0
         fullFile(ctx).delete()
-        ctx.getSharedPreferences("gamefa", 0).edit().remove("full_version").apply()
+        ctx.getSharedPreferences("gamefa", 0).edit().remove(pk("full_version")).apply()
     }
 
     // ---- 0.4.95 (owner 2026-11-29: "a line 90% like a pack line shows that line's translation, GTA's lines differ, 10% is
@@ -790,7 +893,8 @@ object Offline {
     }
 
     /** A pack line this one is a misreading of (see above), the speaker's name kept in front; or null. */
-    private fun fromNear(t: String): String? {
+    private fun fromNear(t: String, g: String): String? {
+        if (g != packGame) return null
         val m = namePrefix.find(t)
         return if (m != null) nearBody(m.groupValues[2])?.let { m.groupValues[1] + " " + it } else nearBody(t)
     }
@@ -798,13 +902,15 @@ object Offline {
     private val namePrefix = Regex("^([A-Za-z][A-Za-z.' \\-]{0,30}:)\\s+(.+)$", RegexOption.DOT_MATCHES_ALL)
 
     /** VI Translator's Persian for a line gtr's pack has not got (a speaker's name kept in front, as gtr does), or null. */
-    private fun fromVi(t: String): String? {
-        if (vdb == null && db == null) return null
-        val k = looseKey(t)
-        (fromViDb(k) ?: fromFull(k))?.let { return it }
+    // (0.6.53: [g]'s own packs only: VI's is GTA VI's, the open whole one is the chosen game's)
+    private fun fromVi(t: String, g: String): String? {
+        val vi = g == "gta6" && vdb != null
+        val full = g == packGame && db != null
+        if (!vi && !full) return null
+        fun find(k: String) = (if (vi) fromViDb(k) else null) ?: (if (full) fromFull(k) else null)
+        find(looseKey(t))?.let { return it }
         val m = namePrefix.find(t) ?: return null
-        val k2 = looseKey(m.groupValues[2])
-        return (fromViDb(k2) ?: fromFull(k2))?.let { m.groupValues[1] + " " + it }
+        return find(looseKey(m.groupValues[2]))?.let { m.groupValues[1] + " " + it }
     }
 
     private fun load() {
@@ -853,7 +959,7 @@ object Offline {
         if (now - openedAt in 0 until 600_000L) return
         openedAt = now
         note("asked again: the access is open")
-        sp.edit().putBoolean("pack_shut", false).remove("pack_at_vi").remove("pack_at_gtr").remove("near_try").apply()
+        sp.edit().putBoolean("pack_shut", false).remove("pack_at_vi").remove("pack_at_gtr").remove(pk("near_try")).apply()
         val app = ctx.applicationContext
         pool.execute {
             try {
@@ -884,15 +990,15 @@ object Offline {
             }
             checked(sp, "vi", ok)
         }
-        // (offline: the whole pack, first time and then at most once a day if it changed)
-        // (0.6.5: a pack that is here is only asked about (a 304), once a day; one that is missing or could not be had is
-        // tried again by itself every 6 hours, not every 30 minutes)
-        val now = System.currentTimeMillis()
-        val missing = db == null || !nearReady
-        if (isOffline(ctx) && (if (missing) now - sp.getLong("near_try", 0) > 6 * 3600_000L else now - sp.getLong("full_checked", 0) > 24 * 3600_000L && now - sp.getLong("near_try", 0) > 6 * 3600_000L)) {
-            sp.edit().putLong("near_try", now).apply()
-            downloadFull(ctx, false, true, {}, {})
+        try {
+            askPacks(ctx, token, sp)
+        } catch (e: Exception) {
+            Log.w(TAG, "packs", e)
+            note("list $e")
+            checked(sp, "list", false)
         }
+        // (offline: the whole pack, first time and then at most once a day if it changed)
+        wantFull(ctx)
         if (due(sp, "gtr", gdb != null)) {
             var ok: Boolean? = false
             try {
@@ -1262,6 +1368,17 @@ object Offline {
         }
     }
 
+    /** what the server says beside a translation (0.6.53: heard by those who chose the offline pack too) */
+    private fun beside(text: String, code: Int) {
+        try {
+            val said = JSONObject(text)
+            said.optString("notice").takeIf { it.isNotEmpty() }?.let { capNotice(it) }
+            // 0.6.52 (owner 2026-12-24): another game is being played than the one chosen
+            if (code == 200) WrongGame.heard(said.optJSONObject("wrong_game"))?.let { w -> appCtx?.let { notice(it, w, "بازی اشتباه انتخاب شده") } }
+        } catch (_: Exception) {
+        }
+    }
+
     /** 0.4.62: the lines in no pack from gamefa's server (offline, when the internet is there); throws when it is not. */
     private fun forward(req: JSONObject, single: Boolean, texts: List<String>, out: Array<String?>, miss: List<Int>): Pair<Int, String> {
         val fwd = JSONObject(req.toString()).put("q", JSONArray(miss.map { texts[it] }))
@@ -1275,7 +1392,9 @@ object Offline {
             c.outputStream.use { it.write(fwd.toString().toByteArray()) }
             if (c.responseCode == 402) appCtx?.let { Sub.fresh(it, 5000) }
             if (c.responseCode != 200) throw java.io.IOException("HTTP " + c.responseCode)
-            val arr = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray("translatedText")
+            val text = c.inputStream.bufferedReader().use { it.readText() }
+            beside(text, 200)
+            val arr = JSONObject(text).getJSONArray("translatedText")
             for ((j, i) in miss.withIndex()) {
                 val tr = arr.optString(j, texts[i])
                 out[i] = tr
@@ -1334,9 +1453,9 @@ object Offline {
     /** 0.6.36 (owner 2026-12-22, Resident Evil): the game the core translates now; the dub's lines are that game's */
     @Volatile var game = "gta6"
 
-    /** a line kept on the phone: GTA VI's from its packs too; another game's only from its own lines, never GTA VI's */
+    /** a line kept on the phone: GTA VI's from its packs too; another game's only from its own (0.6.53: its own whole pack too), never GTA VI's */
     private fun kept(t: String, g: String, near: Boolean): String? =
-        if (g == "gta6") line(Dub.key(t)) ?: fromVi(t) ?: (if (near) fromNear(t) else null) else lines[Dub.key(t, g)]
+        (if (g == "gta6") line(Dub.key(t)) else lines[Dub.key(t, g)]) ?: fromVi(t, g) ?: (if (near) fromNear(t, g) else null)
 
     @Volatile
     private var closedAt = 0L
@@ -1371,6 +1490,7 @@ object Offline {
         // it exactly: then it is no misreading and is not read a second time first (nothing is sent anywhere)
         val g = req.optString("game").ifEmpty { "gta6" }
         game = g
+        if (g != packGame) appCtx?.let { useGame(it, g) }
         if (req.optBoolean("local")) {
             return 200 to JSONObject().put("known", texts.isNotEmpty() && texts.all { kept(it, g, near = false) != null }).toString()
         }
@@ -1414,13 +1534,7 @@ object Offline {
                 if (code == 502 || code == 504 || code >= 520) app.vitranslator.phone.Gtr.failed()
                 val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
                 // 0.4.69 (owner 2026-11-23: a cap full -> "you can use the offline translation"): gtr 0.30.1's notice
-                try {
-                    val said = JSONObject(text)
-                    said.optString("notice").takeIf { it.isNotEmpty() }?.let { capNotice(it) }
-                    // 0.6.52 (owner 2026-12-24): another game is being played than the one chosen
-                    if (code == 200) WrongGame.heard(said.optJSONObject("wrong_game"))?.let { w -> appCtx?.let { notice(it, w, "بازی اشتباه انتخاب شده") } }
-                } catch (_: Exception) {
-                }
+                beside(text, code)
                 noteAsk(t0, "${miss.size} lines HTTP $code")
                 if (code == 402) appCtx?.let { ctx ->
                     Sub.ask(ctx)
@@ -1435,7 +1549,10 @@ object Offline {
                 }
             } catch (e: Exception) {
                 noteAsk(t0, "${miss.size} lines " + e.javaClass.simpleName + ": " + (e.message ?: ""))
-                throw e
+                // 0.6.53: the game's whole pack is on the phone and the internet went: as with «ترجمهٔ آفلاین», English, no error
+                if (e !is java.io.IOException || g != packGame || db == null) throw e
+                if (g == "gta6") appCtx?.let { ctx -> OfflineSeen.add(ctx, miss.map { texts[it] }) }
+                for (i in miss) out[i] = texts[i]
             } finally {
                 c.disconnect()
             }

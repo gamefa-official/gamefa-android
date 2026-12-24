@@ -348,8 +348,8 @@ class Dub(private val ctx: Context) {
         while (player == null && queue.isNotEmpty()) {
             val p = queue.first()
             when {
-                // (b193: far behind, the oldest lines are not said at all: more than two waiting, or 15 s after their line)
-                queue.size > 2 || System.currentTimeMillis() - p.at > DubMore.late(p.kind) -> {
+                // (b193: far behind, the oldest lines are not said at all; F226: only when they are late)
+                DubMore.leaveOut(queue.size, System.currentTimeMillis() - p.at, p.kind) -> {
                     queue.removeFirst()
                     skipped++
                 }

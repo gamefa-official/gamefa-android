@@ -56,6 +56,14 @@ object DubMore {
         else -> 8_000L
     }
 
+    /**
+     * F226 (support #1547: "when the characters talk one after the other the dub is left behind and some lines are missed";
+     * 55 of 609 left out): far behind, the oldest line waiting is not said; but only when it is really late, not because two
+     * more came while a long one was playing. The voices go faster meanwhile (Dub.wanted). [waiting]: the lines in the
+     * queue, this one too; [behind]: ms since its subtitle.
+     */
+    fun leaveOut(waiting: Int, behind: Long, kind: Int): Boolean = behind > late(kind) || (waiting > 2 && behind > 6_000L) || waiting > 6
+
     /** how long the same line is not said again, ms (a goal stays on the screen for minutes and is read again and again) */
     fun again(kind: Int): Long = if (kind == TEXTS) 15 * 60_000L else 30_000L
 

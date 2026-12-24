@@ -202,7 +202,10 @@ object Reports {
             s.append("Live: ${Live.state} ${Live.detail ?: ""}\n")
             s.append("Core status: ${Gamefa.coreStatus ?: ""}\n")
             for (c in Setup.checks(ctx)) s.append(if (c.ok) "OK   " else "FAIL ").append(c.title).append('\n')
-            s.append("Offline mode: ").append(app.vitranslator.phone.run.Offline.isOffline(ctx)).append('\n')
+            app.vitranslator.phone.run.Offline.packGame.let { g ->
+                s.append("Offline mode: ").append(app.vitranslator.phone.run.Offline.isOffline(ctx)).append(", game ").append(g).append(", chosen ").append(app.vitranslator.phone.run.Packs.choice(ctx, g).toString())
+                    .append(", by itself ").append(app.vitranslator.phone.run.Packs.auto(ctx)).append(", packs of ").append(app.vitranslator.phone.run.Packs.all(ctx).keys.joinToString(",")).append('\n')
+            }
             // 0.6.0 b190 (#416, owner 2026-12-06: testgamefa connected, no subtitles, nothing in the live list): what the core
             // read last in each area, its game, language, service and the areas on (no keys)
             try {
@@ -231,10 +234,12 @@ object Reports {
             s.append("Console: ").append(app.vitranslator.phone.Prefs(ctx).console).append(if (app.vitranslator.phone.Prefs(ctx).xboxWebPlayer) " (xbox web)" else " (xbox own)").append('\n')
             // 0.6.52 (#1545): how far the Microsoft sign-in came
             s.append("Xbox sign-in: ").append(if (app.vitranslator.phone.xbox.XboxAuth.signedIn(ctx)) "yes" else "no").append(", ").append(app.vitranslator.phone.xbox.XboxAuth.log.ifEmpty { "not tried since the start" }).append('\n')
+            s.append("Xbox stream: ").append(app.vitranslator.phone.xbox.XboxStream.log.ifEmpty { "not tried since the start" }).append('\n')
+            s.append("Phone network: ").append(app.vitranslator.phone.run.NetLog.text()).append('\n')
             s.append("TLS: ").append(app.vitranslator.phone.Tls.state).append('\n')
             s.append("PS5 search: ").append(app.vitranslator.phone.run.TranslateService.searchLog).append('\n')
             for (l in app.vitranslator.phone.ps.Ps5.linkLog) s.append("PS5 link: ").append(l).append('\n')
-            s.append("PSN ID: ").append(if (ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).getString("online_id", "").isNullOrEmpty()) "none" else "set").append('\n')
+            s.append("PSN ID: ").append(if (ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).getString("online_id", "").isNullOrEmpty()) "none" else "set").append(", search: ").append(psnLog).append('\n')
             s.append("Dub: ").append(app.vitranslator.phone.run.Dub.status()).append('\n')
             s.append("Packs: ").append(app.vitranslator.phone.run.Offline.packLog.ifEmpty { "not asked since the start" }).append(" (").append(app.vitranslator.phone.run.Offline.size).append(" lines)\n")
             for (a in app.vitranslator.phone.run.Offline.lastAsks) s.append("Ask: ").append(a).append('\n')

@@ -19,6 +19,8 @@ class App : Application() {
         app.vitranslator.phone.ps.chiaki.Chiaki.soundOn = app.vitranslator.phone.ui.gameAudioOn(this)
         // gamefa: crash and problem reports (next start sends what went wrong)
         app.vitranslator.phone.ui.Reports.install(this)
+        // 0.6.53 (F223): when the phone's own network came and went, for the support report
+        app.vitranslator.phone.run.NetLog.start(this)
         core = Cores.create(this, MlKitRecognizer())
         // (the stream resolutions this app kept itself before the core had them: moved in, once)
         try {

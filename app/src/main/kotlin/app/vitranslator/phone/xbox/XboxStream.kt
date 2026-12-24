@@ -179,7 +179,9 @@ class XboxStream(
         session = s
         if (stopped) return
         // the session, the console woken if it sleeps, and its sign-in: until it's ready for the peer
+        note("asked")
         val keepAlive = s.prepare().toLong()
+        note("console ready")
         if (stopped) return
 
         val offer = makePeer()
@@ -188,7 +190,9 @@ class XboxStream(
         // (this phone's candidates: all of them, gathered within 5 s)
         gathered.await(5, TimeUnit.SECONDS)
         val mine = synchronized(localCandidates) { localCandidates.toList() }.map { XboxCandidate(it.sdp, it.sdpMid ?: "0", it.sdpMLineIndex.toUShort()) }
-        for (c in s.exchangeIce(mine)) pc?.addIceCandidate(IceCandidate(c.mid, c.mline.toInt(), c.candidate))
+        val theirs = s.exchangeIce(mine)
+        note("ways: phone ${kinds(mine.map { it.candidate })}, Xbox ${kinds(theirs.map { it.candidate })}")
+        for (c in theirs) pc?.addIceCandidate(IceCandidate(c.mid, c.mline.toInt(), c.candidate))
 
         if (stopped) return
         worker.scheduleWithFixedDelay({
@@ -442,7 +446,10 @@ class XboxStream(
 
     private val observer = object : PeerConnection.Observer {
         override fun onSignalingChange(s: PeerConnection.SignalingState?) {}
-        override fun onIceConnectionChange(s: PeerConnection.IceConnectionState?) {}
+        override fun onIceConnectionChange(s: PeerConnection.IceConnectionState?) {
+            if (!stopped) note("way $s")
+        }
+
         override fun onIceConnectionReceivingChange(b: Boolean) {}
 
         override fun onIceGatheringChange(s: PeerConnection.IceGatheringState?) {
@@ -461,6 +468,7 @@ class XboxStream(
 
         override fun onConnectionChange(s: PeerConnection.PeerConnectionState) {
             if (stopped) return
+            note("peer $s")
             try {
                 when (s) {
                     PeerConnection.PeerConnectionState.FAILED ->
@@ -525,6 +533,7 @@ class XboxStream(
 
     private fun fail(detail: String) {
         if (stopped) return
+        note("failed, $frames frames")
         listener.onState(State.FAILED, detail)
         stop()
     }
@@ -568,6 +577,21 @@ class XboxStream(
 
     companion object {
         private const val TAG = "XboxStream"
+
+        /** #1571 ("the Xbox sent no picture"): how far the last connections came, for the support report (never an address) */
+        @Volatile
+        var log: String = ""
+            private set
+
+        @Synchronized
+        private fun note(what: String) {
+            val at = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            log = (log.split(" | ").filter { it.isNotEmpty() } + "$at ${what.replace('\n', ' ').take(120)}").takeLast(16).joinToString(" | ")
+        }
+
+        /** The kinds of ways offered, counted: "host 2, srflx 1" (host: the home network itself). */
+        internal fun kinds(candidates: List<String>): String =
+            candidates.map { Regex("""\btyp (\w+)""").find(it)?.groupValues?.get(1) ?: "?" }.groupingBy { it }.eachCount().entries.joinToString(", ") { "${it.key} ${it.value}" }.ifEmpty { "none" }
 
         private val STUN = listOf("stun:worldaz.relay.teams.microsoft.com:3478", "stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302")
 

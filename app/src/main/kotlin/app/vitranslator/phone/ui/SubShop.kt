@@ -25,6 +25,7 @@ import java.net.URL
  */
 object SubShop {
     const val ASK = 42
+    private const val PICKED = "عکس رسید انتخاب شد ✓ حالا «پرداخت کردم، ارسال رسید» را بزنید."
 
     // (kept here: the phone may close the app's screen while the picture picker is open)
     private var state: JSONObject? = null
@@ -235,6 +236,7 @@ object SubShop {
                 if (got != null) {
                     receipt?.file?.delete()
                     receipt = got
+                    said = PICKED
                 }
                 busy = false
                 note = said
@@ -246,7 +248,8 @@ object SubShop {
     /** 0.6.33 (owner 2026-12-22: "the money back and the card you paid with out for now"): gtr's word; 0 = neither shown */
     private fun backDays() = state?.optInt("back_days") ?: 0
 
-    private fun send(ctx: Context) {
+    private fun send(act: Activity) {
+        val ctx: Context = act
         if (busy) return
         val num = digits(card)
         val r = receipt
@@ -260,6 +263,8 @@ object SubShop {
         }
         if (note.isNotEmpty() || r == null) {
             changed?.invoke()
+            // 0.6.53 (owner 2026-12-24: "«ارسال رسید» with no picture chosen: the gallery opens by itself")
+            if (r == null) pick(act)
             return
         }
         busy = true
@@ -529,7 +534,10 @@ object SubShop {
                 contentDescription = "عکس رسید"
             }, LinearLayout.LayoutParams(-1, k.dp(160)).apply { topMargin = k.dp(6) })
         }
-        col.addView(outline(if (receipt == null) "📎 انتخاب عکس رسید" else "عوض کردن عکس") { if (!busy) pick(act) }, wide(6))
+        // 0.6.53 (owner 2026-12-24: "the choosing button bigger, someone may not see it: about as big as the sending one")
+        if (receipt == null) col.addView(k.button("انتخاب عکس رسید", icon = app.vitranslator.phone.R.drawable.ic_image) { if (!busy) pick(act) }.apply {
+            background = k.round(k.accentSoft, 10, k.accentUi, 2)
+        }, wide(6)) else col.addView(outline("عوض کردن عکس") { if (!busy) pick(act) }, wide(6))
         col.addView(k.button("پرداخت کردم، ارسال رسید", primary = true) { send(act) }.apply { alpha = if (busy) 0.5f else 1f }, wide(14))
     }
 }

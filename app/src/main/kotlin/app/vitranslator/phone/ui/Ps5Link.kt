@@ -17,6 +17,9 @@ import app.vitranslator.phone.ps.chiaki.DiscoveryHost
 import app.vitranslator.phone.ps.chiaki.DiscoveryService
 import app.vitranslator.phone.ps.chiaki.Regist
 
+/** The last search for a PSN account: when, how long, and what was answered (the support's report, #1566). */
+internal var psnLog = "not asked since the start"
+
 /**
  * Linking a PS5, once, in three steps, each done before the next opens: sign in to PSN with a second
  * account (in the app, or in a browser when Sony's check refuses the app), find it on the home network
@@ -216,8 +219,12 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
             psnBusy = true
             psnMsg.text = "در حال جستجو در PSN… (گاهی تا یک دقیقه طول می‌کشد؛ صبر کنید)"
             // (F138: the site asks Sony through its relay, up to 30 s a call (60 with a new Sony token): wait 75 s, not 15)
+            val began = System.currentTimeMillis()
             Api.post(h.act, "psn", org.json.JSONObject().put("online_id", v), readMs = 75000) { code, j ->
                 psnBusy = false
+                // (#1566: "the account is not found": what was answered, for the support's report; never the name itself)
+                val said = if (code == 200 && !j?.optString("account_id").isNullOrEmpty()) "found" else j?.optString("message").orEmpty().replace(v, "…", ignoreCase = true).take(160)
+                psnLog = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(began)) + ", " + (System.currentTimeMillis() - began) / 1000 + " s, code $code, $said"
                 if (code == 401) return@post Gamefa.logout(h.act)
                 val id = j?.optString("account_id") ?: ""
                 if (code == 200 && id.isNotEmpty()) {
