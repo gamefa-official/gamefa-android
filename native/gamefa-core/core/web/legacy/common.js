@@ -1,4 +1,4 @@
-// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 f312af6c828b177df8643f7f7631a7449074a4e5074d6c3c85ffd60a19d7ba31): don't edit by hand
+// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 ccf62101eddc094f4fe87f135f3ed2f2b6809d32a071deefa2edcb3a36bb788b): don't edit by hand
 var _excluded = ["tail"];
 function _callSpread(a, e, l) { return a.apply(e, l); }
 function _toConsumableArray(r) { var a = _iterableToArray(r); return a === r ? _arrayLikeToArray(r) : a || _unsupportedIterableToArray(r) || _nonIterableSpread(); }
@@ -3200,6 +3200,197 @@ window.AS = function () {
       }
     }
   }
+  var COLUMN_MAX = 0.38;
+  var column = {};
+  function columnParts(ev) {
+    var ids = ev && Array.isArray(ev.lines) ? ev.lines : [];
+    if (!ids.length) return null;
+    var parts = [[]];
+    var _iterator34 = _createForOfIteratorHelper(ev.segments),
+      _step34;
+    try {
+      for (_iterator34.s(); !(_step34 = _iterator34.n()).done;) {
+        var sg = _step34.value;
+        if (sg[0] === "\n" && !sg[1]) parts.push([]);else parts[parts.length - 1].push(sg);
+      }
+    } catch (err) {
+      _iterator34.e(err);
+    } finally {
+      _iterator34.f();
+    }
+    return parts.length === ids.length ? parts.map(function (p, i) {
+      return [ids[i], p];
+    }) : null;
+  }
+  function columnPlaces(at, now, gap) {
+    var put = [],
+      out = {};
+    var add = function add(id, y, h) {
+      out[id] = {
+        y: y,
+        h: h
+      };
+      put.push(out[id]);
+    };
+    var old = now.filter(function (n) {
+      return at[n[0]];
+    }).sort(function (a, b) {
+      return at[a[0]].y - at[b[0]].y || a[0] - b[0];
+    });
+    var top = 0;
+    var _iterator35 = _createForOfIteratorHelper(old),
+      _step35;
+    try {
+      for (_iterator35.s(); !(_step35 = _iterator35.n()).done;) {
+        var _step35$value = _slicedToArray(_step35.value, 2),
+          id = _step35$value[0],
+          h = _step35$value[1];
+        var _y = Math.max(at[id].y, top);
+        add(id, _y, h);
+        top = _y + h + gap;
+      }
+    } catch (err) {
+      _iterator35.e(err);
+    } finally {
+      _iterator35.f();
+    }
+    var _iterator36 = _createForOfIteratorHelper(now.filter(function (n) {
+        return !at[n[0]];
+      }).reverse()),
+      _step36;
+    try {
+      var _loop8 = function _loop8() {
+        var _step36$value = _slicedToArray(_step36.value, 2),
+          id = _step36$value[0],
+          h = _step36$value[1];
+        var free = function free(y) {
+          return put.every(function (p) {
+            return y >= p.y + p.h + gap - 1e-9 || y + h + gap <= p.y + 1e-9;
+          });
+        };
+        var ys = [0].concat(put.map(function (p) {
+          return p.y + p.h + gap;
+        })).sort(function (a, b) {
+          return a - b;
+        });
+        add(id, ys.find(free), h);
+      };
+      for (_iterator36.s(); !(_step36 = _iterator36.n()).done;) {
+        _loop8();
+      }
+    } catch (err) {
+      _iterator36.e(err);
+    } finally {
+      _iterator36.f();
+    }
+    if (put.some(function (p) {
+      return p.y + p.h > COLUMN_MAX;
+    })) {
+      var y = 0;
+      var _iterator37 = _createForOfIteratorHelper(put.sort(function (a, b) {
+          return a.y - b.y;
+        })),
+        _step37;
+      try {
+        for (_iterator37.s(); !(_step37 = _iterator37.n()).done;) {
+          var p = _step37.value;
+          p.y = y;
+          y += p.h + gap;
+        }
+      } catch (err) {
+        _iterator37.e(err);
+      } finally {
+        _iterator37.f();
+      }
+    }
+    return out;
+  }
+  function drawColumn(box, a, parts, style, al, fadeMs, lh, sizeH) {
+    var st = column[a.id] || (column[a.id] = {
+      at: {},
+      base: 0
+    });
+    var boxLook = {};
+    var _iterator38 = _createForOfIteratorHelper(BOX_LOOK),
+      _step38;
+    try {
+      for (_iterator38.s(); !(_step38 = _iterator38.n()).done;) {
+        var p = _step38.value;
+        boxLook[p] = box.style[p];
+      }
+    } catch (err) {
+      _iterator38.e(err);
+    } finally {
+      _iterator38.f();
+    }
+    Object.assign(box.style, {
+      background: "transparent",
+      padding: "0",
+      border: "none",
+      borderImage: "none",
+      boxShadow: "none",
+      borderRadius: "0",
+      position: "relative",
+      width: "100%",
+      maxWidth: "100%",
+      margin: "4px 0"
+    });
+    box.innerHTML = "";
+    var els = [];
+    var _iterator39 = _createForOfIteratorHelper(parts),
+      _step39;
+    try {
+      for (_iterator39.s(); !(_step39 = _iterator39.n()).done;) {
+        var _step39$value = _slicedToArray(_step39.value, 2),
+          _id = _step39$value[0],
+          segs = _step39$value[1];
+        if (!segs.some(function (sg) {
+          return sg[0].trim();
+        })) continue;
+        var _el2 = document.createElement("div");
+        _el2.innerHTML = segHtml(segs, style.keep_colors);
+        Object.assign(_el2.style, boxLook, {
+          display: "block",
+          position: "absolute",
+          left: "0",
+          right: "0",
+          width: "fit-content",
+          maxWidth: "calc(100% - 8px)",
+          boxSizing: "border-box",
+          margin: al.h === "left" ? "0 auto 0 4px" : al.h === "right" ? "0 4px 0 auto" : "0 auto"
+        });
+        if (fadeMs > 0 && !st.at[_id]) Object.assign(_el2.style, {
+          opacity: "0",
+          transition: "opacity ".concat(fadeMs, "ms ease-out")
+        });
+        box.appendChild(_el2);
+        els.push([_id, _el2]);
+      }
+    } catch (err) {
+      _iterator39.e(err);
+    } finally {
+      _iterator39.f();
+    }
+    var H = sizeH || 1;
+    st.at = columnPlaces(st.at, els.map(function (_ref19) {
+      var _ref20 = _slicedToArray(_ref19, 2),
+        id = _ref20[0],
+        el = _ref20[1];
+      return [id, el.offsetHeight / H];
+    }), 0.08 * lh / H);
+    if (!st.base && els.length) st.base = els[els.length - 1][1].offsetHeight / H;
+    box.style.minHeight = "".concat(st.base * H, "px");
+    for (var _i8 = 0, _els2 = els; _i8 < _els2.length; _i8++) {
+      var _els2$_i = _slicedToArray(_els2[_i8], 2),
+        id = _els2$_i[0],
+        el = _els2$_i[1];
+      el.style[al.v === "top" ? "top" : "bottom"] = "".concat((st.at[id].y * H).toFixed(1), "px");
+      if (el.style.opacity === "0") {
+        void el.offsetWidth;
+        el.style.opacity = "1";
+      }
+    }
+  }
   var placed = {};
   var PLACE_KEYS = ["position", "left", "top", "transform", "width", "minWidth", "minHeight", "maxWidth"];
   function drawLine(box, a, baseStyle, opts, fxAll, ev, cover, k, sizeH, P) {
@@ -3210,6 +3401,7 @@ window.AS = function () {
     if (!src) {
       renderBox(box, [], baseStyle, k, 1, "", a);
       delete kept[a.id];
+      delete column[a.id];
       delete covered[a.id];
       return false;
     }
@@ -3218,13 +3410,17 @@ window.AS = function () {
     var L = look(a, styleOf(a, baseStyle), opts, tb);
     var parts = has && P.ride && !atText(L.placement) ? keptParts(ev) : null;
     if (!parts) delete kept[a.id];
+    var col = has && !P.ride && !P.whole && !atText(L.placement) ? columnParts(ev) : null;
+    if (!col) delete column[a.id];
     var at = null;
     renderBox(box, has ? ev.segments : [], L.style, k, a.font_scale, L.placement, L.area, matchedPx(a, src.line_h, sizeH, L.placement === "on_text" ? coverMatch(a) : 0), {
-      fadeMs: parts ? 0 : fx.fade_ms,
+      fadeMs: parts || col ? 0 : fx.fade_ms,
       empty: early,
       accent: fx.accent
     });
-    if (parts) {
+    if (col) {
+      drawColumn(box, a, col, L.style, alignOf(L.placement, a), fx.fade_ms, (src.line_h || 0.025) * sizeH, sizeH);
+    } else if (parts) {
       drawKept(box, a, parts, ev, L.style, P.ride, P, fx.fade_ms, (src.line_h || 0.025) * P.H);
     } else if (atText(L.placement)) {
       var also = has && cover && coverLook(opts) && fx.cover_early && (fx.stack_up || sameLine(cover.at, ev.at)) ? cover : null;
@@ -3250,7 +3446,7 @@ window.AS = function () {
         maxW: r.w
       }, P, fx.fade_ms);
     }
-    if (has && !P.ride) {
+    if (has && !P.ride && !col) {
       var near = function near(v, k) {
         return v ? v.map(function (x) {
           return Math.round(x * k);
@@ -3261,31 +3457,31 @@ window.AS = function () {
       }).join("") + "|" + P.W + "x" + P.H + "|" + ev.line_h + "|" + near(tb, 200) + "|" + near(at, 1);
       var was = placed[a.id];
       if (was && was.key === key) {
-        var _iterator34 = _createForOfIteratorHelper(PLACE_KEYS),
-          _step34;
+        var _iterator40 = _createForOfIteratorHelper(PLACE_KEYS),
+          _step40;
         try {
-          for (_iterator34.s(); !(_step34 = _iterator34.n()).done;) {
-            var p = _step34.value;
+          for (_iterator40.s(); !(_step40 = _iterator40.n()).done;) {
+            var p = _step40.value;
             box.style[p] = was.style[p];
           }
         } catch (err) {
-          _iterator34.e(err);
+          _iterator40.e(err);
         } finally {
-          _iterator34.f();
+          _iterator40.f();
         }
       } else {
         var style = {};
-        var _iterator35 = _createForOfIteratorHelper(PLACE_KEYS),
-          _step35;
+        var _iterator41 = _createForOfIteratorHelper(PLACE_KEYS),
+          _step41;
         try {
-          for (_iterator35.s(); !(_step35 = _iterator35.n()).done;) {
-            var _p5 = _step35.value;
+          for (_iterator41.s(); !(_step41 = _iterator41.n()).done;) {
+            var _p5 = _step41.value;
             style[_p5] = box.style[_p5];
           }
         } catch (err) {
-          _iterator35.e(err);
+          _iterator41.e(err);
         } finally {
-          _iterator35.f();
+          _iterator41.f();
         }
         placed[a.id] = {
           key: key,
@@ -3328,6 +3524,7 @@ window.AS = function () {
     return area && area.style || base;
   };
   return {
+    _column: columnPlaces,
     _phone: {
       PHONE_BOX: PHONE_BOX,
       PHONE_FIT: PHONE_FIT,

@@ -59,6 +59,7 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    val tvPublic = project.hasProperty("tvPublic")
     flavorDimensions += "store"
     productFlavors {
         create("github") {
@@ -67,6 +68,7 @@ android {
             buildConfigField("boolean", "SELF_UPDATE", "true")
             buildConfigField("boolean", "TEST_APP", "false")
             buildConfigField("String", "TEST_GTR", "\"\"")
+            buildConfigField("boolean", "TV_APP", "false")
         }
         create("play") {
             dimension = "store"
@@ -74,6 +76,7 @@ android {
             buildConfigField("boolean", "SELF_UPDATE", "false")
             buildConfigField("boolean", "TEST_APP", "false")
             buildConfigField("String", "TEST_GTR", "\"\"")
+            buildConfigField("boolean", "TV_APP", "false")
         }
         // gamefa (owner 2026-11-25: "the test version should not update the old one; a separate app on the phone with an
         // icon of another colour"): its own package beside Gamefa, «Gamefa Test», an orange icon, no update of any kind
@@ -88,8 +91,23 @@ android {
             // (G3, owner 2026-11-29: testgamefa can talk to the test server, gtr-test on gamefa.net): its address from the
             // build machine only (-PtestGtr), never in the code
             buildConfigField("String", "TEST_GTR", "\"" + ((findProperty("testGtr") as String?) ?: "") + "\"")
+            buildConfigField("boolean", "TV_APP", "false")
+        }
+        // gamefa (owner 2026-12-24: "a version only for the TV, the player logs in with their number and needs no phone and
+        // nothing else; Android TV 8 and newer"): the same app with its own screens for a TV's remote (src/tv), a separate
+        // app. For now a test build only: its own package and name, no update
+        create("tv") {
+            dimension = "store"
+            // (-PtvPublic: the one for everyone, with its own name, id and updates; else testgamefa TV)
+            applicationIdSuffix = if (tvPublic) ".tv" else ".tv.test"
+            buildConfigField("boolean", "SELF_UPDATE", "false")
+            buildConfigField("boolean", "TEST_APP", (!tvPublic).toString())
+            buildConfigField("int", "TEST_BUILD", (findProperty("testBuild") as String?)?.toIntOrNull()?.toString() ?: "0")
+            buildConfigField("String", "TEST_GTR", "\"\"")
+            buildConfigField("boolean", "TV_APP", "true")
         }
     }
+    sourceSets.getByName("tv").res.srcDir(if (tvPublic) "src/tvPublic/res" else "src/tvTest/res")
 
     signingConfigs {
         if (releaseKeystore != null) {
@@ -124,6 +142,7 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -138,6 +157,10 @@ dependencies {
     implementation("org.conscrypt:conscrypt-android:2.5.3")
     // Xbox Remote Play: WebRTC (Google's libwebrtc, prebuilt), the stream Microsoft's own player uses
     implementation("io.getstream:stream-webrtc-android:1.3.10")
+    // the TV app allows itself to draw over the HDMI input through the TV's own adb (SelfAdb), as Gamefa TV does
+    "tvImplementation"("dev.mobile:dadb:2.0.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
+    // the TV app's screens drawn and walked with the remote's arrows (src/testTv): there is no TV or emulator here
+    "testTvImplementation"("org.robolectric:robolectric:4.16")
 }

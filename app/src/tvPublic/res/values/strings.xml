@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the TV app that needs no phone, public (owner 2026-12-24); "Gamefa" on a TV is Gamefa TV, which reads from the phone -->
+    <string name="app_name">گیمفا بدون گوشی</string>
+</resources>

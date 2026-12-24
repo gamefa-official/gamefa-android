@@ -151,7 +151,7 @@ object Updater {
     }
 
     /** The APK to Android's installer: it asks to confirm, then replaces this app. */
-    private fun hand(ctx: Context, apk: File) {
+    internal fun hand(ctx: Context, apk: File) {
         val installer = ctx.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(ctx.packageName)

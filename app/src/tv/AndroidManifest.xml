@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- gamefa: the TV app (owner 2026-12-24): logs in, reads the PS5 and shows the Persian by itself, on Android TV 8 and newer -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <!-- the subtitles over the HDMI input -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- the names of the TV's HDMI inputs -->
+    <uses-permission android:name="com.android.providers.tv.permission.READ_TV_LISTINGS" />
+    <!-- a TV that turns its Wi-Fi off on the HDMI input: turned on again (Android lets an app do so up to 9) -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" android:maxSdkVersion="28" />
+
+    <!-- the phone's only: a capture card, the web player's screen, the battery's page -->
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:node="remove" />
+
+    <application android:banner="@drawable/banner">
+        <activity
+            android:name=".tv.TvActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- the game inside the app, for a TV that cannot draw over its HDMI input and for a box with none -->
+        <activity
+            android:name=".tv.PlayActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
+
+        <activity
+            android:name=".ui.LoginActivity"
+            android:screenOrientation="landscape"
+            tools:replace="android:screenOrientation" />
+
+        <service
+            android:name=".run.TranslateService"
+            android:foregroundServiceType="specialUse"
+            tools:replace="android:foregroundServiceType" />
+
+        <!-- the phone's own screens -->
+        <activity android:name=".ui.MainActivity" tools:node="remove" />
+        <activity android:name=".xbox.XboxActivity" tools:node="remove" />
+        <activity android:name=".ps.PsnLoginActivity" tools:node="remove" />
+        <activity android:name=".card.UsbAttachActivity" tools:node="remove" />
+        <provider android:name="app.vitranslator.phone.run.ApkProvider" tools:node="remove" android:authorities="${applicationId}.apk" />
+    </application>
+</manifest>

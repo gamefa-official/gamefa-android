@@ -67,7 +67,8 @@ class Kit(val ctx: Context, val dark: Boolean) {
     val regular: Typeface = if (arabicUi) font("Tajawal-Regular.ttf") else Typeface.create("sans-serif", Typeface.NORMAL)
     val bold: Typeface = if (arabicUi) font("Tajawal-Bold.ttf") else Typeface.create("sans-serif", Typeface.BOLD)
     val heavy: Typeface = if (arabicUi) font("Tajawal-ExtraBold.ttf") else Typeface.create("sans-serif-black", Typeface.NORMAL)
-    val base = if (arabicUi) 15f else 14f
+    // (read from the sofa: bigger in the TV app)
+    val base = if (Remote.TV) 17f else if (arabicUi) 15f else 14f
 
     /** the smallest touch target (Android's guideline) */
     val touch = 48
@@ -153,7 +154,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
 
     // ---- text
     fun text(s: CharSequence, size: Float = base, color: Int = text, face: Typeface = regular) = TextView(ctx).apply {
-        this.text = s
+        this.text = if (s is String) Remote.say(s) else s
         // (a sentence in the interface's direction, even when it starts with a Latin word: "Xbox: …")
         textDirection = if (T.rtl) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
         textSize = size
@@ -376,7 +377,8 @@ class Kit(val ctx: Context, val dark: Boolean) {
         }
         d.setContentView(box)
         d.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        d.window?.setLayout((ctx.resources.displayMetrics.widthPixels * 0.9).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        d.window?.setLayout((ctx.resources.displayMetrics.widthPixels * (if (Remote.TV) 0.55 else 0.9)).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        Remote.watch(box)
         d.show()
     }
 
@@ -413,6 +415,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
             setPadding(dp(12), dp(9), dp(12), dp(9))
             visibility = View.GONE
             setOnClickListener { sv.smoothScrollBy(0, sv.height * 2 / 3) }
+            if (Remote.TV) isFocusable = false
         }
         fun below() {
             // (a row counts as below until most of it is seen)
@@ -426,6 +429,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
         // (what is chosen in view when the list opens)
         val at = options.filterNot { it.first.startsWith(GROUP) }.indexOfFirst { it.first == current }
         if (at > 0) sv.post { sv.scrollTo(0, (rows[at].top - sv.height / 3).coerceAtLeast(0)) }
+        if (Remote.TV) sv.post { rows.getOrNull(at.coerceAtLeast(0))?.requestFocus() }
         val most = (ctx.resources.displayMetrics.heightPixels * 0.78).toInt()
         val box = object : LinearLayout(ctx) {
             override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(most, View.MeasureSpec.AT_MOST))
@@ -462,7 +466,8 @@ class Kit(val ctx: Context, val dark: Boolean) {
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         d.setContentView(content)
         d.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        d.window?.setLayout((ctx.resources.displayMetrics.widthPixels * 0.88).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        d.window?.setLayout((ctx.resources.displayMetrics.widthPixels * (if (Remote.TV) 0.6 else 0.88)).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        Remote.watch(content)
         return d
     }
 
@@ -485,7 +490,8 @@ class Kit(val ctx: Context, val dark: Boolean) {
         )
         d.setContentView(box)
         d.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        d.window?.setLayout((ctx.resources.displayMetrics.widthPixels * 0.88).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        d.window?.setLayout((ctx.resources.displayMetrics.widthPixels * (if (Remote.TV) 0.6 else 0.88)).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        Remote.watch(box)
         d.show()
     }
 

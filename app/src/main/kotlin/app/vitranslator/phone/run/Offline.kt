@@ -407,6 +407,7 @@ object Offline {
 
     /** the chosen game's pack asked for by itself: see [Packs.wanted]; the player's own choice as before 0.6.53 */
     private fun wantFull(ctx: Context) {
+        if (BuildConfig.TV_APP) return
         val g = packGame
         if (!Packs.wanted(ctx, g)) return
         val sp = ctx.getSharedPreferences("gamefa", 0)
@@ -976,6 +977,8 @@ object Offline {
 
     @Synchronized
     fun sync(ctx: Context) {
+        // (the TV app: online only; a TV has little room and memory for the packs)
+        if (BuildConfig.TV_APP) return
         val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
         if (token.isEmpty()) return
         loaded.await()

@@ -25,6 +25,11 @@ class Dub(private val ctx: Context) {
     private val thread = HandlerThread("dub").apply { start() }
     private val handler = Handler(thread.looper)
     private var player: MediaPlayer? = null
+    /** the TV app: the voice being said, decoded by the app itself (F225: a TV's own player takes the picture's way too) */
+    private var pcm: PcmVoice? = null
+    /** the TV app: whose turn it is, from the fetching of its voice to its last word */
+    private var turn: Any? = null
+    private val speaking get() = player != null || turn != null
     private var lastId = -1L
     private var current = ""
     /** when the newest dialogue line appeared, when the line now spoken appeared, and its speed */
@@ -164,6 +169,15 @@ class Dub(private val ctx: Context) {
         newLines(recent)
         pump()
         // 0.4.42: a newer subtitle came while a voice plays: that voice faster at once (never slower mid-line)
+        pcm?.let { v ->
+            val w = wanted()
+            if (w > curSpeed + 0.01f) {
+                v.speed = w
+                curSpeed = w
+                fastMid++
+                topSpeed = maxOf(topSpeed, w)
+            }
+        }
         player?.let { mp ->
             val w = wanted()
             if (w > curSpeed + 0.01f) try {
@@ -299,7 +313,7 @@ class Dub(private val ctx: Context) {
     /** 0.6.44: a line of the story is here: the street's and the texts still waiting give way, a text being read stops */
     private fun storyFirst() {
         queue.removeAll { it.kind != DubMore.STORY }
-        if (curKind == DubMore.TEXTS && player != null) release()
+        if (curKind == DubMore.TEXTS && speaking) release()
     }
 
     /** 0.6.44: a line said only because the player turned its kind on (DubMore) */
@@ -345,7 +359,7 @@ class Dub(private val ctx: Context) {
 
     /** The next voice, when none is playing: in order; one still being made is waited for. */
     private fun pump() {
-        while (player == null && queue.isNotEmpty()) {
+        while (!speaking && queue.isNotEmpty()) {
             val p = queue.first()
             when {
                 // (b193: far behind, the oldest lines are not said at all; F226: only when they are late)
@@ -366,11 +380,51 @@ class Dub(private val ctx: Context) {
                 else -> {
                     queue.removeFirst()
                     curKind = p.kind
-                    play(p.k, 0, p.at)
+                    if (BuildConfig.TV_APP) sayHere(p.k, p.at) else play(p.k, 0, p.at)
                 }
             }
         }
         waiting = queue.size
+    }
+
+    /** The TV app: the voice fetched whole, then said by the app itself (PcmVoice). */
+    private fun sayHere(k: String, at: Long) {
+        release()
+        current = k
+        curAt = at
+        val mine = Any()
+        turn = mine
+        Offline.fetchAudio(k) {
+            handler.post {
+                if (!running || turn !== mine) return@post
+                val f = Offline.audioFile(k)
+                if (f == null) {
+                    lastErr = "fetch"
+                    skipped++
+                    release()
+                    pump()
+                    return@post
+                }
+                // (said now: the last to go when the space is trimmed)
+                f.setLastModified(System.currentTimeMillis())
+                val speed = wanted()
+                curSpeed = speed
+                if (speed != 1f) {
+                    fast++
+                    topSpeed = maxOf(topSpeed, speed)
+                }
+                pcm = PcmVoice(f, speed) { heard ->
+                    handler.post {
+                        if (turn === mine) {
+                            if (!heard) lastErr = "pcm"
+                            release()
+                            if (running) pump()
+                        }
+                    }
+                }.start()
+                played++
+            }
+        }
     }
 
     private fun play(k: String, attempt: Int, at: Long, fetched: Boolean = false) {
@@ -454,6 +508,9 @@ class Dub(private val ctx: Context) {
     }
 
     private fun release() {
+        pcm?.stop()
+        pcm = null
+        turn = null
         val p = player
         player = null
         try {

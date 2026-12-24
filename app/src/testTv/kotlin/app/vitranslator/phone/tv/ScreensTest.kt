@@ -1,0 +1,346 @@
+package app.vitranslator.phone.tv
+
+import android.app.Activity
+import android.app.Application
+import android.app.Dialog
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.ScrollView
+import android.widget.TextView
+import app.vitranslator.phone.App
+import app.vitranslator.phone.Prefs
+import app.vitranslator.phone.core.Core
+import app.vitranslator.phone.core.Recognizer
+import app.vitranslator.phone.core.StubCore
+import app.vitranslator.phone.core.Word
+import app.vitranslator.phone.ps.Ps5
+import app.vitranslator.phone.ps.PsConsole
+import app.vitranslator.phone.ps.chiaki.Chiaki
+import app.vitranslator.phone.run.Live
+import app.vitranslator.phone.ui.LoginActivity
+import app.vitranslator.phone.ui.T
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowWindowManagerGlobal
+import java.io.File
+import java.time.Duration
+
+/** The interface's Persian words, read from the core's own files (setUp): the native core gives them in the app. */
+@Implements(T::class)
+class FakeWords {
+    @Implementation
+    fun load(ctx: Context, wanted: String) = Unit
+}
+
+/** The linked console, kept here: its JSON is made by the native core, which this computer has no library of. */
+@Implements(Ps5::class)
+class FakePs5 {
+    @Implementation
+    fun saved(ctx: Context): PsConsole? = console
+
+    @Implementation
+    fun save(ctx: Context, c: PsConsole?) {
+        console = c
+    }
+
+    companion object {
+        var console: PsConsole? = null
+    }
+}
+
+/**
+ * The TV app's screens as a TV draws them (1920x1080), every button of each reached with the remote's four arrows. Drawn into
+ * build/tv-screens to be looked at.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = Application::class, sdk = [34], shadows = [FakePs5::class, FakeWords::class], instrumentedPackages = ["app.vitranslator.phone.ps", "app.vitranslator.phone.ui"], qualifiers = "w960dp-h540dp-land-television-xhdpi-notouch-dpad")
+class ScreensTest {
+    private val ctx get() = RuntimeEnvironment.getApplication()
+    private val gf get() = ctx.getSharedPreferences("gamefa", 0)
+
+    @Before
+    fun setUp() {
+        // (a TV has no touch: buttons take the remote's place)
+        ShadowWindowManagerGlobal::class.java.getDeclaredMethod("setInTouchMode", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(null, false)
+        val stub = StubCore(ctx, object : Recognizer {
+            override fun recognize(bgra: ByteArray, width: Int, height: Int) = emptyList<Word>()
+        })
+        val names = listOf("gta6" to "GTA VI", "rdr2" to "Red Dead Redemption 2", "gowr" to "God of War Ragnarök", "witcher3" to "The Witcher 3: Wild Hunt")
+        val conf = JSONObject(stub.configJson()).put("profile", "gta6").put("builtins", JSONArray(names.map { (id, n) -> JSONObject().put("id", id).put("game", id).put("name", n).put("areas", JSONArray()) }))
+        val core = object : Core by stub {
+            override fun configJson() = conf.toString()
+            override fun updateConfig(patch: String) = Unit
+        }
+        App::class.java.getDeclaredField("core").apply { isAccessible = true }.set(null, core)
+        // (the app does this at every start)
+        Prefs(ctx).uiLanguage = "fa"
+        fun words(k: String, v: Any) = T::class.java.getDeclaredField(k).apply { isAccessible = true }.set(null, v)
+        val dict = HashMap<String, String>()
+        for (f in listOf("web/i18n/fa.js", "phrases/phone/fa.json", "phrases/android/fa.json")) {
+            for (m in PHRASE.findAll(File("../native/gamefa-core/core/$f").readText())) JSONArray("[${m.groupValues[1]},${m.groupValues[2]}]").let { dict[it.getString(0)] = it.getString(1) }
+        }
+        words("langs", listOf(T.UiLang("en", "English", false), T.UiLang("fa", "فارسی", true)))
+        words("code", "fa")
+        words("dict", dict)
+        gf.edit().putString("token", "t").putString("name", "Ali").commit()
+        FakePs5.console = null
+        Live.set(Live.State.IDLE, null)
+    }
+
+    @After
+    fun tearDown() = Live.set(Live.State.IDLE, null)
+
+    private fun settle() {
+        // (the settings are read on another thread)
+        repeat(20) {
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    private fun link() = Ps5.save(ctx, PsConsole("192.168.1.20", "PS5-Ali", ByteArray(6), ByteArray(16), ByteArray(16)))
+
+    private fun open(): TvActivity = Robolectric.buildActivity(TvActivity::class.java).setup().get().also { settle() }
+
+    private fun all(v: View): List<View> = if (v is ViewGroup) listOf(v) + (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else listOf(v)
+    private fun words(v: View) = all(v).filterIsInstance<TextView>().filter { it.isShown }.joinToString("\n") { it.text }
+    private fun find(v: View, s: String): View = all(v).filterIsInstance<TextView>().first { s in it.text }.let { t ->
+        generateSequence<View>(t) { it.parent as? View }.first { it.isClickable }
+    }
+
+    private fun shot(v: View, name: String) {
+        shadowOf(Looper.getMainLooper()).idle()
+        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(b))
+        File("build/tv-screens").mkdirs()
+        File("build/tv-screens/$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** every place the remote can stop at is reached from where it starts, with the arrows alone */
+    private fun walk(root: View, name: String) {
+        val start = root.findFocus()
+        assertNotNull("$name: nothing under the remote", start)
+        val seen = linkedSetOf<View>(start!!)
+        val todo = ArrayDeque(listOf<View>(start))
+        while (todo.isNotEmpty()) {
+            val v = todo.removeFirst()
+            for (d in listOf(View.FOCUS_DOWN, View.FOCUS_UP, View.FOCUS_LEFT, View.FOCUS_RIGHT)) {
+                v.requestFocus()
+                shadowOf(Looper.getMainLooper()).idle()
+                val n = v.focusSearch(d) ?: continue
+                if (seen.add(n)) todo += n
+            }
+        }
+        val missed = all(root).filter { it.isFocusable && it.isShown && it.isEnabled && it !is ScrollView && it.width > 0 && it.hasOnClickListeners() } - seen
+        assertTrue("$name: the remote cannot reach " + missed.map { words(it).ifEmpty { it.toString() } }, missed.isEmpty())
+        start.requestFocus()
+    }
+
+    private fun page(a: Activity, name: String): String {
+        settle()
+        val v = a.window.decorView
+        shot(v, name)
+        walk(v, name)
+        val w = words(v)
+        assertFalse("$name says a phone where a TV is meant:\n$w", Regex("گوشی به|این گوشی|گوشی شما|روی گوشی\\b(?! یا کامپیوتر)").containsMatchIn(w))
+        return w
+    }
+
+    private fun dialog(name: String): Dialog {
+        settle()
+        val d = ShadowDialog.getLatestDialog()
+        assertTrue("$name: no dialog", d != null && d.isShowing)
+        shot(d.window!!.decorView, name)
+        walk(d.window!!.decorView, name)
+        return d
+    }
+
+    @Test
+    fun first_screen_before_and_after_the_ps5_is_linked() {
+        val a = open()
+        val w = page(a, "home-new")
+        assertTrue(w, "شروع ترجمه" in w && "هنوز انجام نشده" in w && "GTA VI" in w)
+        // the remote starts on the main button
+        assertTrue("شروع ترجمه" in words(a.window.decorView.findFocus()))
+        link()
+        a.rerender()
+        assertTrue("PS5-Ali" in page(a, "home-linked"))
+    }
+
+    @Test
+    fun choices_open_with_the_one_in_use_under_the_remote() {
+        link()
+        val a = open()
+        for ((row, name) in listOf("بازی شما" to "pick-game", "نمایش" to "pick-show", "صدای بازی" to "pick-sound", "حالت سازگاری" to "pick-soft", "کجا می‌بینید" to "pick-way")) {
+            find(a.window.decorView, row).performClick()
+            dialog(name).dismiss()
+            settle()
+        }
+        find(a.window.decorView, "خروج از حساب").performClick()
+        dialog("ask-out").dismiss()
+    }
+
+    @Test
+    fun translating_and_when_it_fails() {
+        link()
+        val a = open()
+        Live.set(Live.State.CONNECTING, null)
+        assertTrue("توقف ترجمه" in page(a, "home-connecting"))
+        Live.set(Live.State.READING, null)
+        assertTrue("رفتن به بازی" in page(a, "home-reading"))
+        for (d in listOf("0x80108b02 regist failed", "heartbeat timeout", "0x80108b10 in use", "Server shutting down")) {
+            Live.set(Live.State.FAILED, d)
+            val w = page(a, "home-failed-" + d.takeWhile { it != ' ' })
+            assertTrue(w, "راهنمای رفع خطا" in w)
+        }
+        find(a.window.decorView, "راهنمای رفع خطا").performClick()
+        dialog("fix")
+    }
+
+    @Test
+    fun linking_step_by_step() {
+        // (no native library here: the steps are drawn, nothing is searched)
+        val lib = Chiaki::class.java.getDeclaredField("available\$delegate").apply { isAccessible = true }.get(null)
+        lib.javaClass.getDeclaredField("_value").apply { isAccessible = true }.set(lib, true)
+        val a = open()
+        val l = app.vitranslator.phone.ui.Ps5Link(a) { a.rerender() }
+        fun put(n: String, v: Any) = l.javaClass.getDeclaredField(n).apply { isAccessible = true }.set(l, v)
+        put("searched", true)
+        TvActivity::class.java.getDeclaredField("link").apply { isAccessible = true }.set(a, l)
+        TvActivity::class.java.getDeclaredField("screen").apply { isAccessible = true }.set(a, "link")
+        a.rerender()
+        page(a, "link-1-psn")
+        assertTrue("the remote is on the box to fill", a.window.decorView.findFocus() is EditText)
+        Ps5.saveAccountId(ctx, java.util.Base64.getEncoder().encodeToString(ByteArray(8) { 7 }))
+        put("searching", true)
+        a.rerender()
+        page(a, "link-2-searching")
+        put("searching", false)
+        a.rerender()
+        page(a, "link-2-none")
+        ctx.getSharedPreferences("ps5", 0).edit().putString("address", "192.168.1.20").putString("name", "PS5-Ali").commit()
+        a.rerender()
+        page(a, "link-3-pin")
+        assertTrue("the remote is on the code", a.window.decorView.findFocus() is EditText)
+        link()
+        a.rerender()
+        page(a, "link-done")
+        assertTrue("تمام" in words(a.window.decorView.findFocus()))
+    }
+
+    @Test
+    fun look_guide_support_and_the_permission() {
+        link()
+        val a = open()
+        for (s in listOf("look", "help", "support", "allow")) {
+            a.go(s)
+            page(a, s)
+        }
+        a.go("home")
+        page(a, "home-back")
+    }
+
+    @Test
+    fun the_game_inside_the_app() {
+        link()
+        Live.set(Live.State.CONNECTING, null)
+        val i = android.content.Intent(ctx, PlayActivity::class.java).putExtra("way", Way.STREAM)
+        val c = Robolectric.buildActivity(PlayActivity::class.java, i).setup()
+        val a = c.get()
+        settle()
+        shot(a.window.decorView, "play-connecting")
+        Live.set(Live.State.READING, null)
+        a.onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent(0, android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+        settle()
+        shot(a.window.decorView, "play-panel")
+        walk(a.window.decorView, "play-panel")
+        // the buttons go away by themselves
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertFalse(find(a.window.decorView, "بازگشت به بازی").isShown)
+        // Back: first the buttons, then out
+        val back = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK)
+        a.onKeyDown(back.keyCode, back)
+        assertFalse(a.isFinishing)
+        a.onKeyDown(back.keyCode, back)
+        assertTrue(a.isFinishing)
+        c.pause().stop().destroy()
+    }
+
+    @Test
+    fun login_with_the_remote() {
+        gf.edit().remove("token").commit()
+        val a = Robolectric.buildActivity(LoginActivity::class.java).setup().get()
+        settle()
+        shot(a.window.decorView, "login")
+        walk(a.window.decorView, "login")
+        a.window.decorView.findFocus().performClick()
+        settle()
+        shot(a.window.decorView, "login-number")
+        assertTrue("the remote is on the number", a.window.decorView.findFocus() is EditText)
+        walk(a.window.decorView, "login-number")
+    }
+
+    /** a newer version: the first line of the choices, with the remote */
+    @Test
+    fun a_newer_version_is_offered_at_the_top() {
+        link()
+        fun put(k: String, v: Any?) = TvUpdate::class.java.getDeclaredField(k).apply { isAccessible = true }.set(null, v)
+        put("found", TvUpdate.New("0.6.99", listOf("https://dl.gamefa.com/a.apk"), "0".repeat(64), 1))
+        put("state", TvUpdate.State.FOUND)
+        try {
+            val a = open()
+            val v = a.window.decorView
+            page(a, "home-update")
+            assertTrue("نسخهٔ 0.6.99؛ نصب" in words(v))
+            assertTrue(find(v, "به‌روزرسانی").isFocusable)
+        } finally {
+            put("found", null)
+            put("state", TvUpdate.State.NONE)
+        }
+    }
+
+    /** Android 8, the oldest it is for */
+    @Test
+    @Config(sdk = [26])
+    fun the_first_screen_on_android_8() {
+        link()
+        page(open(), "home-android8")
+    }
+
+    private companion object {
+        /** "English": "Persian", in the core's own files */
+        val PHRASE = Regex("""("(?:[^"\\]|\\.)*")\s*:\s*("(?:[^"\\]|\\.)*")""")
+    }
+
+    @Test
+    fun ways_by_what_the_device_has() {
+        assertEquals(listOf(Way.STREAM), Way.possible(0))
+        assertEquals(Way.STREAM, Way.of(Way.HDMI, 0))
+        assertEquals(Way.HDMI, Way.of(null, 3))
+        assertEquals(Way.HDMI_INSIDE, Way.of(Way.HDMI_INSIDE, 3))
+        assertEquals(Way.HDMI, Way.of("old", 2))
+    }
+}

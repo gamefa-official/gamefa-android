@@ -201,6 +201,7 @@ object Reports {
             s.append("Note: ").append(note).append('\n')
             s.append("Live: ${Live.state} ${Live.detail ?: ""}\n")
             s.append("Core status: ${Gamefa.coreStatus ?: ""}\n")
+            Remote.report?.let { r -> s.append("TV app: ").append(r(ctx)).append('\n') }
             for (c in Setup.checks(ctx)) s.append(if (c.ok) "OK   " else "FAIL ").append(c.title).append('\n')
             app.vitranslator.phone.run.Offline.packGame.let { g ->
                 s.append("Offline mode: ").append(app.vitranslator.phone.run.Offline.isOffline(ctx)).append(", game ").append(g).append(", chosen ").append(app.vitranslator.phone.run.Packs.choice(ctx, g).toString())

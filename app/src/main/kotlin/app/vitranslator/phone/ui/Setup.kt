@@ -55,8 +55,8 @@ object Setup {
     fun checks(ctx: Context): List<Check> = listOf(
         Check(
             onLan(ctx), true,
-            "گوشی به وای‌فای خانه یا هات‌اسپات خودش وصل است",
-            "گوشی به وای‌فای وصل نیست و هات‌اسپات گوشی هم روشن نیست. یا به وای‌فای همان مودمی وصل شوید که PS5 به آن وصل است، یا هات‌اسپات همین گوشی را روشن کنید و PS5 را به آن وصل کنید (راهنما › PS5 › «بدون مودم: هات‌اسپات گوشی»). اینترنت موبایل به‌تنهایی کار نمی‌کند.",
+            if (Remote.TV) "تلویزیون به اینترنت خانه وصل است" else "گوشی به وای‌فای خانه یا هات‌اسپات خودش وصل است",
+            if (Remote.TV) "تلویزیون به شبکهٔ خانه وصل نیست. در تنظیمات تلویزیون، آن را با کابل شبکه یا وای‌فای به همان مودمی وصل کنید که PS5 به آن وصل است." else "گوشی به وای‌فای وصل نیست و هات‌اسپات گوشی هم روشن نیست. یا به وای‌فای همان مودمی وصل شوید که PS5 به آن وصل است، یا هات‌اسپات همین گوشی را روشن کنید و PS5 را به آن وصل کنید (راهنما › PS5 › «بدون مودم: هات‌اسپات گوشی»). اینترنت موبایل به‌تنهایی کار نمی‌کند.",
             "تنظیمات وای‌فای", settings(Settings.ACTION_WIFI_SETTINGS),
         ),
         Check(
@@ -77,7 +77,8 @@ object Setup {
             "هنوز به PS5 وصل نشده‌اید. در همین صفحه سه مرحلهٔ «حساب PSN»، «پیدا کردن PS5» و «کد PS5» را کامل کنید.",
             null, null,
         ),
-    )
+        // (a TV is always plugged in, and has no such page)
+    ).filterNot { Remote.TV && "باتری" in it.title }
 
     /** The first check that stops translating, or null when all are fine. */
     fun blocker(ctx: Context): Check? = checks(ctx).firstOrNull { it.blocking && !it.ok }
@@ -109,6 +110,10 @@ object Setup {
      * a Remote Play failure, in order, for the «راهنمای رفع خطا» button under «شروع ترجمه».
      */
     fun fixSteps(detail: String?, console: String): String {
+        return Remote.say(steps(detail, console))
+    }
+
+    private fun steps(detail: String?, console: String): String {
         val d = (detail ?: "").lowercase()
         if (console == "xbox") return listOf(
             "ایکس‌باکس روشن یا در حالت Sleep باشد و در آن Settings › Devices & connections › Remote features روشن باشد.",
@@ -175,7 +180,9 @@ object Setup {
     }
 
     /** A Remote Play failure (chiaki's words) in plain Persian, with what to do. */
-    fun explain(detail: String?): String {
+    fun explain(detail: String?): String = Remote.say(plain(detail))
+
+    private fun plain(detail: String?): String {
         // the app's own message, already in Persian (not linked to a PS5...)
         if (detail != null && detail.any { it in '\u0600'..'\u06FF' }) return detail
         val d = (detail ?: "").lowercase()

@@ -52,7 +52,13 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
 
     private fun lp(top: Int) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(top) }
 
+    /** what the open step asks for: the TV's remote goes there */
+    var first: View? = null
+        private set
+
     fun build(into: LinearLayout) {
+        first = null
+        closed = false
         if (!Chiaki.available) {
             into.addView(k.callout(T("PS Remote Play isn't in this build of the app."), k.err).apply { layoutParams = lp(12) })
             return
@@ -136,7 +142,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
                     name = x.hostName ?: "PS5"
                     editingAddress = false
                     redraw()
-                },
+                }.also { if (first == null) first = it },
                 gap = 10,
             ).apply {
                 background = k.round(k.panel2, 12, k.line)
@@ -148,6 +154,8 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         if (!searching) c.addView(k.link(T("Search again")) { search() })
         // or typed
         val typed = k.input(address, "192.168.1.20", ltr = true) {}
+        // (a TV: not while it is searched, or the remote would sit in the box when the PS5 is found)
+        if (first == null && !(Remote.TV && searching)) first = typed
         c.addView(k.field(T("Or type its address"), typed, T("On the PS5: Settings › Network › Connection Status › View Connection Status, IPv4 address.")))
         c.addView(k.button(T("Use this address")) {
             val a = typed.text.toString().trim()
@@ -168,15 +176,28 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         stop()
         searching = true
         hosts = emptyList()
-        discovery = Ps5.discover { found -> h.ui { hosts = found; if (found.isNotEmpty()) { searching = false; stop() }; redraw() } }
+        discovery = Ps5.discover { found -> h.ui { hosts = found; if (found.isNotEmpty()) { searching = false; stop() }; looked() } }
         h.act.window.decorView.postDelayed({
             if (searching) {
                 searching = false
                 stop()
-                redraw()
+                looked()
             }
         }, 8000)
     }
+
+    /** the search said something: drawn when its step is on the screen (else the PSN ID being typed would be lost) */
+    private fun looked() {
+        if (closed || !validAccount(Ps5.accountId(h.act)) || editingAccount) return
+        // (a TV: nor the address or the code being typed)
+        if (Remote.TV && (h.act.currentFocus as? EditText)?.text?.isNotEmpty() == true) {
+            h.act.window.decorView.postDelayed({ looked() }, 1500)
+            return
+        }
+        redraw()
+    }
+
+    private var closed = false
 
     // ---- 2. PSN
 
@@ -203,6 +224,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         // alternative sign-in (Chrome, pasted address, in-app login) is gone.
         c.addView(k.callout("آیدی PSN «حساب دوم» را بنویسید: یک حساب رایگان جدا که فقط برای این برنامه روی PS5 ساخته‌اید (راهنما › قدم ۱). با حسابی که با آن بازی می‌کنید وصل نشوید، وگرنه دستهٔ PS5 قطع می‌شود. رمز لازم نیست و VPN هم نمی‌خواهد.", k.warn))
         val psnId = k.input("", "مثلاً Ali_Gamer98", ltr = true) {}
+        first = psnId
         val psnMsg = k.muted("", small = true)
         // gamefa (owner 2026-11-21: "can't this come from gamefa?"): the PSN account the member linked on
         // their gamefa profile, offered with one tap (gft-app-login 1.5.0)
@@ -259,7 +281,8 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
 
     private fun pinStep(): View {
         val c = k.column()
-        c.addView(k.muted("در PS5: Settings › System › Remote Play › Pair Device. یک کد ۸ رقمی نشان می‌دهد که حدود ۵ دقیقه کار می‌کند.", small = true))
+        c.addView(k.muted("در PS5: Settings › System › Remote Play › Pair Device. یک کد ۸ رقمی نشان می‌دهد که حدود ۵ دقیقه کار می‌کند." +
+            (if (Remote.TV) " کد را یادداشت کنید (یا با موبایل عکس بگیرید)، صفحهٔ کد را روی PS5 باز بگذارید و با دکمهٔ Home ریموت به همین برنامه برگردید." else ""), small = true))
         val p = k.input("", "0000 0000", number = true, ltr = true) {}.apply {
             textSize = k.base + 12f
             letterSpacing = 0.3f
@@ -268,6 +291,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
             filters = arrayOf(InputFilter.LengthFilter(8))
         }
         pinInput = p
+        if (first == null) first = p
         c.addView(p, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) })
         val msg = k.text("", k.base - 0.5f, k.muted).apply { setPadding(0, k.dp(8), 0, 0) }
         linkMsg = msg
@@ -280,7 +304,9 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
      * 0.5.8 (F124/F125, a player on a phone hotspot: "PS5 refused" here, CE-110032-7 on the TV): the two real
      * causes in order, the account's name included; the network is fine (the PS5 was found).
      */
-    private fun refusedText(r: Ps5.LinkResult = Ps5.LinkResult.FAILED): String {
+    private fun refusedText(r: Ps5.LinkResult = Ps5.LinkResult.FAILED): String = Remote.say(refused(r))
+
+    private fun refused(r: Ps5.LinkResult): String {
         // 0.6.5 (support 2026-12-08..11: 31 pairings failed with "Regist search failed": the PS5 had not answered, and
         // the app said it had refused the code): the reason chiaki's log gives
         when (r) {
@@ -427,6 +453,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
     }
 
     fun close() {
+        closed = true
         stop()
         regist?.dispose()
     }

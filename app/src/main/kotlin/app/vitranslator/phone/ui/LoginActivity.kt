@@ -70,6 +70,7 @@ class LoginActivity : Activity() {
         window.navigationBarColor = BG
         root = FrameLayout(this).apply { addView(build(), FrameLayout.LayoutParams(-1, -1)) }
         setContentView(root)
+        Remote.watch(root)
         Gamefa.fitInsets(this)
         handle(intent)
     }
@@ -146,7 +147,7 @@ class LoginActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(BG)
-            addView(card, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), 0) })
+            addView(card, LinearLayout.LayoutParams(Remote.width(this@LoginActivity, 520), -2).apply { setMargins(dp(8), 0, dp(8), 0) })
         }
     }
 
@@ -280,12 +281,14 @@ class LoginActivity : Activity() {
             addView(LinearLayout(this@LoginActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                addView(col, LinearLayout.LayoutParams(-1, -2))
+                addView(col, LinearLayout.LayoutParams(Remote.width(this@LoginActivity, 520), -2))
             }, FrameLayout.LayoutParams(-1, -1))
         }
         form?.let { root.removeView(it) }
         form = sv
         root.addView(sv, FrameLayout.LayoutParams(-1, -1))
+        // (the remote goes to the first box, not to the button of the screen under this one)
+        if (Remote.TV) sv.post { sv.requestFocus(View.FOCUS_DOWN) }
     }
 
     private fun back() {
@@ -368,7 +371,8 @@ class LoginActivity : Activity() {
             if (phone.isNotEmpty()) num.setText(local.ifEmpty { phone })
             main("ادامه") { step("phone", mapOf("phone" to num.text.toString())) }
             link("ورود با نام کاربری یا ایمیل") { passScreen(byName = true) }
-            link("ورود از طریق سایت (اگر در سایت گیمفا وارد شده‌اید)") { siteLogin() }
+            // (a TV has no browser)
+            if (!Remote.TV) link("ورود از طریق سایت (اگر در سایت گیمفا وارد شده‌اید)") { siteLogin() }
         }
     }
 
@@ -710,7 +714,7 @@ class LoginActivity : Activity() {
     }
 
     private fun toMain() {
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        startActivity(Intent(this, Remote.home).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         finish()
     }
 

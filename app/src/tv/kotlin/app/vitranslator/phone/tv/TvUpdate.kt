@@ -1,0 +1,161 @@
+package app.vitranslator.phone.tv
+
+import android.content.Context
+import app.vitranslator.phone.BuildConfig
+import app.vitranslator.phone.Gtr
+import app.vitranslator.phone.Updater
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * The TV app's own updates (owner 2026-12-24, public): gamefa's /dl/tvsolo.json, {version, url, mirror, sha256, size}, asked every
+ * 12 hours as the other apps do, or at once from the first screen. The APK is carried on where it stopped, from the next address
+ * when one fails, and checked before Android's installer gets it (which asks, and takes only an APK signed with the same key).
+ */
+internal object TvUpdate {
+    class New(val version: String, val urls: List<String>, val sha: String, val size: Long)
+
+    enum class State { NONE, LOOKING, LATEST, NO_ANSWER, FOUND, LOADING, READY, BROKEN }
+
+    private const val FILE = "/dl/tvsolo.json"
+    private const val EVERY_MS = 12 * 60 * 60 * 1000L
+
+    @Volatile
+    var state = State.NONE
+        private set
+
+    @Volatile
+    var found: New? = null
+        private set
+
+    @Volatile
+    var percent = 0
+        private set
+
+    /** what the server says, when it is newer than [current] and whole */
+    fun read(json: String, current: String): New? {
+        val o = JSONObject(json)
+        val v = o.optString("version")
+        val sha = o.optString("sha256").lowercase()
+        val urls = listOf(o.optString("url"), o.optString("mirror"), Gtr.swap(o.optString("mirror"))).filter { it.startsWith("https://") }.distinct()
+        if (!Updater.newer(v, current) || urls.isEmpty() || sha.length != 64) return null
+        return New(v, urls, sha, o.optLong("size"))
+    }
+
+    /** Asks the server: every 12 hours, or now ([asked]: from the button). [changed] on another thread. */
+    fun look(ctx: Context, asked: Boolean = false, changed: () -> Unit) {
+        if (BuildConfig.TEST_APP || state == State.LOOKING || state == State.LOADING) return
+        val p = ctx.applicationContext.getSharedPreferences("updates", Context.MODE_PRIVATE)
+        if (!asked && (found != null || System.currentTimeMillis() - p.getLong("tv_looked", 0) < EVERY_MS)) return
+        state = State.LOOKING
+        if (asked) changed()
+        Thread {
+            state = try {
+                val c = URL(Gtr.url + FILE + "?t=" + System.currentTimeMillis() / 1000).openConnection() as HttpURLConnection
+                c.connectTimeout = 8000
+                c.readTimeout = 10000
+                if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
+                found = read(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }, BuildConfig.VERSION_NAME)
+                p.edit().putLong("tv_looked", System.currentTimeMillis()).apply()
+                if (found != null) State.FOUND else State.LATEST
+            } catch (e: Exception) {
+                android.util.Log.w("TvUpdate", "look", e)
+                State.NO_ANSWER
+            }
+            changed()
+        }.start()
+    }
+
+    /** Downloads it and hands it to Android's installer. [changed] on another thread. */
+    fun install(ctx: Context, changed: () -> Unit) {
+        val n = found ?: return
+        if (state == State.LOADING) return
+        val app = ctx.applicationContext
+        state = State.LOADING
+        percent = 0
+        changed()
+        Thread {
+            state = try {
+                val f = File(app.cacheDir, "tv-${n.version}.apk")
+                app.cacheDir.listFiles { x -> x.name.startsWith("tv-") && x.name.endsWith(".apk") && x != f }?.forEach { it.delete() }
+                load(n, f) { if (it != percent) { percent = it; changed() } }
+                Updater.hand(app, f)
+                State.READY
+            } catch (e: Exception) {
+                android.util.Log.w("TvUpdate", "install", e)
+                State.BROKEN
+            }
+            changed()
+        }.start()
+    }
+
+    /** [n]'s APK whole in [to], its sha256 right; what is there already is kept and carried on */
+    internal fun load(n: New, to: File, waitMs: Long = 2000, progress: (Int) -> Unit) {
+        var last: Exception? = null
+        repeat(3) {
+            for (u in n.urls) {
+                try {
+                    if (n.size <= 0 || to.length() != n.size) more(u, to, n.size, progress)
+                    if (sha(to) == n.sha) return
+                    // (not this file: from the start, from the next address)
+                    to.delete()
+                    last = IOException("sha256")
+                } catch (e: IOException) {
+                    last = e
+                    Thread.sleep(waitMs)
+                }
+            }
+        }
+        throw last ?: IOException("no address")
+    }
+
+    private fun more(url: String, to: File, size: Long, progress: (Int) -> Unit) {
+        if (size > 0 && to.length() > size) to.delete()
+        val have = to.length()
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 10000
+            c.readTimeout = 30000
+            if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
+            val on = c.responseCode == 206
+            if (!on && c.responseCode != 200) {
+                if (c.responseCode == 416) to.delete()
+                throw IOException("HTTP ${c.responseCode}")
+            }
+            var got = if (on) have else 0L
+            c.inputStream.use { i ->
+                FileOutputStream(to, on).use { o ->
+                    val b = ByteArray(64 * 1024)
+                    while (true) {
+                        val r = i.read(b)
+                        if (r < 0) break
+                        o.write(b, 0, r)
+                        got += r
+                        if (size > 0) progress((100 * got / size).toInt().coerceAtMost(100))
+                    }
+                }
+            }
+            if (size > 0 && got < size) throw IOException("$got of $size")
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun sha(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { i ->
+            val b = ByteArray(64 * 1024)
+            while (true) {
+                val r = i.read(b)
+                if (r < 0) break
+                md.update(b, 0, r)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+}
