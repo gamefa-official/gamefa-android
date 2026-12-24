@@ -168,7 +168,7 @@ object SubShop {
      * it may have been bought or approved since.
      */
     fun gate(act: Activity, k: Kit, buy: () -> Unit, go: () -> Unit) {
-        if (Sub.allowed(act) && Sub.get(act).said) {
+        if (Sub.gone == null && Sub.allowed(act) && Sub.get(act).said) {
             Sub.fresh(act, 60000)
             return go()
         }
@@ -180,6 +180,8 @@ object SubShop {
             main.post {
                 asking = false
                 if (act.isFinishing || act.isDestroyed) return@post
+                // (F219: "buy a subscription" was said to a member whose login had ended)
+                Sub.gone?.let { why -> return@post k.ask(why, "ورود دوباره") { Gamefa.ended(act, "") } }
                 if (Sub.allowed(app)) return@post go()
                 val (text, button) = Sub.message(app)
                 k.ask(text, button) { buy() }
@@ -196,9 +198,10 @@ object SubShop {
         Thread {
             val (j, err) = ask(app, null)
             main.post {
-                if (j != null) state = j
+                // (F219: a login that ended: not the plan and the card of before, beside a «log in» nobody could follow)
+                if (j != null || Sub.gone != null) state = j
                 busy = false
-                note = err
+                note = if (Sub.gone != null) "" else err
                 changed?.invoke()
             }
         }.start()
@@ -318,6 +321,12 @@ object SubShop {
             col.removeAllViews()
             col.addView(k.text("اشتراک", k.base + 1f, k.text, k.bold).apply { setPadding(0, k.dp(12), 0, k.dp(4)) })
             val j = state
+            val gone = Sub.gone
+            if (gone != null) {
+                col.addView(k.text(gone, k.base + 0.5f, k.text, k.bold), wide(0))
+                col.addView(k.button("ورود دوباره", primary = true) { Gamefa.ended(act, "") }, wide(14))
+                return
+            }
             if (j?.optBoolean("closed") == true) {
                 col.addView(k.text("ترجمه فعلاً برای همه رایگان است 🎉", k.base, k.text, k.bold))
                 col.addView(k.muted("ترجمه بعداً برای مشترک‌ها خواهد بود. تا آن موقع بدون اشتراک از همهٔ امکانات استفاده کنید."), wide())
@@ -336,7 +345,7 @@ object SubShop {
                     col.addView(k.card(14, *mine(j, System.currentTimeMillis() / 1000).map { (what, said) ->
                         k.row(k.grow(k.muted(what)), k.text(said, k.base, k.text, k.bold)).apply { setPadding(0, k.dp(5), 0, k.dp(5)) }
                     }.toTypedArray()), wide())
-                    col.addView(k.muted("با همین حساب روی یک موبایل و یک کامپیوتر کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", small = true), wide())
+                    col.addView(k.muted("با همین حساب روی یک موبایل، یک کامپیوتر و یک تلویزیون (برنامهٔ گیمفا بدون گوشی) کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", small = true), wide())
                 } else if (new != null) col.addView(k.text(new, k.base, k.ok, k.bold))
                 else if (!j.optBoolean("waiting")) col.addView(k.text(if (Sub.get(act).free) "ترجمه فعلاً برای همه رایگان است؛ از حالا می‌توانید اشتراک بخرید." else "اشتراک ندارید. زیرنویس و دوبلهٔ فارسی با اشتراک باز می‌شود؛ سایت، پیام‌ها و نقشه رایگان است."))
                 val to = pay(j)

@@ -488,6 +488,7 @@ class ShowPanel(h: Host) : Panel(h) {
                 tvFound.removeAllViews()
                 if (tvs.isEmpty()) {
                     tvFound.addView(k.callout(T("No TV found. Is VI Translator open on the TV, on the same network? You can also type its address.")).apply { layoutParams = lp(10) })
+                    portTaken()?.let { tvFound.addView(k.callout(it).apply { layoutParams = lp(8) }) }
                     return@ui
                 }
                 for (tv in tvs) {
@@ -505,6 +506,11 @@ class ShowPanel(h: Host) : Panel(h) {
             }
         }
     }
+
+    /** F234 (#1595): another app on this phone holds the place where a Samsung TV looks for it: what to do; null when it's ours. */
+    private fun portTaken(): String? =
+        if (app.vitranslator.phone.core.RustCore.port(h.act) == app.vitranslator.phone.core.RustCore.PORT) null
+        else "برنامهٔ دیگری روی همین گوشی (مثلاً VI Translator) جای اتصال تلویزیون را گرفته و تلویزیون سامسونگ گیمفا را پیدا نمی‌کند. آن برنامه را در تنظیمات گوشی «توقف اجباری» (Force stop) کنید، بعد گیمفا را کامل ببندید و دوباره باز کنید."
 
     private fun typeAddress() {
         val e = k.input("", "192.168.1.30", ltr = true) {}
@@ -538,7 +544,7 @@ class ShowPanel(h: Host) : Panel(h) {
                             PairResult.WRONG_CODE -> T("That isn't the code the TV shows.")
                             PairResult.NEW_CODE -> T("Too many wrong codes: the TV shows a new one.")
                             PairResult.NOT_SHARING -> T("This phone isn't on a home network: connect it to the same Wi-Fi as the TV.")
-                            PairResult.UNREACHABLE -> T("The TV didn't answer. Is VI Translator still open on it?")
+                            PairResult.UNREACHABLE -> T("The TV didn't answer. Is VI Translator still open on it?") + (portTaken()?.let { "\n\n" + it } ?: "")
                         }
                         if (r == PairResult.OK) {
                             d?.dismiss()

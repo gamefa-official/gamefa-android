@@ -289,6 +289,35 @@ class ScreensTest {
         c.pause().stop().destroy()
     }
 
+    /** F219: another TV (or phone) took this login's place: why, in place of «buy a subscription», and the way back in */
+    @Test
+    fun a_login_that_ended_says_why() {
+        val a = open()
+        // (no key: nothing is asked of the real server here)
+        gf.edit().remove("token").commit()
+        val why = "با همین حساب روی یک تلویزیون دیگر وارد شده‌اید، برای همین این تلویزیون از حساب بیرون آمده است."
+        app.vitranslator.phone.run.Sub.heard(ctx, 403, JSONObject().put("gone", JSONObject().put("text", why)))
+        val k = app.vitranslator.phone.ui.Kit(a, true)
+        val page = android.widget.FrameLayout(a).apply { setBackgroundColor(k.bg); addView(app.vitranslator.phone.ui.SubShop.view(a, k)) }
+        a.setContentView(page)
+        settle()
+        shot(a.window.decorView, "login-ended-sub")
+        assertTrue(words(page), why in words(page) && "ورود دوباره" in words(page) && "تازه کردن" !in words(page))
+        var gone = false
+        app.vitranslator.phone.ui.SubShop.gate(a, k, { gone = true }) { gone = true }
+        val d = dialog("login-ended-start")
+        assertTrue(why in words(d.window!!.decorView))
+        find(d.window!!.decorView, "ورود دوباره").performClick()
+        settle()
+        assertTrue("the login screen, not the shop and not the game", a.isFinishing && !gone)
+        assertEquals(LoginActivity::class.java.name, shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity.component!!.className)
+        assertEquals(null, app.vitranslator.phone.run.Sub.gone)
+        val l = Robolectric.buildActivity(LoginActivity::class.java, android.content.Intent().putExtra(LoginActivity.WHY, why)).setup().get()
+        settle()
+        shot(l.window.decorView, "login-ended")
+        assertTrue(why in words(l.window.decorView))
+    }
+
     @Test
     fun login_with_the_remote() {
         gf.edit().remove("token").commit()

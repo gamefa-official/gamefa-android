@@ -169,7 +169,12 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
     override fun startServer(): Int {
         val p = ctx.getSharedPreferences("gamefa", Context.MODE_PRIVATE)
         var why: Exception? = null
-        for ((i, port) in ports(p.getInt("tv_port", PORT)).withIndex()) {
+        val tvs = try {
+            engine.listTvs().isNotEmpty()
+        } catch (e: Exception) {
+            true
+        }
+        for ((i, port) in ports(p.getInt("tv_port", PORT), tvs).withIndex()) {
             for (again in 0 until if (i == 0) 3 else 1) {
                 try {
                     val got = engine.startTvServer(port.toUShort()).toInt()
@@ -237,8 +242,16 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
         /** the TV page's port, as the desktop app's */
         const val PORT = 8791
 
-        /** the ports to try for the TV page, the one used last time first */
-        internal fun ports(last: Int): List<Int> = (listOf(last) + listOf(PORT, 8795, 8796, 8797)).distinct()
+        /** the port the TV page was last served at (its usual one until then) */
+        fun port(ctx: Context): Int = ctx.getSharedPreferences("gamefa", Context.MODE_PRIVATE).getInt("tv_port", PORT)
+
+        /**
+         * the ports to try for the TV page. With a TV connected the one used last time goes first: the TV remembers it.
+         * With none (#1595) the usual one: a Samsung TV looks for the phone at that port only, so a phone that once had
+         * to take another (VI Translator open at the time) was never found by it again.
+         */
+        internal fun ports(last: Int, tvs: Boolean): List<Int> =
+            (if (tvs) listOf(last, PORT, 8795, 8796, 8797) else listOf(PORT, last, 8795, 8796, 8797)).distinct()
     }
 
     /** Debug builds: the game's pages script on every frame in [dir], with ML Kit or PaddleOCR for the pages' text (the core's read_pages_folder). */

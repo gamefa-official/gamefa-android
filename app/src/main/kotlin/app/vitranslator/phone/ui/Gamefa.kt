@@ -25,6 +25,13 @@ object Gamefa {
     var coreStatus: String? = null
     private const val PREFS = "gamefa"
 
+    /**
+     * What this app calls itself to the site and the server. 0.6.55 (F219): the TV app says it is a TV: a kind of device of its
+     * own, so a login on the TV does not take the member's phone out (plugin gft-app-login 1.9.18, gtr 0.74.0).
+     */
+    val AGENT = "GamefaApp/" + BuildConfig.VERSION_NAME + (if (BuildConfig.TV_APP) " TV" else "")
+    val PLATFORM = if (BuildConfig.TV_APP) "tv" else "android"
+
     private fun p(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun token(ctx: Context): String = p(ctx).getString("token", "") ?: ""
@@ -63,6 +70,7 @@ object Gamefa {
         val t = token(act)
         p(act).edit().remove("token").remove("name").remove("profile").remove("gold").apply()
         app.vitranslator.phone.run.Sub.forget(act)
+        SubShop.forget()
         applyKey("")
         try {
             android.webkit.CookieManager.getInstance().removeAllCookies(null)
@@ -79,9 +87,18 @@ object Gamefa {
         toLogin(act)
     }
 
-    fun toLogin(act: Activity) {
-        act.startActivity(Intent(act, LoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+    fun toLogin(act: Activity, why: String = "") {
+        act.startActivity(Intent(act, LoginActivity::class.java).putExtra(LoginActivity.WHY, why).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         act.finish()
+    }
+
+    /** This login ended on the site (F219: another phone took its place): its key is forgotten, and the login screen says [why]. */
+    fun ended(act: Activity, why: String) {
+        p(act).edit().remove("token").remove("name").apply()
+        app.vitranslator.phone.run.Sub.forget(act)
+        SubShop.forget()
+        applyKey("")
+        toLogin(act, why)
     }
 
     /**
@@ -97,23 +114,20 @@ object Gamefa {
         val t = token(act)
         if (t.isEmpty()) return
         Thread {
-            val code = try {
+            val why = try {
                 val dev = java.net.URLEncoder.encode(Build.MANUFACTURER + " " + Build.MODEL, "UTF-8")
-                val c = URL(app.vitranslator.phone.Gtr.url + "/me?key=" + t + "&v=" + BuildConfig.VERSION_NAME + "&d=" + dev).openConnection() as HttpURLConnection
+                val c = URL(app.vitranslator.phone.Gtr.url + "/me?key=" + t + "&v=" + BuildConfig.VERSION_NAME + "&p=" + PLATFORM + "&d=" + dev).openConnection() as HttpURLConnection
                 c.connectTimeout = 8000
                 c.readTimeout = 8000
                 val r = c.responseCode
+                // (the server's own answer only: a page of the network's or the CDN's is no word on the login)
+                val j = if (r == 403) runCatching { JSONObject(c.errorStream.bufferedReader().use { it.readText() }) }.getOrNull() else null
                 c.disconnect()
-                r
+                app.vitranslator.phone.run.Sub.goneOf(r, j)
             } catch (e: Exception) {
-                0
+                null
             }
-            if (code == 403) act.runOnUiThread {
-                p(act).edit().remove("token").remove("name").apply()
-                applyKey("")
-                android.widget.Toast.makeText(act, "ورود شما دیگر معتبر نیست؛ دوباره وارد شوید. (هر حساب: یک موبایل و یک کامپیوتر)", android.widget.Toast.LENGTH_LONG).show()
-                toLogin(act)
-            }
+            if (why != null) act.runOnUiThread { if (token(act) == t && !act.isFinishing) ended(act, why) }
         }.start()
     }
 

@@ -308,7 +308,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             setBackgroundColor(k.bg)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.userAgentString = settings.userAgentString + " GamefaApp/" + BuildConfig.VERSION_NAME
+            settings.userAgentString = settings.userAgentString + " " + Gamefa.AGENT
             // gamefa (owner 2026-11-21: "things spill out of the frame in posts, e.g. «گیمفا را در گوگل دنبال کنید»"):
             // Android's WebView enlarges every font by the phone's own font size (130% on many phones) and
             // the site is laid out in pixels, so text spilled out of its buttons. The site at its own size,

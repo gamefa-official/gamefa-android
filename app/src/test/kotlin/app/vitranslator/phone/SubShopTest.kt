@@ -61,4 +61,26 @@ class SubShopTest {
         assertEquals(0, old.ways.size)
         assertEquals(0, SubShop.pay(org.json.JSONObject("""{"cards":[],"card":null,"pay":null}""")).places.size)
     }
+
+    /** F219: a member read «log in first» beside their plan: the login had ended, another phone had taken its place */
+    @Test
+    fun aLoginThatEndedSaysWhy() {
+        fun j(s: String) = org.json.JSONObject(s)
+        assertEquals("روی یک موبایل دیگر", app.vitranslator.phone.run.Sub.goneOf(403, j("""{"error":"e","gone":{"kind":"phone","moved":true,"text":"روی یک موبایل دیگر"}}""")))
+        // a server from before gtr 0.74.0
+        assertEquals(true, app.vitranslator.phone.run.Sub.goneOf(403, j("""{"ok":false}"""))!!.contains("دوباره"))
+        // the CDN's or the network's own page, and every other answer: no word on the login
+        assertEquals(null, app.vitranslator.phone.run.Sub.goneOf(403, null))
+        assertEquals(null, app.vitranslator.phone.run.Sub.goneOf(402, j("""{"error":"e"}""")))
+        assertEquals(null, app.vitranslator.phone.run.Sub.goneOf(200, j("""{"ok":true}""")))
+        assertEquals(null, app.vitranslator.phone.run.Sub.goneOf(0, null))
+    }
+
+    /** the phone's app is a mobile to the site and the server; the TV's own (src/testTv) a TV */
+    @Test
+    fun whatTheAppCallsItself() {
+        val tv = BuildConfig.TV_APP
+        assertEquals(if (tv) "tv" else "android", app.vitranslator.phone.ui.Gamefa.PLATFORM)
+        assertEquals("GamefaApp/" + BuildConfig.VERSION_NAME + (if (tv) " TV" else ""), app.vitranslator.phone.ui.Gamefa.AGENT)
+    }
 }

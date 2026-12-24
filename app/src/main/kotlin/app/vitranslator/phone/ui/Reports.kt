@@ -247,6 +247,8 @@ object Reports {
             // 0.5.16 (#357 #364 #368): the TVs paired with this phone and whether they show the translation, for TV questions
             try {
                 val tvs = App.core.pairedTvs()
+                // F234 (#1595): not 8791 = another app on the phone held it, and a Samsung TV finds the phone there only
+                s.append("TV page port: ").append(app.vitranslator.phone.core.RustCore.port(ctx)).append('\n')
                 s.append("TVs: ").append(tvs.size).append(if (tvShowing) " (showing)" else "").append('\n')
                 for (t in tvs) s.append("TV: ").append(t.name).append(when (t.online) { true -> " online"; false -> " offline"; null -> "" }).append('\n')
             } catch (e: Exception) {

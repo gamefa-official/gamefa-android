@@ -72,6 +72,8 @@ class LoginActivity : Activity() {
         setContentView(root)
         Remote.watch(root)
         Gamefa.fitInsets(this)
+        // (0.6.55, F219: the login ended: why)
+        intent?.getStringExtra(WHY)?.takeIf { it.isNotEmpty() }?.let { show(it) }
         handle(intent)
     }
 
@@ -167,7 +169,7 @@ class LoginActivity : Activity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.textZoom = 100
-            settings.userAgentString = settings.userAgentString + " GamefaApp/" + app.vitranslator.phone.BuildConfig.VERSION_NAME
+            settings.userAgentString = settings.userAgentString + " " + Gamefa.AGENT
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             webViewClient = object : WebViewClient() {
@@ -593,7 +595,7 @@ class LoginActivity : Activity() {
                 c.useCaches = false
                 c.instanceFollowRedirects = false
                 c.setRequestProperty("Content-Type", "application/json")
-                c.setRequestProperty("User-Agent", "GamefaApp/" + app.vitranslator.phone.BuildConfig.VERSION_NAME)
+                c.setRequestProperty("User-Agent", Gamefa.AGENT)
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
                 code = c.responseCode
                 val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
@@ -719,6 +721,7 @@ class LoginActivity : Activity() {
     }
 
     companion object {
+        const val WHY = "why"
         private val BG = Color.rgb(15, 17, 21)
         private val MUTED = Color.rgb(167, 175, 189)
         private val RED = Color.rgb(236, 32, 75)

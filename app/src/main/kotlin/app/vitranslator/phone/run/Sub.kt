@@ -44,6 +44,15 @@ object Sub {
     @Volatile
     private var askedAt = 0L
 
+    /** 0.6.55 (F219): this phone's login has ended (another one took its place): what to tell the member; null: it has not */
+    @Volatile
+    var gone: String? = null
+        private set
+
+    /** The server's word that this login has ended (gtr 0.74.0 says why); null: it said nothing of the kind. */
+    fun goneOf(code: Int, j: JSONObject?): String? = if (code != 403 || j == null) null
+        else j.optJSONObject("gone")?.optString("text")?.takeIf { it.isNotEmpty() } ?: "ورود شما روی این دستگاه تمام شده است. دوباره با همان حساب گیمفا وارد شوید."
+
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("gamefa", 0)
     private fun now() = System.currentTimeMillis() / 1000
 
@@ -68,6 +77,7 @@ object Sub {
         prefs(ctx).edit().remove("gsub").apply()
         state = null
         askedAt = 0
+        gone = null
     }
 
     fun allowed(ctx: Context): Boolean = get(ctx).active(now())
@@ -83,7 +93,9 @@ object Sub {
 
     /** what the server answered to /sub, whoever asked it */
     fun heard(ctx: Context, code: Int, j: JSONObject?) {
+        goneOf(code, j)?.let { gone = it }
         val s = of(code, j, now()) ?: return
+        gone = null
         keep(ctx, s)
         if (s.active(now())) Offline.opened(ctx)
     }
@@ -120,6 +132,6 @@ object Sub {
 
     /** for a support report */
     fun line(ctx: Context): String = get(ctx).let { s ->
-        "free=${s.free} active=${s.active(now())} until=${s.until} trial=${s.trial} waiting=${s.waiting} open=${s.open} checked=${(now() - s.checked) / 60}min ago"
+        "free=${s.free} active=${s.active(now())} until=${s.until} trial=${s.trial} waiting=${s.waiting} open=${s.open} checked=${(now() - s.checked) / 60}min ago${if (gone == null) "" else " login ended"}"
     }
 }
