@@ -212,18 +212,18 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
         savedLabel = k.text("", k.base - 2.5f, k.muted)
         // gamefa: Persian only, no language picker
         val globe = k.iconButton(R.drawable.ic_globe, T("App language")) { pickLanguage() }.apply { visibility = View.GONE }
-        val theme = k.iconButton(if (k.dark) R.drawable.ic_sun else R.drawable.ic_moon, T("Switch between light and dark")) {
-            cfg.put("theme", if (k.dark) "light" else "dark", now = true)
-            Prefs(this).dark = !k.dark
-            recreate()
+        // 0.6.52 (owner 2026-12-24: "two themes, black and light"): seen here, and in words in «منو»
+        val theme = k.iconButton(if (k.dark) R.drawable.ic_sun else R.drawable.ic_moon, if (k.dark) "ظاهر روشن" else "ظاهر مشکی") { useTheme(!k.dark) }.apply {
+            background = k.round(k.panel2, 10, k.line)
+            layoutParams = LinearLayout.LayoutParams(k.dp(40), k.dp(36))
         }
-        val top = k.row(logo, brand, k.grow(View(this)), savedLabel, globe, theme, gap = 10).apply { visibility = View.GONE }
+        val top = k.row(logo, brand, k.grow(View(this)), savedLabel, globe, gap = 10).apply { visibility = View.GONE }
 
         modeSetup = modeButton(T("Setup"), R.drawable.ic_setup) { setMode("setup") }
         modePlay = modeButton(T("Play"), R.drawable.ic_play) { setMode("play") }
         val modes = k.row(modeSetup, modePlay, gap = 4).apply {
-            background = k.round(k.panel2, 999)
-            setPadding(k.dp(4), k.dp(4), k.dp(4), k.dp(4))
+            background = k.round(k.panel2, 11, k.line)
+            setPadding(k.dp(3), k.dp(3), k.dp(3), k.dp(3))
         }
         statusDot = View(this).apply {
             background = k.round(k.muted, 999)
@@ -241,11 +241,11 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
         val pill = k.row(statusDot, status, gap = 5).apply {
-            background = k.round(k.panel2, 999, k.line)
+            background = k.round(k.panel2, 10, k.line)
             setPadding(k.dp(10), 0, k.dp(8), 0)
-            layoutParams = LinearLayout.LayoutParams(0, k.dp(32), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, k.dp(36), 1f)
         }
-        val second = k.row(modes, pill, gap = 8)
+        val second = k.row(modes, pill, theme, gap = 8)
 
         // the quick switches (the desktop header's chips)
         val chips = k.row(
@@ -265,13 +265,19 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
             setPadding(k.dp(16), k.dp(12), k.dp(16), k.dp(12))
             setBackgroundColor(k.panel)
         }
-        // a thin sunset line under the header, like the logo's horizon
         val horizon = View(this).apply {
-            background = k.sunset(0)
-            alpha = 0.85f
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, k.dp(2))
+            setBackgroundColor(k.line)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, k.dp(1))
         }
         return k.column(box, horizon)
+    }
+
+    /** the black or the light theme, the whole app at once (the TV's subtitles are not touched) */
+    fun useTheme(dark: Boolean) {
+        if (dark == k.dark) return
+        cfg.put("theme", if (dark) "dark" else "light", now = true)
+        Prefs(this).dark = dark
+        recreate()
     }
 
     private fun modeButton(label: String, icon: Int, click: () -> Unit) = k.text(label, k.base, k.muted, k.bold).apply {
@@ -297,7 +303,7 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
     }
 
     private fun paintMode(v: TextView, on: Boolean) {
-        v.background = if (on) k.sunset(999) else null
+        v.background = if (on) k.brand(8) else null
         v.setTextColor(if (on) Color.WHITE else k.muted)
         v.setCompoundDrawablesRelativeWithIntrinsicBounds(k.tinted(v.tag as Int, if (on) Color.WHITE else k.muted, 15), null, null, null)
     }
@@ -340,13 +346,13 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
         for ((id, label, icon) in tabList) {
             val on = id == tab
             val lock = (id == "areas" || id == "pages") && cfg.locked()
-            val t = k.text(T(label) + if (lock) " 🔒" else "", k.base - 2f, if (on) k.accentUi else k.muted, k.bold).apply {
+            val t = k.text(T(label) + if (lock) " 🔒" else "", k.base - 2f, if (on) Color.WHITE else k.muted, k.bold).apply {
                 gravity = Gravity.CENTER
-                setCompoundDrawablesRelativeWithIntrinsicBounds(null, k.tinted(icon, if (on) k.accentUi else k.muted, 22), null, null)
+                setCompoundDrawablesRelativeWithIntrinsicBounds(null, k.tinted(icon, if (on) Color.WHITE else k.muted, 22), null, null)
                 compoundDrawablePadding = k.dp(4)
                 setPadding(k.dp(12), k.dp(9), k.dp(12), k.dp(9))
                 minWidth = k.dp(72)
-                background = if (on) k.round(k.accentSoft, 10) else null
+                background = if (on) k.brand(10) else null
                 setOnClickListener {
                     if (tab != id) {
                         tab = id
@@ -484,7 +490,7 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
      */
     private fun helpButton(id: String): View = k.text("؟", k.base + 3f, Color.WHITE, k.heavy).apply {
         gravity = Gravity.CENTER
-        background = k.round(Shell.RED, 999)
+        background = k.round(Shell.RED, 11)
         layoutParams = FrameLayout.LayoutParams(k.dp(34), k.dp(34))
         // (owner 2026-11-21: at the bottom left, floating over the page)
         elevation = k.dp(6).toFloat()

@@ -18,10 +18,10 @@ class MorePanel(h: Host) : Panel(h) {
         val profile = cfg.activeProfile()?.optString("name").orEmpty()
         add(tiles(
             tile("profile", R.drawable.ic_profile, k.accentUi, T("Game profile"), profile),
-            tile("areas", R.drawable.ic_areas, k.orange, T("Read areas"), T("Where the app reads text in the picture")),
+            tile("areas", R.drawable.ic_areas, k.accentUi, T("Read areas"), T("Where the app reads text in the picture")),
         ))
         add(tiles(
-            tile("pages", R.drawable.ic_pages, k.neon, T("Game pages"), T("Game pages with ready translations")),
+            tile("pages", R.drawable.ic_pages, k.live, T("Game pages"), T("Game pages with ready translations")),
             tile("snapshot", R.drawable.ic_snapshot, k.warn, T("Snapshot"), T("Translate the whole picture")),
         ).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = k.dp(12) })
 

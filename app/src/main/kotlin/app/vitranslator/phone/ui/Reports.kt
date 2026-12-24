@@ -229,6 +229,8 @@ object Reports {
                     .append(if (o.lowRoom) ", low room" else "").append(o.fullLog.ifEmpty { ctx.getSharedPreferences("gamefa", 0).getString("full_log", "").orEmpty().ifEmpty { " | not tried yet" } }).append('\n')
             }
             s.append("Console: ").append(app.vitranslator.phone.Prefs(ctx).console).append(if (app.vitranslator.phone.Prefs(ctx).xboxWebPlayer) " (xbox web)" else " (xbox own)").append('\n')
+            // 0.6.52 (#1545): how far the Microsoft sign-in came
+            s.append("Xbox sign-in: ").append(if (app.vitranslator.phone.xbox.XboxAuth.signedIn(ctx)) "yes" else "no").append(", ").append(app.vitranslator.phone.xbox.XboxAuth.log.ifEmpty { "not tried since the start" }).append('\n')
             s.append("TLS: ").append(app.vitranslator.phone.Tls.state).append('\n')
             s.append("PS5 search: ").append(app.vitranslator.phone.run.TranslateService.searchLog).append('\n')
             for (l in app.vitranslator.phone.ps.Ps5.linkLog) s.append("PS5 link: ").append(l).append('\n')

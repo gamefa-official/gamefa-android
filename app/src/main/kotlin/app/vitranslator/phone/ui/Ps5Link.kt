@@ -76,7 +76,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
             gravity = Gravity.CENTER
             background = when {
                 done -> k.round(k.ok, 999)
-                open -> k.sunset(999)
+                open -> k.brand(8)
                 else -> k.round(k.panel3, 999)
             }
             layoutParams = LinearLayout.LayoutParams(k.dp(30), k.dp(30))

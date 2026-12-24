@@ -34,35 +34,33 @@ import android.widget.SeekBar
 import android.widget.TextView
 
 /**
- * The desktop app's look ("Vice City", from its logo; ui/style.css), for Android views: a night-purple
- * base, a sunset pink → orange accent, a neon teal for "live". Dark is the main theme; light keeps
- * the accents on a soft, warm white. Every screen is built from the parts here.
+ * Gamefa's look (0.6.52, owner 2026-12-24: "the menus' colours as Gamefa's, a design that is not VI Translator's, two themes,
+ * black and light"; the same as Windows' ui/style.css): the site's red on black or on white, flat, corners a little rounded.
+ * Every screen is built from the parts here.
  */
 class Kit(val ctx: Context, val dark: Boolean) {
     private val cache = HashMap<String, Typeface>()
 
     // ---- colours (style.css :root and [data-theme="dark"])
-    val bg = if (dark) 0xff0f0b17.toInt() else 0xfff7f3fa.toInt()
-    val panel = if (dark) 0xff17111f.toInt() else 0xffffffff.toInt()
-    val panel2 = if (dark) 0xff20182b.toInt() else 0xfff1eaf6.toInt()
-    val panel3 = if (dark) 0xff2a2038.toInt() else 0xffe9dff1.toInt()
-    val line = if (dark) 0xff2f2440.toInt() else 0xffe3d8ec.toInt()
-    val text = if (dark) 0xfff1ebf8.toInt() else 0xff241a31.toInt()
-    val muted = if (dark) 0xffa193b5.toInt() else 0xff6f6283.toInt()
-    val pink = if (dark) 0xffff5aa5.toInt() else 0xffe0367f.toInt()
-    val orange = if (dark) 0xffff9a4a.toInt() else 0xfff07a2a.toInt()
-    val neon = if (dark) 0xff3ef0d8.toInt() else 0xff0d9488.toInt()
-    val accentUi = if (dark) 0xffff6fae.toInt() else 0xffd42e78.toInt()
-    val accentSoft = if (dark) 0x1fff5aa5 else 0x1ae0367f
-    val stage = if (dark) 0xff07050b.toInt() else 0xff0d0915.toInt()
-    val ok = if (dark) 0xff3ef0d8.toInt() else 0xff0f8f6b.toInt()
-    val warn = if (dark) 0xffffb35c.toInt() else 0xffc2620a.toInt()
-    val err = if (dark) 0xffff7a7a.toInt() else 0xffdc2626.toInt()
+    val bg = if (dark) 0xff0b0c10.toInt() else 0xfff3f4f7.toInt()
+    val panel = if (dark) 0xff14161c.toInt() else 0xffffffff.toInt()
+    val panel2 = if (dark) 0xff1d2028.toInt() else 0xffeceef3.toInt()
+    val panel3 = if (dark) 0xff353a47.toInt() else 0xffcfd4de.toInt()
+    val line = if (dark) 0xff282c37.toInt() else 0xffd9dde6.toInt()
+    val text = if (dark) 0xfff3f4f7.toInt() else 0xff14161c.toInt()
+    val muted = if (dark) 0xffa0a7b5.toInt() else 0xff5a6272.toInt()
+    /** what is translated and running now */
+    val live = if (dark) 0xff2fd08a.toInt() else 0xff0f8a55.toInt()
+    /** links, icons and the borders of what is chosen, on the app's own background */
+    val accentUi = if (dark) 0xffff5574.toInt() else 0xffcf163d.toInt()
+    val accentSoft = if (dark) 0x29ec204b else 0x17ec204b
+    val stage = if (dark) 0xff050608.toInt() else 0xff0b0c10.toInt()
+    val ok = live
+    val warn = if (dark) 0xffffb454.toInt() else 0xffb45309.toInt()
+    val err = if (dark) 0xffff8a7a.toInt() else 0xffb3261e.toInt()
 
     /** the read-area boxes (drawn over the dark game picture) */
     val accent = 0xffffd25a.toInt()
-    val sunsetFrom = 0xffff4f9a.toInt()
-    val sunsetTo = 0xffff8a3d.toInt()
 
     // ---- type: the desktop's Tajawal for right-to-left interfaces, the system's sans for the rest
     private val arabicUi = T.code in listOf("ar", "fa", "ur")
@@ -106,14 +104,13 @@ class Kit(val ctx: Context, val dark: Boolean) {
             if (stroke != null) setStroke(dp(strokeWidth), stroke)
         }
 
-    fun sunset(radius: Number): GradientDrawable =
-        GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(sunsetFrom, sunsetTo)).apply { cornerRadius = dp(radius).toFloat() }
+    /** Gamefa's red: what is chosen, the main buttons */
+    fun brand(radius: Number): GradientDrawable = round(BRAND, radius)
 
     /** A panel: the desktop's .card / section look. */
     fun card(pad: Int = 14, vararg kids: View): LinearLayout = column(*kids).apply {
-        background = round(panel, 14, line)
+        background = round(panel, 12, line)
         setPadding(dp(pad), dp(pad), dp(pad), dp(pad))
-        elevation = dp(1).toFloat()
     }
 
     fun column(vararg kids: View) = LinearLayout(ctx).apply {
@@ -142,7 +139,16 @@ class Kit(val ctx: Context, val dark: Boolean) {
 
     fun scroll(content: View) = ScrollView(ctx).apply {
         isFillViewport = true
+        seenBar(this)
         addView(content)
+    }
+
+    /** (0.6.52, owner 2026-12-24: "the scrolling is not seen"): the bar stays, in a colour that can be seen */
+    fun seenBar(v: ScrollView, color: Int = panel3) = v.apply {
+        isVerticalScrollBarEnabled = true
+        isScrollbarFadingEnabled = false
+        scrollBarSize = dp(5)
+        if (android.os.Build.VERSION.SDK_INT >= 29) verticalScrollbarThumbDrawable = round(color, 3)
     }
 
     // ---- text
@@ -157,7 +163,28 @@ class Kit(val ctx: Context, val dark: Boolean) {
     }
 
     /** a section title (h3) */
-    fun h3(s: String) = text(s, base + 2f, text, bold).apply { setPadding(0, dp(18), 0, dp(6)) }
+    fun h3(s: String) = text(s, base + 2f, text, bold).apply {
+        setPadding(0, dp(18), 0, dp(6))
+        // (Gamefa's red mark before a heading)
+        setCompoundDrawablesRelative(Bar(BRAND, dp(4), dp(18)), null, null, null)
+        compoundDrawablePadding = dp(9)
+    }
+
+    /** a heading's red mark */
+    private class Bar(color: Int, private val w: Int, private val h: Int) : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+        init { setBounds(0, 0, w, h) }
+        override fun draw(c: Canvas) {
+            val b = bounds
+            c.drawRoundRect(RectF(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat()), w / 2f, w / 2f, paint)
+        }
+        override fun getIntrinsicWidth() = w
+        override fun getIntrinsicHeight() = h
+        override fun setAlpha(a: Int) { paint.alpha = a }
+        override fun setColorFilter(f: android.graphics.ColorFilter?) { paint.colorFilter = f }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    }
 
     /**
      * a member's name, and «مشترک گیمفا» with a crown after it while they have a subscription (the site says so; owner 2026-12-23:
@@ -193,7 +220,8 @@ class Kit(val ctx: Context, val dark: Boolean) {
     fun label(s: String) = text(s.uppercase(), base - 2.5f, muted, bold).apply { letterSpacing = 0.06f }
 
     fun badge(s: String, on: Boolean = false) = text(s, base - 2.5f, if (on) Color.WHITE else muted, bold).apply {
-        background = if (on) sunset(999) else round(panel2, 999)
+        // (nothing said, nothing drawn: not an empty square)
+        background = if (s.isEmpty()) null else if (on) brand(6) else round(panel2, 6)
         setPadding(dp(9), dp(3), dp(9), dp(3))
     }
 
@@ -212,7 +240,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
         minHeight = dp(touch)
         setPadding(dp(18), dp(10), dp(18), dp(10))
         setTextColor(if (primary) Color.WHITE else if (danger) err else this@Kit.text)
-        background = if (primary) sunset(9) else round(panel2, 9, line)
+        background = if (primary) brand(10) else round(panel2, 10, line)
         if (icon != 0) {
             setCompoundDrawablesRelativeWithIntrinsicBounds(tinted(icon, if (primary) Color.WHITE else this@Kit.text, 18), null, null, null)
             compoundDrawablePadding = dp(8)
@@ -234,7 +262,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
     fun iconButton(icon: Int, desc: String, click: () -> Unit) = ImageView(ctx).apply {
         setImageDrawable(tinted(icon, muted, 21))
         scaleType = ImageView.ScaleType.CENTER
-        background = round(panel2, 999)
+        background = round(panel2, 10)
         contentDescription = desc
         layoutParams = LinearLayout.LayoutParams(dp(touch), dp(touch))
         setOnClickListener { click() }
@@ -301,7 +329,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
         }
 
     /** A choice (the desktop's <select>): shows the chosen label; a tap opens the list. */
-    fun select(options: List<Pair<String, String>>, value: String, title: String = "", fontOf: ((String) -> Typeface?)? = null, changed: (String) -> Unit): TextView {
+    fun select(options: List<Pair<String, String>>, value: String, title: String = "", fontOf: ((String) -> Typeface?)? = null, note: String = "", unit: String = "گزینه", changed: (String) -> Unit): TextView {
         val tv = TextView(ctx)
         fun show(v: String) {
             tv.text = options.firstOrNull { it.first == v }?.second ?: v
@@ -323,7 +351,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
             show(value)
             setOnClickListener {
                 if (!isEnabled) return@setOnClickListener
-                pick(title, options, tag as String, fontOf) { v ->
+                pick(title, options, tag as String, fontOf, note, unit) { v ->
                     tag = v
                     show(v)
                     changed(v)
@@ -333,39 +361,100 @@ class Kit(val ctx: Context, val dark: Boolean) {
         return tv
     }
 
-    /** The list of a select, in the app's look; [picked] gets the value chosen. */
-    fun pick(title: String, options: List<Pair<String, String>>, current: String, fontOf: ((String) -> Typeface?)? = null, picked: (String) -> Unit) {
+    /**
+     * The list of a select, in the app's look; [picked] gets the value chosen. 0.6.52 (owner 2026-12-24: "the scrolling of the
+     * games' list is not seen, some may not know there are more games below"): how many there are beside the title, a scroll
+     * bar that stays, and while there is more below, a red line at the bottom that says how many (a tap goes on).
+     * [note]: a warning under the title.
+     */
+    fun pick(title: String, options: List<Pair<String, String>>, current: String, fontOf: ((String) -> Typeface?)? = null, note: String = "", unit: String = "گزینه", picked: (String) -> Unit) {
         val d = Dialog(ctx)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val list = column()
-        if (title.isNotEmpty()) list.addView(text(title, base + 1f, text, bold).apply { setPadding(dp(18), dp(16), dp(18), dp(8)) })
+        val box = pickBox(title, options, current, fontOf, note, unit) { v ->
+            d.dismiss()
+            if (v != current) picked(v)
+        }
+        d.setContentView(box)
+        d.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        d.window?.setLayout((ctx.resources.displayMetrics.widthPixels * 0.9).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        d.show()
+    }
+
+    fun pickBox(title: String, options: List<Pair<String, String>>, current: String, fontOf: ((String) -> Typeface?)?, note: String, unit: String, tap: (String) -> Unit): View {
+        val list = column().apply { setPadding(0, dp(4), 0, dp(4)) }
+        val rows = ArrayList<View>()
         for ((v, label) in options) {
             if (v.startsWith(GROUP)) {
                 list.addView(label(label).apply { setPadding(dp(18), dp(14), dp(18), dp(4)) })
                 continue
             }
+            val on = v == current
             val item = row(
-                grow(text(label, base, if (v == current) accentUi else text, if (v == current) bold else (fontOf?.invoke(v) ?: regular))),
-                icon(app.vitranslator.phone.R.drawable.ic_check, if (v == current) accentUi else Color.TRANSPARENT, 18),
+                icon(app.vitranslator.phone.R.drawable.ic_check, if (on) Color.WHITE else Color.TRANSPARENT, 18).apply {
+                    background = if (on) brand(999) else round(Color.TRANSPARENT, 999, muted, 1.5)
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+                },
+                grow(text(label, base + 0.5f, text, if (on) bold else (fontOf?.invoke(v) ?: regular))),
+                gap = 12,
             ).apply {
-                setPadding(dp(18), dp(14), dp(18), dp(14))
+                background = if (on) round(accentSoft, 10) else null
+                setPadding(dp(12), dp(12), dp(12), dp(12))
                 minimumHeight = dp(touch + 4)
-                setOnClickListener {
-                    d.dismiss()
-                    if (v != current) picked(v)
-                }
+                setOnClickListener { tap(v) }
             }
-            list.addView(item)
+            list.addView(item, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(6); marginEnd = dp(10) })
+            rows += item
         }
-        val box = FrameLayout(ctx).apply {
-            background = round(panel, 16, line)
-            addView(ScrollView(ctx).apply { addView(list) })
+        val sv = seenBar(ScrollView(ctx), BRAND).apply { addView(list) }
+        val more = text("", base - 0.5f, Color.WHITE, bold).apply {
+            gravity = Gravity.CENTER
+            background = brand(0)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            visibility = View.GONE
+            setOnClickListener { sv.smoothScrollBy(0, sv.height * 2 / 3) }
         }
-        d.setContentView(box)
-        d.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        d.window?.setLayout((ctx.resources.displayMetrics.widthPixels * 0.88).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
-        d.show()
+        fun below() {
+            // (a row counts as below until most of it is seen)
+            val n = rows.count { it.top + it.height * 2 / 3 > sv.scrollY + sv.height }
+            more.text = "▼  ${fa(n)} $unit دیگر پایین‌تر"
+            val v = if (n > 0) View.VISIBLE else View.GONE
+            if (more.visibility != v) more.post { more.visibility = v }
+        }
+        sv.setOnScrollChangeListener { _, _, _, _, _ -> below() }
+        sv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> below() }
+        // (what is chosen in view when the list opens)
+        val at = options.filterNot { it.first.startsWith(GROUP) }.indexOfFirst { it.first == current }
+        if (at > 0) sv.post { sv.scrollTo(0, (rows[at].top - sv.height / 3).coerceAtLeast(0)) }
+        val most = (ctx.resources.displayMetrics.heightPixels * 0.78).toInt()
+        val box = object : LinearLayout(ctx) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(most, View.MeasureSpec.AT_MOST))
+        }.apply {
+            orientation = LinearLayout.VERTICAL
+            background = round(panel, 14, line)
+            clipToOutline = true
+            layoutDirection = if (T.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        }
+        if (title.isNotEmpty()) box.addView(row(grow(text(title, base + 2f, text, heavy)), badge("${fa(rows.size)} $unit"), gap = 8).apply { setPadding(dp(18), dp(16), dp(18), dp(10)) })
+        if (note.isNotEmpty()) box.addView(warnBox(note), LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(14); marginEnd = dp(14); bottomMargin = dp(10) })
+        box.addView(View(ctx).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, dp(1)))
+        // (its own height when all fits, else what is left above the red line)
+        box.addView(sv, LinearLayout.LayoutParams(-1, -2, 1f))
+        box.addView(more, LinearLayout.LayoutParams(-1, -2))
+        return box
     }
+
+    /** a warning that is seen: Gamefa's soft red, a red mark at its start */
+    fun warnBox(s: String) = text(s, base - 1f, text).apply {
+        background = round(accentSoft, 9)
+        setLineSpacing(0f, 1.25f)
+        setCompoundDrawablesRelative(Bar(BRAND, dp(4), dp(34)), null, null, null)
+        compoundDrawablePadding = dp(10)
+        setPadding(dp(10), dp(9), dp(12), dp(9))
+    }
+
+    /** a number in Persian digits */
+    fun fa(n: Int): String = n.toString().map { if (it in '0'..'9') '۰' + (it - '0') else it }.joinToString("")
 
     /** A small dialog of the app's: [content] on a transparent window, 88% of the screen's width. */
     fun dialog(content: View): Dialog {
@@ -409,8 +498,8 @@ class Kit(val ctx: Context, val dark: Boolean) {
             minimumHeight = dp(touch)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             progress = ((value - min) / step).toInt().coerceIn(0, steps)
-            progressTintList = ColorStateList.valueOf(pink)
-            thumbTintList = ColorStateList.valueOf(pink)
+            progressTintList = ColorStateList.valueOf(BRAND)
+            thumbTintList = ColorStateList.valueOf(BRAND)
             progressBackgroundTintList = ColorStateList.valueOf(panel3)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
@@ -453,20 +542,20 @@ class Kit(val ctx: Context, val dark: Boolean) {
 
     /** A rounded card of the mobile screens: a bigger radius than [card], no elevation. */
     fun box(pad: Int = 16, vararg kids: View): LinearLayout = column(*kids).apply {
-        background = round(panel, 22, line)
+        background = round(panel, 14, line)
         setPadding(dp(pad), dp(pad), dp(pad), dp(pad))
     }
 
     /**
      * A segmented choice (two or three short options side by side in a pill): [changed] gets the value
-     * picked. The chosen one is a lifted pill with an accent border, as the mockups' tabs.
+     * picked. The chosen one is filled with Gamefa's red.
      */
     fun segmented(options: List<Pair<String, String>>, value: String, changed: (String) -> Unit): LinearLayout {
         val bar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             // (a two-line option would push the others down to its first line's baseline)
             isBaselineAligned = false
-            background = round(panel, 999, line)
+            background = round(panel2, 11, line)
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         var current = value
@@ -474,8 +563,8 @@ class Kit(val ctx: Context, val dark: Boolean) {
         fun paint() {
             for ((i, t) in items.withIndex()) {
                 val on = options[i].first == current
-                t.background = if (on) round(panel3, 999, accentUi, 1) else null
-                t.setTextColor(if (on) text else muted)
+                t.background = if (on) brand(8) else null
+                t.setTextColor(if (on) Color.WHITE else muted)
             }
         }
         for ((v, label) in options) {
@@ -527,7 +616,11 @@ class Kit(val ctx: Context, val dark: Boolean) {
     }
 
     fun hscroll(content: View) = HorizontalScrollView(ctx).apply {
-        isHorizontalScrollBarEnabled = false
+        // (0.6.52: that there is more to the side is seen too)
+        isHorizontalScrollBarEnabled = true
+        isScrollbarFadingEnabled = false
+        scrollBarSize = dp(4)
+        if (android.os.Build.VERSION.SDK_INT >= 29) horizontalScrollbarThumbDrawable = round(BRAND, 2)
         addView(content)
     }
 
@@ -570,6 +663,9 @@ class Kit(val ctx: Context, val dark: Boolean) {
     companion object {
         /** the words «مشترک گیمفا»: the site's gold, readable on light and dark */
         private val GOLD = 0xffc98f00.toInt()
+
+        /** Gamefa's red (the site's, the logo's) */
+        val BRAND = 0xffec204b.toInt()
 
         /**
          * A font bundled with the shared core (uiFont: the TV page's fonts, SIL Open Font License), as a
@@ -666,13 +762,11 @@ class SwitchRow(private val k: Kit, label: String, on: Boolean, small: Boolean, 
             val h = height.toFloat()
             val r = RectF(0f, 0f, w, h)
             if (on) {
-                p.shader = LinearGradient(0f, 0f, w, 0f, k.sunsetFrom, k.sunsetTo, Shader.TileMode.CLAMP)
+                p.color = Kit.BRAND
             } else {
-                p.shader = null
                 p.color = k.panel3
             }
             c.drawRoundRect(r, h / 2, h / 2, p)
-            p.shader = null
             p.color = Color.WHITE
             val kr = h / 2 - k.dp(3)
             // (the knob goes to the end when on, whatever the direction)

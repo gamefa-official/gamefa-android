@@ -40,6 +40,7 @@ object XboxAuth {
      * for a moment, a server hiccup) keeps the wait going: only Microsoft's own refusal ends it.
      */
     fun waitForSignIn(ctx: Context, dc: DeviceCode, cancelled: () -> Boolean): SignIn {
+        var lost = 0
         var interval = dc.intervalS
         while (System.currentTimeMillis() < dc.expiresAt) {
             if (cancelled()) return SignIn.Cancelled
@@ -57,9 +58,21 @@ object XboxAuth {
                 }
             } catch (e: XboxException) {
                 // (no network for a moment: keep waiting)
+                if (lost++ == 0) note("no answer while waiting: ${(e as? XboxException.Failed)?.reason ?: e.javaClass.simpleName}")
             }
         }
         return SignIn.Failed("expired_token")
+    }
+
+    /** what the sign-in went through, for the support report (never a code or a token) */
+    @Volatile
+    var log: String = ""
+        private set
+
+    @Synchronized
+    fun note(what: String) {
+        val at = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        log = (log.split(" | ").filter { it.isNotEmpty() } + "$at ${what.replace('\n', ' ').take(160)}").takeLast(8).joinToString(" | ")
     }
 
     fun signedIn(ctx: Context): Boolean = prefs(ctx).getString("refresh", null) != null

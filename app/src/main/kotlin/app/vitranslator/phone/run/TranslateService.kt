@@ -147,7 +147,7 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
             // (the app's pink behind the icon in the notification list)
-            .setColor(0xFFE0367F.toInt())
+            .setColor(0xFFEC204B.toInt())
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(R.string.notify_text))
             .setContentIntent(open)

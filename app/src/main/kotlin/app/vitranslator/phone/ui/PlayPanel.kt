@@ -89,6 +89,9 @@ internal fun pageBlocks(screenJson: String?): List<Pair<String, Int>>? {
     }
     return out.takeIf { it.any { b -> b.second != 5 } }
 }
+/** (owner 2026-12-24) over the games' list, and in it */
+private const val GAME_NOTE = "همان بازی‌ای را انتخاب کنید که الان بازی می‌کنید؛ اگر بازی اشتباه انتخاب شود، ترجمه و دوبله اشتباه می‌آید."
+
 private val MORE_AREAS = listOf("phone", "notices", "car_card")
 
 /** GTA VI's pages' switches (core/pages/gta6.js), if the core does not say */
@@ -453,7 +456,7 @@ class PlayPanel(h: Host) : Panel(h) {
         paused = k.badge(T("Paused"))
         val head = k.row(
             View(h.act).apply {
-                background = k.round(k.neon, 999)
+                background = k.round(k.live, 999)
                 layoutParams = LinearLayout.LayoutParams(k.dp(7), k.dp(7))
             },
             k.label(T("Live translations")),
@@ -520,16 +523,33 @@ class PlayPanel(h: Host) : Panel(h) {
         val list = cfg.builtins().filter { it.optString("game") in GAMES }.map { it.optString("game") to it.optString("name") }
         val now = cfg.activeProfile()?.optString("game")?.ifEmpty { "gta6" } ?: "gta6"
         // (refresh() comes with every change of state: the same choice is not built again under the player's finger)
-        if (games.tag == now to list) return
-        games.tag = now to list
+        val wrong = app.vitranslator.phone.run.WrongGame.shown(now)?.takeIf { w -> list.any { it.first == w.game } }
+        if (games.tag == Triple(now, list, wrong)) return
+        games.tag = Triple(now, list, wrong)
         games.removeAllViews()
-        val pick = k.select(list, now, "بازی شما") { playGame(it) }.apply {
+        val pick = k.select(list, now, "بازی شما", note = GAME_NOTE, unit = "بازی") { playGame(it) }.apply {
             typeface = k.bold
-            background = k.round(k.accentSoft, 11, k.accentUi, 1.5)
+            textSize = k.base + 1f
+            minHeight = k.dp(54)
+            background = k.round(k.panel2, 11, Kit.BRAND, 2)
             contentDescription = "بازی شما: " + (list.firstOrNull { it.first == now }?.second ?: "")
         }
-        games.addView(k.text("بازی شما", k.base, k.text, k.bold))
+        games.addView(k.row(k.grow(k.text("بازی شما", k.base + 2f, k.text, k.heavy)), k.badge("${k.fa(list.size)} بازی"), gap = 8))
+        // (owner 2026-12-24: "a warning above the translation: the wrong game chosen, and the translation comes incomplete")
+        games.addView(k.warnBox(GAME_NOTE), LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
         games.addView(pick, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
+        games.addView(k.muted("برای دیدن همهٔ بازی‌ها روی نام بازی بزنید و فهرست را پایین بکشید.", small = true).apply { setPadding(0, k.dp(6), 0, 0) })
+        if (wrong != null) games.addView(k.column(
+            k.text("⚠ " + wrong.text, k.base, k.warn, k.bold),
+            k.button("انتخاب " + wrong.name, primary = true) { playGame(wrong.game) }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) } },
+            k.link("نه، بازی درست انتخاب شده") {
+                app.vitranslator.phone.run.WrongGame.close(wrong)
+                drawGames()
+            },
+        ).apply {
+            background = k.round(k.panel2, 11, k.warn, 1.5)
+            setPadding(k.dp(12), k.dp(12), k.dp(12), k.dp(4))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) })
         games.setPadding(0, 0, 0, k.dp(12))
     }
 
@@ -562,7 +582,7 @@ class PlayPanel(h: Host) : Panel(h) {
             }
         }
         start.text = if (running) T("Stop") else T("Start translating")
-        start.background = if (running) k.round(k.panel2, 9, k.line) else k.sunset(9)
+        start.background = if (running) k.round(k.panel2, 9, k.line) else k.brand(9)
         start.setTextColor(if (running) k.text else Color.WHITE)
         start.setCompoundDrawablesRelativeWithIntrinsicBounds(if (running) null else k.tinted(R.drawable.ic_play, Color.WHITE, 16), null, null, null)
         val console = Prefs(h.act).console
@@ -662,7 +682,7 @@ class PlayPanel(h: Host) : Panel(h) {
             !on -> {
                 stageMsg.addView(k.icon(R.drawable.ic_eye_off, k.muted, 28))
                 stageMsg.addView(k.text(T("Preview is off"), k.base + 1f, Color.WHITE, k.bold).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(6), 0, 0) })
-                stageMsg.addView(k.text(T("Translations keep working. Turn it on to see the game here."), k.base - 1.5f, 0xffa193b5.toInt()).apply { gravity = Gravity.CENTER })
+                stageMsg.addView(k.text(T("Translations keep working. Turn it on to see the game here."), k.base - 1.5f, 0xffa0a7b5.toInt()).apply { gravity = Gravity.CENTER })
                 stageMsg.addView(k.button(T("Turn on preview")) {
                     Prefs(h.act).preview = true
                     h.rerender()
@@ -674,7 +694,7 @@ class PlayPanel(h: Host) : Panel(h) {
                 val msg = if (Live.state == Live.State.IDLE || Live.state == Live.State.ENDED || Live.state == Live.State.FAILED)
                     T("Press Start translating: the picture shows here once the console is connected.")
                 else T("Waiting for the console's picture…")
-                stageMsg.addView(k.text(msg, k.base - 1.5f, 0xffa193b5.toInt()).apply { gravity = Gravity.CENTER; setPadding(k.dp(20), k.dp(4), k.dp(20), 0) })
+                stageMsg.addView(k.text(msg, k.base - 1.5f, 0xffa0a7b5.toInt()).apply { gravity = Gravity.CENTER; setPadding(k.dp(20), k.dp(4), k.dp(20), 0) })
                 stageMsg.background = null
             }
             else -> stageMsg.visibility = View.GONE

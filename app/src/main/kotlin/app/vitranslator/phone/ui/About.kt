@@ -30,7 +30,7 @@ import java.security.MessageDigest
  * installer screen. The app holds no install permission (Play Protect warns about apps that do).
  */
 class About(private val act: Activity, private val k: Kit) {
-    val view = ScrollView(act).apply { setBackgroundColor(k.bg) }
+    val view = k.seenBar(ScrollView(act)).apply { setBackgroundColor(k.bg) }
     private val main = Handler(Looper.getMainLooper())
     private val body = LinearLayout(act).apply {
         orientation = LinearLayout.VERTICAL
@@ -55,7 +55,7 @@ class About(private val act: Activity, private val k: Kit) {
 
     fun loadNews() {
         newsCol.removeAllViews()
-        newsCol.addView(k.h3("اخبار").apply { gravity = Gravity.CENTER })
+        newsCol.addView(k.h3("اخبار"))
         val wait = k.muted("در حال گرفتن…", small = true).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(10), 0, k.dp(10)) }
         newsCol.addView(wait)
         Api.get(app.vitranslator.phone.Gtr.url + "/news?key=" + Gamefa.token(act) + "&v=" + BuildConfig.VERSION_NAME) { j ->
@@ -167,7 +167,7 @@ class About(private val act: Activity, private val k: Kit) {
         body.addView(k.text("Gamefa", k.base + 8f, k.text, k.heavy).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(12), 0, 0) })
         body.addView(k.text("نسخهٔ " + BuildConfig.VERSION_NAME + (if (TEST) " (آزمایشی، ساخت " + BuildConfig.TEST_BUILD + ")" else ""), k.base - 1f, k.muted).apply { gravity = Gravity.CENTER })
         body.addView(k.text(
-            "برنامهٔ رسمی گیمفا برای گیمرهای فارسی‌زبان: زیرنویس و ترجمهٔ فارسی بازی‌ها (فعلاً GTA VI)، خبرها و مطالب سایت، پروفایل و پیام‌های خصوصی شما.",
+            "برنامهٔ رسمی گیمفا برای گیمرهای فارسی‌زبان: زیرنویس و دوبلهٔ فارسی بازی‌ها، خبرها و مطالب سایت، پروفایل و پیام‌های خصوصی شما.",
             k.base - 0.5f, k.text,
         ).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.35f); setPadding(0, k.dp(16), 0, k.dp(8)) })
 
@@ -182,7 +182,7 @@ class About(private val act: Activity, private val k: Kit) {
         // 0.6.30/0.6.31 (owner 2026-12-22): the subscription (card to card) in its own part
         subCol.addView(SubShop.view(act, k), LinearLayout.LayoutParams(-1, -2))
 
-        body.addView(k.h3("به‌روزرسانی").apply { gravity = Gravity.CENTER })
+        body.addView(k.h3("به‌روزرسانی"))
         body.addView(status, LinearLayout.LayoutParams(-1, -2))
         body.addView(bar, LinearLayout.LayoutParams(-1, k.dp(10)).apply { topMargin = k.dp(8) })
         body.addView(action, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) })
@@ -197,7 +197,7 @@ class About(private val act: Activity, private val k: Kit) {
 
         // owner 2026-11-21: players write their problem to support (it reaches the owner on Telegram too);
         // 2026-11-23 (owner: "support under the update, above what's new")
-        supportCol.addView(k.h3("پیام به پشتیبانی").apply { gravity = Gravity.CENTER })
+        supportCol.addView(k.h3("پیام به پشتیبانی"))
         supportCol.addView(k.muted("مشکل، خطا یا پیشنهادتان را دقیق بنویسید (چه کردید و چه پیامی آمد). جواب را در پیام‌های گیمفا می‌گیرید.", small = true).apply {
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.3f)
@@ -530,7 +530,7 @@ class About(private val act: Activity, private val k: Kit) {
         col.addView(wait)
         var d: android.app.Dialog? = null
         col.addView(k.button("بستن", primary = true) { d?.dismiss() }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) } })
-        d = k.dialog(android.widget.ScrollView(act).apply { addView(k.card(18, col)) })
+        d = k.dialog(k.seenBar(android.widget.ScrollView(act)).apply { addView(k.card(18, col)) })
         d?.window?.setLayout((act.resources.displayMetrics.widthPixels * 0.92).toInt(), (act.resources.displayMetrics.heightPixels * 0.8).toInt())
         d?.show()
         Api.get(app.vitranslator.phone.Gtr.url + "/replies?all=1&key=" + Gamefa.token(act)) { j ->

@@ -1303,7 +1303,7 @@ object Offline {
         notice(ctx, text)
     }
 
-    private fun notice(ctx: Context, text: String) {
+    private fun notice(ctx: Context, text: String, title: String = "پیام گیمفا دربارهٔ ترجمه") {
         say(ctx, text)
         try {
             val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
@@ -1313,7 +1313,7 @@ object Offline {
             }
             val b = android.app.Notification.Builder(ctx, "gamefa-notice")
                 .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setContentTitle("ترجمهٔ آنلاین به سقف رسید")
+                .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(android.app.Notification.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
@@ -1415,7 +1415,10 @@ object Offline {
                 val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
                 // 0.4.69 (owner 2026-11-23: a cap full -> "you can use the offline translation"): gtr 0.30.1's notice
                 try {
-                    JSONObject(text).optString("notice").takeIf { it.isNotEmpty() }?.let { capNotice(it) }
+                    val said = JSONObject(text)
+                    said.optString("notice").takeIf { it.isNotEmpty() }?.let { capNotice(it) }
+                    // 0.6.52 (owner 2026-12-24): another game is being played than the one chosen
+                    if (code == 200) WrongGame.heard(said.optJSONObject("wrong_game"))?.let { w -> appCtx?.let { notice(it, w, "بازی اشتباه انتخاب شده") } }
                 } catch (_: Exception) {
                 }
                 noteAsk(t0, "${miss.size} lines HTTP $code")

@@ -184,7 +184,7 @@ class LiveFull(
 
     private fun styleEnglish() {
         val on = prefs.liveEnglish
-        englishButton.background = if (on) k.sunset(999) else k.round(0x33ffffff, 999)
+        englishButton.background = if (on) k.brand(8) else k.round(0x33ffffff, 999)
         englishButton.contentDescription = T("Show the English")
     }
 

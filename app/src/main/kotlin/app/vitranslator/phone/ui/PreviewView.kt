@@ -169,7 +169,7 @@ class PreviewView(private val k: Kit, private val cfg: Cfg) : View(k.ctx) {
             }
         }
         fps?.let {
-            labelPaint.color = k.neon
+            labelPaint.color = k.live
             c.drawText(it, width - labelPaint.measureText(it) - k.dp(8), k.dp(16).toFloat(), labelPaint)
         }
     }

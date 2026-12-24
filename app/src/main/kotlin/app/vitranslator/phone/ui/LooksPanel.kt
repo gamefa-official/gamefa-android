@@ -120,7 +120,8 @@ class LooksPanel(h: Host) : Panel(h) {
                                 // (a colour choice is written in its colour)
                                 setTextColor(if (on) Color.WHITE else if (v is Int && key.endsWith("_color")) v else k.text)
                                 typeface = if (key == "sub_font") android.graphics.Typeface.createFromAsset(ctx.assets, "fonts/" + v) else k.bold
-                                background = k.round(if (on) k.accentUi else k.panel, 999, if (on) k.accentUi else k.line, 1)
+                                // (its colour is read on black, as in the game: cream on the light theme's grey was not)
+                                background = k.round(if (on) Kit.BRAND else if (key.endsWith("_color")) k.stage else k.panel2, 9, if (on) Kit.BRAND else k.line, 1)
                                 setPadding(k.dp(14), k.dp(7), k.dp(14), k.dp(7))
                                 setOnClickListener {
                                     SubStyle.put(ctx, key, id)

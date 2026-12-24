@@ -83,7 +83,7 @@ class SourcePanel(h: Host) : Panel(h) {
     }
 
     private fun consoleTile(id: String, icon: Int, name: String, on: Boolean): View = k.column(
-        k.icon(icon, if (on) k.orange else k.muted, 26),
+        k.icon(icon, if (on) k.accentUi else k.muted, 26),
         k.text(name, k.base - 0.5f, if (on) k.text else k.muted, k.bold).apply {
             gravity = android.view.Gravity.CENTER
             setPadding(0, k.dp(6), 0, 0)
@@ -288,7 +288,7 @@ class ShowPanel(h: Host) : Panel(h) {
                 gap = 14,
             ).apply { gravity = android.view.Gravity.TOP },
             k.button(T("Connect a TV"), primary = true, icon = R.drawable.ic_tv) { findTvs() }.apply {
-                background = k.sunset(999)
+                background = k.brand(8)
                 minHeight = k.dp(54)
                 layoutParams = lp(16)
             },
@@ -300,10 +300,10 @@ class ShowPanel(h: Host) : Panel(h) {
         ).apply {
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                intArrayOf((k.pink and 0x00ffffff) or 0x2e000000, k.panel, (k.orange and 0x00ffffff) or 0x14000000),
+                intArrayOf((Kit.BRAND and 0x00ffffff) or 0x2e000000, k.panel, (k.accentUi and 0x00ffffff) or 0x14000000),
             ).apply {
-                cornerRadius = k.dp(24).toFloat()
-                setStroke(k.dp(1), (k.pink and 0x00ffffff) or 0x55000000)
+                cornerRadius = k.dp(14).toFloat()
+                setStroke(k.dp(1), (Kit.BRAND and 0x00ffffff) or 0x55000000)
             }
         }
         add(tvCard)
@@ -353,23 +353,23 @@ class ShowPanel(h: Host) : Panel(h) {
         })
     }
 
-    /** A small TV with a sunset on it and a subtitle line: what showing on a TV gives. */
+    /** A small TV with a picture on it and a subtitle line: what showing on a TV gives. */
     private fun tvDrawing(): View {
         val screen = android.widget.FrameLayout(h.act).apply {
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xff3a1a5c.toInt(), 0xffc2407a.toInt(), 0xffff8a3d.toInt()),
+                intArrayOf(0xff1b1f2a.toInt(), 0xff39435a.toInt(), 0xff7d8797.toInt()),
             ).apply {
                 cornerRadius = k.dp(10).toFloat()
-                setStroke(k.dp(2), 0xff8a7fa0.toInt())
+                setStroke(k.dp(2), 0xff8a92a3.toInt())
             }
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            addView(View(h.act).apply { background = k.round(0xffffd98a.toInt(), 999) }, android.widget.FrameLayout.LayoutParams(k.dp(28), k.dp(28), android.view.Gravity.CENTER).apply { topMargin = k.dp(8) })
-            addView(View(h.act).apply { setBackgroundColor(0xff120c1c.toInt()) }, android.widget.FrameLayout.LayoutParams(-1, k.dp(18), android.view.Gravity.BOTTOM))
+            addView(View(h.act).apply { background = k.round(Kit.BRAND, 999) }, android.widget.FrameLayout.LayoutParams(k.dp(28), k.dp(28), android.view.Gravity.CENTER).apply { topMargin = k.dp(8) })
+            addView(View(h.act).apply { setBackgroundColor(0xff0b0c10.toInt()) }, android.widget.FrameLayout.LayoutParams(-1, k.dp(18), android.view.Gravity.BOTTOM))
             addView(View(h.act).apply { background = k.round(Color.WHITE, 2) }, android.widget.FrameLayout.LayoutParams(k.dp(54), k.dp(3), android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = k.dp(8) })
         }
-        val stand = View(h.act).apply { background = k.round(0xff8a7fa0.toInt(), 999) }
+        val stand = View(h.act).apply { background = k.round(0xff8a92a3.toInt(), 999) }
         return k.column().apply {
             gravity = android.view.Gravity.CENTER_HORIZONTAL
             addView(screen, LinearLayout.LayoutParams(k.dp(110), k.dp(70)))
@@ -651,7 +651,7 @@ class TranslatorPanel(h: Host) : Panel(h) {
         val chip = k.text(lang?.name ?: cfg.str("target_lang"), k.base - 0.5f, k.text, k.bold).apply {
             setCompoundDrawablesRelativeWithIntrinsicBounds(k.tinted(R.drawable.ic_globe, k.accentUi, 18), null, null, null)
             compoundDrawablePadding = k.dp(8)
-            background = k.round(k.panel, 999, k.line)
+            background = k.round(k.panel2, 9, k.line)
             setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
             isClickable = true
             contentDescription = T("Language")
@@ -789,10 +789,10 @@ class TranslatorPanel(h: Host) : Panel(h) {
         val id = e.optString("id")
         val on = id == engine
         val radio = View(h.act).apply {
-            background = if (on) k.sunset(999) else k.round(Color.TRANSPARENT, 999, k.muted, 1.5)
+            background = if (on) k.brand(999) else k.round(Color.TRANSPARENT, 999, k.muted, 1.5)
             layoutParams = LinearLayout.LayoutParams(k.dp(22), k.dp(22))
         }
-        val badge = k.text(T(e.optString("badge")), k.base - 1.5f, if (on) k.orange else k.muted, if (on) k.bold else k.regular)
+        val badge = k.text(T(e.optString("badge")), k.base - 1.5f, if (on) k.accentUi else k.muted, if (on) k.bold else k.regular)
         return k.row(k.grow(k.column(k.text(T(e.optString("name")), k.base + 0.5f, k.text, k.bold), badge)), radio, gap = 10).apply {
             background = if (on) k.round(k.panel2, 18, k.accentUi, 2) else k.round(k.panel, 18, k.line)
             setPadding(k.dp(14), k.dp(12), k.dp(14), k.dp(12))
@@ -849,7 +849,7 @@ class TranslatorPanel(h: Host) : Panel(h) {
             val note = o.second.substringAfter(" — ", "")
             val c = k.column(
                 k.text(name, k.base, k.text, k.heavy).apply { gravity = android.view.Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR },
-                k.text(note, k.base - 2f, if (on) k.orange else k.muted, if (on) k.bold else k.regular).apply { gravity = android.view.Gravity.CENTER; setPadding(0, k.dp(4), 0, 0) },
+                k.text(note, k.base - 2f, if (on) k.accentUi else k.muted, if (on) k.bold else k.regular).apply { gravity = android.view.Gravity.CENTER; setPadding(0, k.dp(4), 0, 0) },
             ).apply {
                 gravity = android.view.Gravity.CENTER
                 background = if (on) k.round(k.panel2, 18, k.accentUi, 2) else k.round(k.panel, 18, k.line)
@@ -868,7 +868,7 @@ class TranslatorPanel(h: Host) : Panel(h) {
         for (o in options) {
             val on = o.first == value
             r.addView(k.text(o.second, k.base, if (on) Color.WHITE else k.text, k.bold).apply {
-                background = if (on) k.sunset(999) else k.round(k.panel, 999, k.line)
+                background = if (on) k.brand(8) else k.round(k.panel2, 9, k.line)
                 setPadding(k.dp(18), k.dp(12), k.dp(18), k.dp(12))
                 isClickable = true
                 setOnClickListener { if (!on) picked(o.first) }

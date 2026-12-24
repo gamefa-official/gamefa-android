@@ -109,7 +109,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(k.panel)
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(0, k.dp(4), 0, k.dp(4))
+            setPadding(k.dp(4), k.dp(5), k.dp(4), k.dp(5))
         }
         // owner 2026-11-22: «منو» first from the right, then «سایت» (was «خانه»: the last page seen there), and
         // «درباره» with «راهنما» in one tab («درباره» on top)
@@ -150,7 +150,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                 textSize = 10f
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-                background = GradientDrawable().apply { setColor(RED); cornerRadius = k.dp(9).toFloat() }
+                background = GradientDrawable().apply { setColor(RED); cornerRadius = k.dp(9).toFloat(); setStroke(k.dp(1), Color.WHITE) }
                 setPadding(k.dp(5), 0, k.dp(5), 0)
                 visibility = View.GONE
             }
@@ -166,7 +166,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             tag = Pair(ic, tx)
         }
         items[id] = item
-        nav.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+        nav.addView(item, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = k.dp(2); marginEnd = k.dp(2) })
     }
 
     fun show(id: String) {
@@ -218,9 +218,10 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             @Suppress("UNCHECKED_CAST")
             val pair = item.tag as Pair<ImageView, TextView>
             val (ic, tx) = pair
-            val color = if (key == id || (key == "profile" && (id == "messages" || id == "groups"))) RED else k.muted
+            val color = if (key == id || (key == "profile" && (id == "messages" || id == "groups"))) Color.WHITE else k.muted
             ic.setImageDrawable(k.tinted(iconOf(key), color, 24))
             tx.setTextColor(color)
+            item.background = if (color == Color.WHITE) k.brand(12) else null
         }
         translator.visibility = if (id == "translator") View.VISIBLE else View.GONE
         web?.parent?.let { (it as View).visibility = if (id == "home") View.VISIBLE else View.GONE }
@@ -255,7 +256,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                         if (id == "sub") SubShop.load(act)
                     }
                     g.refresh()
-                    val sv = ScrollView(act).apply {
+                    val sv = k.seenBar(ScrollView(act)).apply {
                         setBackgroundColor(k.bg)
                         addView(g.view, FrameLayout.LayoutParams(-1, -2))
                     }
@@ -431,7 +432,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
     private fun profile() {
         menuOpen = true
         web?.parent?.let { (it as View).visibility = View.GONE }
-        val m = profileMenu ?: ScrollView(act).apply { setBackgroundColor(k.bg) }.also {
+        val m = profileMenu ?: k.seenBar(ScrollView(act)).apply { setBackgroundColor(k.bg) }.also {
             profileMenu = it
             panes.addView(it, FrameLayout.LayoutParams(-1, -1))
         }
@@ -458,7 +459,15 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             )),
             gap = 12,
         ).apply { setPadding(k.dp(4), k.dp(6), k.dp(4), k.dp(14)) })
-        val card = k.card(4).apply { background = k.round(k.panel, 14, k.line, 1) }
+        // 0.6.52 (owner 2026-12-24: "two themes, black and light"; until now no place in the app to choose)
+        list.addView(k.card(12, k.row(
+            k.icon(if (k.dark) R.drawable.ic_moon else R.drawable.ic_sun, k.accentUi, 22),
+            k.grow(k.text("ظاهر برنامه", k.base, k.text, k.bold)),
+            k.segmented(listOf("dark" to "مشکی", "light" to "روشن"), if (k.dark) "dark" else "light") { (act as? MainActivity)?.useTheme(it == "dark") }
+                .apply { layoutParams = LinearLayout.LayoutParams(k.dp(168), -2) },
+            gap = 12,
+        )), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = k.dp(12) })
+        val card = k.card(4)
         fun item(icon: Int, label: String, last: Boolean = false, count: TextView? = null, click: () -> Unit) {
             card.addView(k.row(
                 *listOfNotNull(
@@ -831,7 +840,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             k.muted("لازم نیست از سایت دانلود کنید؛ به‌روزرسانی همین‌جا از داخل برنامه انجام می‌شود و ورود و تنظیمات شما می‌ماند.", small = true).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(14), 0, 0) },
         ).apply { setPadding(k.dp(24), k.dp(24), k.dp(24), k.dp(24)) }
         val d = android.app.Dialog(act, android.R.style.Theme_Material_NoActionBar_Fullscreen)
-        d.setContentView(android.widget.ScrollView(act).apply {
+        d.setContentView(k.seenBar(android.widget.ScrollView(act)).apply {
             setBackgroundColor(k.bg)
             isFillViewport = true
             addView(LinearLayout(act).apply {
@@ -1132,7 +1141,7 @@ class Messages(private val act: Activity, private val k: Kit, private val logged
         threadId = 0
         page = 1
         val (col, body) = screen("پیام‌ها", null, "+ پیام جدید" to { friends() })
-        col.addView(ScrollView(act).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(k.seenBar(ScrollView(act)).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
         // (0.4.95, owner 2026-11-28: the site's blocking in the app too): the members I blocked
         col.addView(k.text("کاربران مسدود‌شده ›", k.base - 1.5f, k.muted).apply {
             gravity = Gravity.START
@@ -1147,7 +1156,7 @@ class Messages(private val act: Activity, private val k: Kit, private val logged
     private fun blocked() {
         threadId = -1
         val (col, body) = screen("کاربران مسدود‌شده", { list() })
-        col.addView(ScrollView(act).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(k.seenBar(ScrollView(act)).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
         note(body, "در حال دریافت…")
         Api.post(act, "blocked", JSONObject()) { code, j ->
             if (code == 401) return@post loggedOut()
@@ -1223,7 +1232,7 @@ class Messages(private val act: Activity, private val k: Kit, private val logged
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
         col.addView(search, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), dp(10), dp(12), 0) })
-        col.addView(ScrollView(act).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(k.seenBar(ScrollView(act)).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
         note(body, "در حال دریافت…")
         Api.post(act, "friends", JSONObject()) { code, j ->
             if (code == 401) return@post loggedOut()
@@ -1260,7 +1269,7 @@ class Messages(private val act: Activity, private val k: Kit, private val logged
     /** The first message to a friend; then the new conversation opens. */
     private fun compose(to: Int, name: String) {
         val (col, body) = screen("پیام به $name", { friends() })
-        col.addView(ScrollView(act).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(k.seenBar(ScrollView(act)).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
         val input = EditText(act).apply {
             hint = "پیام…"
             setTextColor(k.text)
@@ -1329,7 +1338,7 @@ class Messages(private val act: Activity, private val k: Kit, private val logged
         threadId = id
         lastTitle = title
         val (col, body) = screen(title.ifEmpty { "گفتگو" }, { list() })
-        val scroll = ScrollView(act).apply { addView(body) }
+        val scroll = k.seenBar(ScrollView(act)).apply { addView(body) }
         col.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val input = EditText(act).apply {
             hint = "پیام…"

@@ -143,7 +143,7 @@ class Groups(private val act: Activity, private val k: Kit, private val loggedOu
             }
         }
         col.addView(search, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), dp(10), dp(12), 0) })
-        col.addView(ScrollView(act).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(k.seenBar(ScrollView(act)).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
         note(body, "در حال دریافت…")
         load(body, 1)
     }
@@ -204,7 +204,7 @@ class Groups(private val act: Activity, private val k: Kit, private val loggedOu
     fun group(id: Int) {
         groupId = id
         val (col, body) = screen("گروه", { list(tab) })
-        col.addView(ScrollView(act).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(k.seenBar(ScrollView(act)).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
         note(body, "در حال دریافت…")
         posts(col, body, id, 1)
     }

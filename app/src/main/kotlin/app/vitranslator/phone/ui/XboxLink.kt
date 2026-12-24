@@ -25,15 +25,25 @@ import app.vitranslator.phone.xbox.XboxConsole
 class XboxLink(private val h: Host, private val redraw: () -> Unit) {
     private val k get() = h.k
 
-    // the sign-in in progress: its code (null when none), and whether it was given up
-    @Volatile
-    private var code: XboxAuth.DeviceCode? = null
-    private var codeError: String? = null
-    /** 0.6.5: the code being asked for (up to 20 s): said, or the button looks dead */
-    private var asking = false
+    /**
+     * The sign-in in progress. F220 (#1545): it belongs to the app, not to this page: going to another
+     * tab, or the page made again (the theme, dark mode), used to end the wait without a word, and the
+     * code typed at Microsoft was then never taken. Only "Cancel" or a newer code ends it now.
+     */
+    companion object {
+        @Volatile
+        private var code: XboxAuth.DeviceCode? = null
+        private var codeError: String? = null
+        /** 0.6.5: the code being asked for (up to 20 s): said, or the button looks dead */
+        private var asking = false
 
-    @Volatile
-    private var cancelled = false
+        @Volatile
+        private var cancelled = false
+
+        /** the page on screen now: told when the sign-in moves on */
+        private var shown: XboxLink? = null
+        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    }
 
     // the consoles on the account (null until asked), and what went wrong asking
     private var consoles: List<XboxConsole>? = null
@@ -44,6 +54,7 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
     private fun lp(top: Int) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(top) }
 
     fun build(into: LinearLayout) {
+        shown = this
         val prefs = Prefs(h.act)
         // which client: the app's own (the default) or Microsoft's web player (the old way)
         into.addView(k.label(T("Xbox player")).apply { setPadding(0, k.dp(14), 0, k.dp(2)) })
@@ -198,29 +209,35 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
         codeError = null
         cancelled = false
         redraw()
-        h.io {
+        XboxAuth.note("code asked")
+        val app = h.act.applicationContext
+        kotlin.concurrent.thread(name = "xbox-sign-in", isDaemon = true) {
             try {
                 val dc = XboxAuth.requestCode()
-                h.ui {
+                // (set here, not on the screen's turn: the wait below looks at it at once)
+                code = dc
+                XboxAuth.note("code given")
+                main.post {
                     asking = false
-                    code = dc
-                    redraw()
+                    shown?.redraw?.invoke()
                 }
-                // (a newer code, or leaving Setup, ends this wait)
-                val r = XboxAuth.waitForSignIn(h.act, dc) { cancelled || code !== dc }
-                h.ui {
+                // (a newer code, or "Cancel", ends this wait)
+                val r = XboxAuth.waitForSignIn(app, dc) { cancelled || code !== dc }
+                XboxAuth.note(if (r is XboxAuth.SignIn.Failed) "failed: ${r.reason}" else r.toString().substringAfterLast('.').substringAfterLast('$').substringBefore('@'))
+                main.post {
                     if (code === dc) {
                         code = null
                         if (r is XboxAuth.SignIn.Failed) codeError = signInError(r.reason)
-                        redraw()
-                        if (r == XboxAuth.SignIn.Done) listConsoles()
+                        shown?.redraw?.invoke()
+                        if (r == XboxAuth.SignIn.Done) shown?.listConsoles()
                     }
                 }
             } catch (e: Exception) {
-                h.ui {
+                XboxAuth.note("no code: ${e.javaClass.simpleName} ${(e as? XboxException.Failed)?.reason ?: e.message ?: ""}")
+                main.post {
                     asking = false
                     codeError = why(e)
-                    redraw()
+                    shown?.redraw?.invoke()
                 }
             }
         }
@@ -293,6 +310,7 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
             h.ui {
                 listing = false
                 result.onSuccess { list ->
+                    XboxAuth.note("consoles: ${list.size}")
                     consoles = list
                     // (just one: it's the one)
                     if (list.size == 1 && XboxConsole.saved(h.act) == null) {
@@ -300,6 +318,7 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
                         choosing = false
                     }
                 }.onFailure { e ->
+                    XboxAuth.note("no consoles: ${e.javaClass.simpleName} ${(e as? XboxException.Failed)?.reason ?: e.message ?: ""}")
                     listError = when (e) {
                         is XboxException.SignedOut -> {
                             // (Microsoft no longer takes the saved sign-in: it's forgotten)
@@ -336,8 +355,8 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
         into.addView(k.callout(T("While translating, the app copies the player's picture to read it. If the copies come out black on your phone, the player offers to capture the screen instead (Android asks you to allow it).")).apply { layoutParams = lp(12) })
     }
 
+    /** the page is left: the sign-in goes on (F220), and is shown when the page is opened again */
     fun close() {
-        cancelled = true
-        code = null
+        if (shown === this) shown = null
     }
 }
