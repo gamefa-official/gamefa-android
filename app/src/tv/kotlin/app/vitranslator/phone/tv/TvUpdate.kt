@@ -23,6 +23,7 @@ internal object TvUpdate {
     enum class State { NONE, LOOKING, LATEST, NO_ANSWER, FOUND, LOADING, READY, BROKEN }
 
     private const val FILE = "/dl/tvsolo.json"
+    private const val BETA_FILE = "/dl/tvsolo-beta.json"
     private const val EVERY_MS = 12 * 60 * 60 * 1000L
 
     @Volatile
@@ -47,6 +48,41 @@ internal object TvUpdate {
         return New(v, urls, sha, o.optLong("size"))
     }
 
+    /** «نسخهٔ آزمایشی (بتا)»: the player's own switch, off from the start, as on the phone (owner 2026-12-25) */
+    fun beta(ctx: Context) = !BuildConfig.TEST_APP && ctx.getSharedPreferences("gamefa", 0).getBoolean("beta_updates", false)
+
+    fun setBeta(ctx: Context, on: Boolean) {
+        ctx.getSharedPreferences("gamefa", 0).edit().putBoolean("beta_updates", on).apply()
+        // (what was found under the other choice is not offered any more)
+        if (state != State.LOADING) {
+            found = null
+            state = State.NONE
+        }
+    }
+
+    /** everyone's version, or the beta when there is one and it is newer: which JSON to go by */
+    fun pick(all: String, beta: String?): String {
+        val b = try { beta?.let { JSONObject(it) } } catch (e: org.json.JSONException) { null } ?: return all
+        return if (b.optString("url").isNotEmpty() && Updater.newer(b.optString("version"), JSONObject(all).optString("version"))) beta!! else all
+    }
+
+    /** [has] is newer than all that is offered now: a beta taken back */
+    fun gone(has: String, offered: String) = Updater.newer(has, JSONObject(offered).optString("version").ifEmpty { has })
+
+    private fun get(file: String): String {
+        val c = URL(Gtr.url + file + "?t=" + System.currentTimeMillis() / 1000).openConnection() as HttpURLConnection
+        c.connectTimeout = 8000
+        c.readTimeout = 10000
+        if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
+        return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+
+    private fun offered(ctx: Context): String {
+        val all = get(FILE)
+        ctx.getSharedPreferences("gamefa", 0).edit().putString("public_v", JSONObject(all).optString("version")).apply()
+        return if (beta(ctx)) pick(all, try { get(BETA_FILE) } catch (e: IOException) { null }) else all
+    }
+
     /** Asks the server: every 12 hours, or now ([asked]: from the button). [changed] on another thread. */
     fun look(ctx: Context, asked: Boolean = false, changed: () -> Unit) {
         if (BuildConfig.TEST_APP || state == State.LOOKING || state == State.LOADING) return
@@ -56,11 +92,7 @@ internal object TvUpdate {
         if (asked) changed()
         Thread {
             state = try {
-                val c = URL(Gtr.url + FILE + "?t=" + System.currentTimeMillis() / 1000).openConnection() as HttpURLConnection
-                c.connectTimeout = 8000
-                c.readTimeout = 10000
-                if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
-                found = read(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }, BuildConfig.VERSION_NAME)
+                found = read(offered(ctx.applicationContext), BuildConfig.VERSION_NAME)
                 p.edit().putLong("tv_looked", System.currentTimeMillis()).apply()
                 if (found != null) State.FOUND else State.LATEST
             } catch (e: Exception) {
@@ -84,8 +116,16 @@ internal object TvUpdate {
                 val f = File(app.cacheDir, "tv-${n.version}.apk")
                 app.cacheDir.listFiles { x -> x.name.startsWith("tv-") && x.name.endsWith(".apk") && x != f }?.forEach { it.delete() }
                 load(n, f) { if (it != percent) { percent = it; changed() } }
-                Updater.hand(app, f)
-                State.READY
+                // (a beta found bad is taken back at once: asked right before it is installed; no answer: installed)
+                val now = if (beta(app)) try { offered(app) } catch (e: IOException) { null } else null
+                if (now != null && gone(n.version, now)) {
+                    f.delete()
+                    found = read(now, BuildConfig.VERSION_NAME)
+                    if (found != null) State.FOUND else State.LATEST
+                } else {
+                    Updater.hand(app, f)
+                    State.READY
+                }
             } catch (e: Exception) {
                 android.util.Log.w("TvUpdate", "install", e)
                 State.BROKEN

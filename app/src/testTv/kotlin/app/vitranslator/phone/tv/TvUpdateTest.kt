@@ -1,6 +1,8 @@
 package app.vitranslator.phone.tv
 
 import com.sun.net.httpserver.HttpServer
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -86,5 +88,20 @@ class TvUpdateTest {
         val f = file()
         assertThrows(IOException::class.java) { TvUpdate.load(TvUpdate.New("1.0.0", listOf("$at/bad"), sha, apk.size.toLong()), f, 1) { } }
         assertEquals(false, f.exists())
+    }
+
+    @Test
+    fun `a beta is taken only when it is newer than everyone's`() {
+        val all = json("0.6.57")
+        assertEquals(json("0.6.58"), TvUpdate.pick(all, json("0.6.58")))
+        for (b in listOf(json("0.6.57"), json("0.6.56"), "{}", "<html>", null)) assertEquals(all, TvUpdate.pick(all, b))
+    }
+
+    @Test
+    fun `a beta taken back is not installed`() {
+        assertTrue(TvUpdate.gone("0.6.58", json("0.6.57")))
+        assertFalse(TvUpdate.gone("0.6.58", json("0.6.58")))
+        assertFalse(TvUpdate.gone("0.6.57", json("0.6.58")))
+        assertFalse(TvUpdate.gone("0.6.58", "{}"))
     }
 }

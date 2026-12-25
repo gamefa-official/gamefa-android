@@ -82,6 +82,11 @@ add_library(vit-uvc SHARED uvc/uvc-jni.c)
 target_link_libraries(vit-uvc vit-libuvc vit-libusb log)
 target_link_options(vit-uvc PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
 
+# Google's text library on a processor it takes for one with more instructions than it has (F235)
+add_library(gf-ocr SHARED jni/ocr-cpu.c)
+target_link_libraries(gf-ocr dl)
+target_link_options(gf-ocr PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
+
 # A card's MJPEG decoded by Android straight into the GPU's surface (jpeg/: AImageDecoder, looked up at run time)
 add_library(vit-jpeg SHARED jpeg/jpeg-jni.c)
 target_link_libraries(vit-jpeg android log dl)

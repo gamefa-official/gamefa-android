@@ -350,6 +350,14 @@ class TvActivity : Activity(), Host, Live.Watcher {
         col.addView(line("help", R.drawable.ic_help, "راهنما", "") { go(HELP) })
         col.addView(line("support", R.drawable.ic_info, "پشتیبانی", "پیام و جواب‌ها") { go(SUPPORT) })
         if (TvUpdate.found == null && !BuildConfig.TEST_APP) col.addView(updateLine())
+        if (!BuildConfig.TEST_APP) col.addView(line("beta", R.drawable.ic_refresh, "نسخهٔ آزمایشی (بتا)", if (TvUpdate.beta(this)) "روشن" else "خاموش") {
+            k.pick("نسخهٔ آزمایشی (بتا)", listOf("0" to "خاموش", "1" to "روشن: کارهای تازه زودتر از بقیه"), if (TvUpdate.beta(this)) "1" else "0",
+                note = "نسخهٔ آزمایشی شاید هنوز ایراد داشته باشد. اگر چیزی درست نبود، از «پشتیبانی» بنویسید. هر وقت خاموشش کنید، از به‌روزرسانی بعدی نسخهٔ همه را می‌گیرید.") {
+                TvUpdate.setBeta(this, it == "1")
+                draw()
+                TvUpdate.look(this, asked = true) { ui { updated() } }
+            }
+        })
         col.addView(line("out", R.drawable.ic_profile, "خروج از حساب", Gamefa.name(this), k.muted) {
             k.ask("از حساب گیمفا روی این تلویزیون خارج می‌شوید؟", "خروج") {
                 Overlay.hide()

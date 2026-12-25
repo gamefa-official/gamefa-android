@@ -14,6 +14,11 @@ import java.util.concurrent.TimeUnit
 
 /** Google ML Kit's text recognition (Latin script, on the phone), called synchronously by the core. */
 class MlKitRecognizer : Recognizer {
+    init {
+        // (before Google's library first looks at the processor)
+        OcrCpu.start()
+    }
+
     private val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
     override fun recognize(bgra: ByteArray, width: Int, height: Int): List<Word> {
