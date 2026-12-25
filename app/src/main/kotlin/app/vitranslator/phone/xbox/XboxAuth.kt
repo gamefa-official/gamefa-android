@@ -7,6 +7,8 @@ import app.vitranslator.core.XboxPoll
 import app.vitranslator.core.XboxTokenListener
 import app.vitranslator.core.xboxPollCode
 import app.vitranslator.core.xboxRequestCode
+import app.vitranslator.core.xboxSecondWay
+import app.vitranslator.core.xboxWayLog
 
 /**
  * Signing in to Xbox without a password page in the app: Microsoft's device code (the user types a
@@ -20,8 +22,22 @@ object XboxAuth {
 
     data class DeviceCode(val deviceCode: String, val userCode: String, val verificationUri: String, val intervalS: Int, val expiresAt: Long)
 
+    /**
+     * 0.6.56 (#1019, #1188, #1439, #1545, #1581: Microsoft not reached from the phone's network): the core
+     * asks Microsoft directly first; when that fails, through Gamefa's second server, for a member. The
+     * connection stays sealed between the phone and Microsoft: that server can read no code and no token.
+     */
+    private fun secondWay(ctx: Context) {
+        val g = app.vitranslator.phone.ui.Gamefa
+        xboxSecondWay(g.PLATFORM + "/" + app.vitranslator.phone.BuildConfig.VERSION_NAME, g.token(ctx))
+    }
+
+    /** for the support report: which way is taken, and where the direct one failed */
+    fun way(): String = try { xboxWayLog() } catch (e: Throwable) { e.javaClass.simpleName }
+
     /** A new code for the user to type (blocking). */
-    fun requestCode(): DeviceCode {
+    fun requestCode(ctx: Context): DeviceCode {
+        secondWay(ctx)
         val c = xboxRequestCode()
         return DeviceCode(c.deviceCode, c.userCode, c.verificationUri, c.intervalS.toInt(), System.currentTimeMillis() + c.expiresInS.toLong() * 1000)
     }
@@ -103,6 +119,7 @@ object XboxAuth {
     /** The signed-in account, as the core keeps it while the app runs; [XboxException.SignedOut] if none. */
     @Synchronized
     fun account(ctx: Context): XboxAccount {
+        secondWay(ctx)
         account?.let { return it }
         val refresh = prefs(ctx).getString("refresh", null) ?: throw XboxException.SignedOut()
         val app = ctx.applicationContext

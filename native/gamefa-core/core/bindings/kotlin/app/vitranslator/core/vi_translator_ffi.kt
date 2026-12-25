@@ -853,7 +853,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_vi_translator_ffi_checksum_func_xbox_request_code(
     ): Int
+    external fun uniffi_vi_translator_ffi_checksum_func_xbox_second_way(
+    ): Int
     external fun uniffi_vi_translator_ffi_checksum_func_xbox_stereo(
+    ): Int
+    external fun uniffi_vi_translator_ffi_checksum_func_xbox_way_log(
     ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_devicetranslator_translate(
     ): Int
@@ -1261,7 +1265,11 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_vi_translator_ffi_fn_func_xbox_request_code(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_vi_translator_ffi_fn_func_xbox_second_way(`app`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_vi_translator_ffi_fn_func_xbox_stereo(`sdp`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_vi_translator_ffi_fn_func_xbox_way_log(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_vi_translator_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1481,7 +1489,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_vi_translator_ffi_checksum_func_xbox_request_code() and 0xFFFF) != 51691) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_vi_translator_ffi_checksum_func_xbox_second_way() and 0xFFFF) != 27684) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_vi_translator_ffi_checksum_func_xbox_stereo() and 0xFFFF) != 26705) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vi_translator_ffi_checksum_func_xbox_way_log() and 0xFFFF) != 444) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_vi_translator_ffi_checksum_method_devicetranslator_translate() and 0xFFFF) != 49440) {
@@ -9052,6 +9066,21 @@ public object FfiConverterSequenceTypeXboxConsoleInfo: FfiConverterRustBuffer<Li
     
 
         /**
+         * Gamefa: the app ("android/0.6.56") and the signed-in member's key, for the second way to Microsoft
+         * when this network doesn't reach it (`vi_translator_xbox::way`); an empty key: directly only.
+         */ fun `xboxSecondWay`(`app`: kotlin.String, `key`: kotlin.String)
+        = 
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_vi_translator_ffi_fn_func_xbox_second_way(
+    
+        
+        FfiConverterString.lower(`app`),
+        FfiConverterString.lower(`key`),_status)
+}
+    
+    
+
+        /**
          * The offer as the console takes it: its sound asked for in stereo, as the web player does (set
          * this as the peer's local description, and send it).
          */ fun `xboxStereo`(`sdp`: kotlin.String): kotlin.String {
@@ -9061,6 +9090,19 @@ public object FfiConverterSequenceTypeXboxConsoleInfo: FfiConverterRustBuffer<Li
     
         
         FfiConverterString.lower(`sdp`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Gamefa: which way is taken, and where the direct one failed, for the support report (no code or token).
+         */ fun `xboxWayLog`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_vi_translator_ffi_fn_func_xbox_way_log(
+    
+        _status)
 }
     )
     }

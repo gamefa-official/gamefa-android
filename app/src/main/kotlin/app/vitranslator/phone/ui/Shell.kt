@@ -705,6 +705,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         about = a
         a.draw()
         a.ready = { _ -> installBanner() }
+        a.gone = { banner.visibility = View.GONE }
         a.progress = { p -> bannerText?.text = "نسخهٔ تازه در حال دریافت… $p٪" }
     }
 
@@ -882,14 +883,14 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             return
         }
         // (the test app: its own dl/test/test.json, see About.isNewer)
-        Api.get(app.vitranslator.phone.Gtr.url + About.updateFile()) { j ->
-            if (j == null) return@get
+        About.ask(act) { j ->
+            if (j == null) return@ask
             val v = About.version(j)
             val url = j.optString("url")
             val ok = url.isNotEmpty() && v.isNotEmpty() && About.isNewer(j)
             prefs.edit().putLong("update_checked", System.currentTimeMillis()).putString("update_v", if (url.isEmpty()) "" else v)
                 .putBoolean("update_newer", ok).apply()
-            if (!ok) return@get
+            if (!ok) return@ask
             offerUpdate(v)
         }
     }

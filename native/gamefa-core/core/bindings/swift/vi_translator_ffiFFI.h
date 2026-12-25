@@ -504,6 +504,11 @@ RustBuffer uniffi_vi_translator_ffi_fn_method_engine_recent_lines(uint64_t ptr, 
 int8_t uniffi_vi_translator_ffi_fn_method_engine_remove_tv(uint64_t ptr, RustBuffer id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_METHOD_ENGINE_SAY_ON_TV
+#define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_METHOD_ENGINE_SAY_ON_TV
+uint64_t uniffi_vi_translator_ffi_fn_method_engine_say_on_tv(uint64_t ptr, RustBuffer file, float speed, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_METHOD_ENGINE_SCREEN_JSON
 #define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_METHOD_ENGINE_SCREEN_JSON
 RustBuffer uniffi_vi_translator_ffi_fn_method_engine_screen_json(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -537,6 +542,16 @@ void uniffi_vi_translator_ffi_fn_method_engine_stop_tv_server(uint64_t ptr, Rust
 #ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_METHOD_ENGINE_TAKE_SNAPSHOT
 #define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_METHOD_ENGINE_TAKE_SNAPSHOT
 RustBuffer uniffi_vi_translator_ffi_fn_method_engine_take_snapshot(uint64_t ptr, RustBuffer rgba, uint32_t width, uint32_t height, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_METHOD_ENGINE_TV_VOICE_READY
+#define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_METHOD_ENGINE_TV_VOICE_READY
+int8_t uniffi_vi_translator_ffi_fn_method_engine_tv_voice_ready(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_METHOD_ENGINE_TV_VOICE_TAKEN
+#define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_METHOD_ENGINE_TV_VOICE_TAKEN
+int8_t uniffi_vi_translator_ffi_fn_method_engine_tv_voice_taken(uint64_t ptr, uint64_t n, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_METHOD_ENGINE_UPDATE_CONFIG
@@ -948,9 +963,20 @@ RustBuffer uniffi_vi_translator_ffi_fn_func_xbox_request_code(RustCallStatus *_N
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_FUNC_XBOX_SECOND_WAY
+#define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_FUNC_XBOX_SECOND_WAY
+void uniffi_vi_translator_ffi_fn_func_xbox_second_way(RustBuffer app, RustBuffer key, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_FUNC_XBOX_STEREO
 #define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_FUNC_XBOX_STEREO
 RustBuffer uniffi_vi_translator_ffi_fn_func_xbox_stereo(RustBuffer sdp, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_FUNC_XBOX_WAY_LOG
+#define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_FN_FUNC_XBOX_WAY_LOG
+RustBuffer uniffi_vi_translator_ffi_fn_func_xbox_way_log(RustCallStatus *_Nonnull out_status
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_VI_TRANSLATOR_FFI_RUSTBUFFER_ALLOC
@@ -1411,9 +1437,21 @@ uint16_t uniffi_vi_translator_ffi_checksum_func_xbox_request_code(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_FUNC_XBOX_SECOND_WAY
+#define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_FUNC_XBOX_SECOND_WAY
+uint16_t uniffi_vi_translator_ffi_checksum_func_xbox_second_way(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_FUNC_XBOX_STEREO
 #define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_FUNC_XBOX_STEREO
 uint16_t uniffi_vi_translator_ffi_checksum_func_xbox_stereo(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_FUNC_XBOX_WAY_LOG
+#define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_FUNC_XBOX_WAY_LOG
+uint16_t uniffi_vi_translator_ffi_checksum_func_xbox_way_log(void
     
 );
 #endif
@@ -1579,6 +1617,12 @@ uint16_t uniffi_vi_translator_ffi_checksum_method_engine_remove_tv(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_METHOD_ENGINE_SAY_ON_TV
+#define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_METHOD_ENGINE_SAY_ON_TV
+uint16_t uniffi_vi_translator_ffi_checksum_method_engine_say_on_tv(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_METHOD_ENGINE_SCREEN_JSON
 #define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_METHOD_ENGINE_SCREEN_JSON
 uint16_t uniffi_vi_translator_ffi_checksum_method_engine_screen_json(void
@@ -1618,6 +1662,18 @@ uint16_t uniffi_vi_translator_ffi_checksum_method_engine_stop_tv_server(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_METHOD_ENGINE_TAKE_SNAPSHOT
 #define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_METHOD_ENGINE_TAKE_SNAPSHOT
 uint16_t uniffi_vi_translator_ffi_checksum_method_engine_take_snapshot(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_METHOD_ENGINE_TV_VOICE_READY
+#define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_METHOD_ENGINE_TV_VOICE_READY
+uint16_t uniffi_vi_translator_ffi_checksum_method_engine_tv_voice_ready(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_METHOD_ENGINE_TV_VOICE_TAKEN
+#define UNIFFI_FFIDEF_UNIFFI_VI_TRANSLATOR_FFI_CHECKSUM_METHOD_ENGINE_TV_VOICE_TAKEN
+uint16_t uniffi_vi_translator_ffi_checksum_method_engine_tv_voice_taken(void
     
 );
 #endif

@@ -108,11 +108,14 @@ class About(private val act: Activity, private val k: Kit) {
         setOnClickListener { downloadAgain() }
     }
     private val autoRow = k.column()
+    private val betaRow = k.column()
 
     /** owner 2026-11-22: a new version downloads by itself (on by default); the player only presses «نصب» */
     var ready: ((String) -> Unit)? = null
     /** owner 2026-11-22: the banner shows the download's percentage (it no longer sends you to «راهنما») */
     var progress: ((Int) -> Unit)? = null
+    /** a beta taken back (or switched off) before it was installed: the banner's «نصب» goes */
+    var gone: (() -> Unit)? = null
     // (0.4.94, owner 2026-11-28: "the update goes to half and starts again, and it is very slow"; nginx: three requests
     // for the APK from one phone in the same second): the download's state is the app's, not this screen's - a screen
     // made again (another app, back) started a second and third download of the same .part, slower and, at the end,
@@ -190,6 +193,10 @@ class About(private val act: Activity, private val k: Kit) {
         body.addView(again, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
         body.addView(autoRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) })
         drawAuto()
+        if (!TEST) {
+            body.addView(betaRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
+            drawBeta()
+        }
         body.addView(k.muted("نصب را خود اندروید انجام می‌دهد؛ اگر اولین بار اجازهٔ «نصب برنامه‌های ناشناس» را برای برنامهٔ فایل‌ها یا دانلودها خواست، اجازه دهید. اطلاعات و ورود شما بعد از به‌روزرسانی می‌ماند.", small = true).apply {
             gravity = Gravity.CENTER
             setPadding(0, k.dp(10), 0, 0)
@@ -517,6 +524,53 @@ class About(private val act: Activity, private val k: Kit) {
         })
     }
 
+    /**
+     * owner 2026-12-25 ("can the player switch beta updates on; a beta first, and if the players are happy with it, for
+     * everyone"): off from the start. The same app and login; the file tested is the very one that goes to everyone.
+     */
+    private fun drawBeta() {
+        betaRow.removeAllViews()
+        val on = betaOn(act)
+        betaRow.addView(k.column(
+            k.row(k.grow(k.text("نسخهٔ آزمایشی (بتا)", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
+            k.muted("کارهای تازه را زودتر از بقیه می‌گیرید و امتحان می‌کنید؛ ممکن است هنوز ایراد داشته باشند. اگر چیزی درست کار نکرد، از «پیام به پشتیبانی» بگویید. هر وقت خاموشش کنید، همین نسخه می‌ماند تا نسخهٔ بعدی برای همه بیاید.", small = true),
+        ).apply {
+            background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
+            setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
+            setOnClickListener {
+                act.getSharedPreferences("gamefa", 0).edit().putBoolean("beta_updates", !on).remove("update_checked").apply()
+                drawBeta()
+                ask(act) { j ->
+                    dropWithdrawn(j)
+                    if (!downloading && readyName.isEmpty()) check(auto = autoOn(act))
+                }
+            }
+        })
+    }
+
+    /** What is downloading, or waiting for «نصب», is no longer offered (a beta taken back, or betas switched off): it goes. */
+    private fun dropWithdrawn(j: org.json.JSONObject?): Boolean {
+        val has = if (downloading) Dl.version else readyVersion()
+        if (TEST || j == null || !withdrawn(has, version(j))) return false
+        if (downloading) {
+            dlRun++
+            kick()
+            downloading = false
+        }
+        readyName = ""
+        dlArgs = null
+        act.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.listFiles()?.forEach { if (it.name.startsWith(FILE)) it.delete() }
+        act.getSharedPreferences("gamefa", 0).edit().remove("update_checked").putBoolean("update_newer", false).apply()
+        bar.visibility = View.GONE
+        checkBtn.visibility = View.GONE
+        again.visibility = View.GONE
+        action.visibility = View.VISIBLE
+        action.text = "دوباره بررسی کن"
+        action.setOnClickListener { check() }
+        gone?.invoke()
+        return true
+    }
+
     /** Shell, at start: with the switch on, a newer version is fetched quietly. */
     fun autoUpdate() {
         if (autoOn(act)) check(auto = true)
@@ -570,9 +624,9 @@ class About(private val act: Activity, private val k: Kit) {
         // while one downloads, only a newer version than it stops it, and the new one starts
         if (downloading) {
             watch()
-            Api.get(app.vitranslator.phone.Gtr.url + updateFile()) { j ->
-                val v = j?.let { version(it) } ?: return@get
-                if (!downloading || v == Dl.version || !isNewer(j)) return@get
+            ask(act) { j ->
+                val v = j?.let { version(it) } ?: return@ask
+                if (!downloading || v == Dl.version || !isNewer(j)) return@ask
                 val urls = listOf(j.optString("url"), j.optString("mirror"), app.vitranslator.phone.Gtr.swap(j.optString("mirror"))).filter { it.isNotEmpty() }.distinct()
                 if (urls.isNotEmpty()) newer(urls, v, j.optString("sha256"), j.optLong("size"))
             }
@@ -584,7 +638,7 @@ class About(private val act: Activity, private val k: Kit) {
         action.visibility = View.GONE
         // (owner 2026-11-27: the test app updates itself too, from its own dl/test/test.json: never Gamefa's app.json,
         // so neither app ever installs the other; a test build is newer by its build number)
-        Api.get(app.vitranslator.phone.Gtr.url + updateFile()) { j ->
+        ask(act) { j ->
             val v = j?.let { version(it) } ?: ""
             // (0.4.79: and the mirror under the backup address while app.gamefa.com does not answer)
             val urls = listOf(j?.optString("url") ?: "", j?.optString("mirror") ?: "", app.vitranslator.phone.Gtr.swap(j?.optString("mirror") ?: ""))
@@ -847,7 +901,7 @@ class About(private val act: Activity, private val k: Kit) {
         status.text = "نسخهٔ تازه دریافت شد. «نصب» را بزنید و در صفحهٔ اندروید «به‌روزرسانی» یا «نصب» را تأیید کنید. اگر نصب خطا داد، «دانلود دوباره» را بزنید."
         action.visibility = View.VISIBLE
         action.text = "نصب"
-        action.setOnClickListener { install(name) }
+        action.setOnClickListener { installReady() }
         again.visibility = View.VISIBLE
         ready?.invoke(name)
     }
@@ -857,7 +911,13 @@ class About(private val act: Activity, private val k: Kit) {
 
     /** The downloaded version, to the installer (the banner's «نصب»). */
     fun installReady() {
-        if (readyName.isNotEmpty()) install(readyName)
+        if (readyName.isEmpty()) return
+        if (!betaOn(act)) return install(readyName)
+        // (a beta found bad is taken back at once: asked right before it is installed; no answer: installed)
+        ask(act) { j ->
+            if (dropWithdrawn(j)) status.text = "این نسخهٔ آزمایشی پس گرفته شد؛ نسخهٔ بعدی خودش می‌آید."
+            else if (readyName.isNotEmpty()) install(readyName)
+        }
     }
 
     /**
@@ -926,6 +986,31 @@ class About(private val act: Activity, private val k: Kit) {
             if (v.isEmpty() || !(Dl.downloading || Dl.ready.isNotEmpty())) return false
             return file == "$FILE$v.apk" || file == "$FILE$v.apk.part"
         }
+
+        /** «نسخهٔ آزمایشی (بتا)»: the player's own switch, off from the start; the test app has its own updates */
+        fun betaOn(ctx: android.content.Context) = !TEST && ctx.getSharedPreferences("gamefa", 0).getBoolean("beta_updates", false)
+
+        /** is the beta file's version the one to offer? only when newer than everyone's (a finished beta is the same version) */
+        fun takeBeta(all: String, beta: String) = beta.isNotEmpty() && Shell.newer(beta, all)
+
+        /** [has], downloaded or downloading, is newer than all that is offered now: it was taken back */
+        fun withdrawn(has: String, offered: String) = has.isNotEmpty() && offered.isNotEmpty() && Shell.newer(has, offered)
+
+        /** The version offered to this phone: everyone's, or with the switch on the beta when that is newer; null: no answer. */
+        fun ask(ctx: android.content.Context, done: (org.json.JSONObject?) -> Unit) {
+            val url = app.vitranslator.phone.Gtr.url
+            Api.get(url + updateFile()) { all ->
+                if (all != null && !TEST) ctx.getSharedPreferences("gamefa", 0).edit().putString("public_v", version(all)).apply()
+                if (all == null || !betaOn(ctx)) return@get done(all)
+                Api.get("$url/dl/app-beta.json") { b ->
+                    done(if (b != null && b.optString("url").isNotEmpty() && takeBeta(version(all), version(b))) b else all)
+                }
+            }
+        }
+
+        /** for the support report: "beta updates on, everyone has 0.6.56" */
+        fun betaLine(ctx: android.content.Context) =
+            (if (betaOn(ctx)) "on" else "off") + ", everyone's version " + (ctx.getSharedPreferences("gamefa", 0).getString("public_v", "") ?: "").ifEmpty { "not asked yet" }
 
         fun autoOn(ctx: android.content.Context) = ctx.getSharedPreferences("gamefa", 0).getBoolean("auto_update", true)
     }

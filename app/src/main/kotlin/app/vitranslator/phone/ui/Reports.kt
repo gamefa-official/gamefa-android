@@ -235,6 +235,8 @@ object Reports {
             s.append("Console: ").append(app.vitranslator.phone.Prefs(ctx).console).append(if (app.vitranslator.phone.Prefs(ctx).xboxWebPlayer) " (xbox web)" else " (xbox own)").append('\n')
             // 0.6.52 (#1545): how far the Microsoft sign-in came
             s.append("Xbox sign-in: ").append(if (app.vitranslator.phone.xbox.XboxAuth.signedIn(ctx)) "yes" else "no").append(", ").append(app.vitranslator.phone.xbox.XboxAuth.log.ifEmpty { "not tried since the start" }).append('\n')
+            s.append("Beta updates: ").append(About.betaLine(ctx)).append('\n')
+            s.append("Xbox way: ").append(app.vitranslator.phone.xbox.XboxAuth.way()).append('\n')
             s.append("Xbox stream: ").append(app.vitranslator.phone.xbox.XboxStream.log.ifEmpty { "not tried since the start" }).append('\n')
             s.append("Phone network: ").append(app.vitranslator.phone.run.NetLog.text()).append('\n')
             s.append("TLS: ").append(app.vitranslator.phone.Tls.state).append('\n')

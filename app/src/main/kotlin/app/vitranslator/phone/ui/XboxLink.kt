@@ -213,7 +213,7 @@ class XboxLink(private val h: Host, private val redraw: () -> Unit) {
         val app = h.act.applicationContext
         kotlin.concurrent.thread(name = "xbox-sign-in", isDaemon = true) {
             try {
-                val dc = XboxAuth.requestCode()
+                val dc = XboxAuth.requestCode(app)
                 // (set here, not on the screen's turn: the wait below looks at it at once)
                 code = dc
                 XboxAuth.note("code given")

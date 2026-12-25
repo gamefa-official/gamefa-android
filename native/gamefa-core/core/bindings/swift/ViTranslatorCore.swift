@@ -567,6 +567,22 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterFloat: FfiConverterPrimitive {
+    typealias FfiType = Float
+    typealias SwiftType = Float
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Float {
+        return try lift(readFloat(&buf))
+    }
+
+    public static func write(_ value: Float, into buf: inout [UInt8]) {
+        writeFloat(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterDouble: FfiConverterPrimitive {
     typealias FfiType = Double
     typealias SwiftType = Double
@@ -1039,6 +1055,11 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func removeTv(id: String)  -> Bool
     
     /**
+     * Say this voice (a sound file of this device) on the TV: its number, 0 when no TV waits for one.
+     */
+    func sayOnTv(file: String, speed: Float)  -> UInt64
+    
+    /**
      * The game page on show now, for a view opened after it appeared: {"layout", "reason"}.
      */
     func screenJson()  -> String
@@ -1076,6 +1097,16 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * "blocks" [{"rect", "en", "segs", "lines", "align", "fg", "bg", …}], "service", "lang", "rtl", "ms"}.
      */
     func takeSnapshot(rgba: Data, width: UInt32, height: UInt32) throws  -> String
+    
+    /**
+     * Is a connected TV waiting to say the dub from its own speakers (a TV app that can)?
+     */
+    func tvVoiceReady()  -> Bool
+    
+    /**
+     * Did a TV take that voice? If not, it is called off, for this device to say.
+     */
+    func tvVoiceTaken(n: UInt64)  -> Bool
     
     /**
      * Change some settings: `patch` is a JSON object of the settings to change (as in
@@ -1506,6 +1537,20 @@ open func removeTv(id: String) -> Bool  {
 }
     
     /**
+     * Say this voice (a sound file of this device) on the TV: its number, 0 when no TV waits for one.
+     */
+open func sayOnTv(file: String, speed: Float) -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_vi_translator_ffi_fn_method_engine_say_on_tv(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(file),
+        FfiConverterFloat.lower(speed),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * The game page on show now, for a view opened after it appeared: {"layout", "reason"}.
      */
 open func screenJson() -> String  {
@@ -1593,6 +1638,31 @@ open func takeSnapshot(rgba: Data, width: UInt32, height: UInt32)throws  -> Stri
         FfiConverterData.lower(rgba),
         FfiConverterUInt32.lower(width),
         FfiConverterUInt32.lower(height),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Is a connected TV waiting to say the dub from its own speakers (a TV app that can)?
+     */
+open func tvVoiceReady() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_vi_translator_ffi_fn_method_engine_tv_voice_ready(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Did a TV take that voice? If not, it is called off, for this device to say.
+     */
+open func tvVoiceTaken(n: UInt64) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_vi_translator_ffi_fn_method_engine_tv_voice_taken(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(n),uniffiCallStatus
     )
 })
 }
@@ -6439,6 +6509,18 @@ public func xboxRequestCode()throws  -> XboxDeviceCode  {
 })
 }
 /**
+ * Gamefa: the app ("android/0.6.56") and the signed-in member's key, for the second way to Microsoft
+ * when this network doesn't reach it (`vi_translator_xbox::way`); an empty key: directly only.
+ */
+public func xboxSecondWay(app: String, key: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_vi_translator_ffi_fn_func_xbox_second_way(
+        FfiConverterString.lower(app),
+        FfiConverterString.lower(key),uniffiCallStatus
+    )
+}
+}
+/**
  * The offer as the console takes it: its sound asked for in stereo, as the web player does (set
  * this as the peer's local description, and send it).
  */
@@ -6447,6 +6529,16 @@ public func xboxStereo(sdp: String) -> String  {
         uniffiCallStatus in
     uniffi_vi_translator_ffi_fn_func_xbox_stereo(
         FfiConverterString.lower(sdp),uniffiCallStatus
+    )
+})
+}
+/**
+ * Gamefa: which way is taken, and where the direct one failed, for the support report (no code or token).
+ */
+public func xboxWayLog() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_vi_translator_ffi_fn_func_xbox_way_log(uniffiCallStatus
     )
 })
 }
@@ -6565,7 +6657,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vi_translator_ffi_checksum_func_xbox_request_code() != 51691) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vi_translator_ffi_checksum_func_xbox_second_way() != 27684) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vi_translator_ffi_checksum_func_xbox_stereo() != 26705) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vi_translator_ffi_checksum_func_xbox_way_log() != 444) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vi_translator_ffi_checksum_method_devicetranslator_translate() != 49440) {
@@ -6649,6 +6747,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vi_translator_ffi_checksum_method_engine_remove_tv() != 14340) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vi_translator_ffi_checksum_method_engine_say_on_tv() != 50104) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vi_translator_ffi_checksum_method_engine_screen_json() != 59828) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6668,6 +6769,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vi_translator_ffi_checksum_method_engine_take_snapshot() != 51815) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vi_translator_ffi_checksum_method_engine_tv_voice_ready() != 6839) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vi_translator_ffi_checksum_method_engine_tv_voice_taken() != 31976) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vi_translator_ffi_checksum_method_engine_update_config() != 49896) {
