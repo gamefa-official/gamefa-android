@@ -97,7 +97,11 @@ object Sub {
         val s = of(code, j, now()) ?: return
         gone = null
         keep(ctx, s)
-        if (s.active(now())) Offline.opened(ctx)
+        if (s.active(now())) {
+            Offline.opened(ctx)
+            // (F251: the phone's own light translator for everyone; asked away from the main thread)
+            Thread { PhoneTr.prepare(ctx.applicationContext) }.start()
+        }
     }
 
     fun url(key: String) = Gtr.url + "/sub?tg=1&t=" + (if (BuildConfig.TEST_APP) 1 else 0) + (if (key.isEmpty()) "" else "&key=$key")

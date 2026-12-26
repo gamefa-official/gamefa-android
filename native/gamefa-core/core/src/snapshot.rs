@@ -52,13 +52,13 @@ static SNAP_TR: std::sync::Mutex<Option<Translator>> = std::sync::Mutex::new(Non
 /// snapshot service (the reviewed translations of the memory first), `private` covered.
 pub fn now(frame: &FrameData, private: &[[f64; 4]], c: &Config, memory: &std::sync::Mutex<crate::memory::Memory>, paths: &crate::Paths, ocr: &dyn Fn() -> Result<Ocr>, id: String) -> Result<Snapshot> {
     let Some(_busy) = Busy::take() else { bail!("a snapshot is already being translated") };
-    let mut slot = SNAP_TR.lock().unwrap();
+    let mut slot = SNAP_TR.lock().unwrap_or_else(|e| e.into_inner());
     let tr = slot.get_or_insert_with(|| Translator::new(paths.model_dir()));
     let lang = c.target_lang.clone();
     // (the reviewed translations only: the memory's own lines come from whatever service was in use, and
     // the snapshot has its own; looked at line by line, not held while a translator is asked)
     let lookup = |en: &str| -> Option<Segments> {
-        let m = memory.lock().unwrap();
+        let m = memory.lock().unwrap_or_else(|e| e.into_inner());
         m.get(en, &[], &[]).filter(|(_, src)| src == "reviewed").map(|(segs, _)| crate::translate::polite(&lang, segs))
     };
     make(frame, private, Tools { cfg: c, tr, memory: &lookup, ocr }, id)
@@ -212,7 +212,7 @@ pub fn make(frame: &FrameData, private: &[[f64; 4]], tools: Tools, id: String) -
 
     // translated (Gamefa PC 0.1.25: Gamefa online, or the pack on this PC only)
     if service == "gamefa" {
-        let small = jpeg_b64(&frame, 1568, 85)?;
+        let small = gamefa_jpeg(&frame)?;
         let list: Vec<(usize, String)> = blocks.iter().enumerate().map(|(i, b)| (i + 1, b.en.clone())).collect();
         if !list.is_empty() {
             let got = gamefa_snap(&cfg.libre_key, &small, &list)?;
@@ -242,6 +242,17 @@ pub fn make(frame: &FrameData, private: &[[f64; 4]], tools: Tools, id: String) -
                     b.segs = vec![(t.clone(), None)];
                 }
             }
+        }
+    } else if cfg!(target_os = "android") && cfg.snap_service.is_empty() {
+        // F247: the whole picture asked at once as on Windows; text by text (as before) only when that did not answer
+        let list: Vec<(usize, String)> = blocks.iter().enumerate().map(|(i, b)| (i + 1, b.en.clone())).collect();
+        let mut c = cfg.clone();
+        c.engine = service.clone();
+        let small = gamefa_jpeg(&frame)?;
+        let tr = &mut *tools.tr;
+        let got = phone_texts(&list, |l| gamefa_snap(&cfg.libre_key, &small, l), |en| tr.translate(&c, &sentence_case(en), &[], &[], &|_| {}), std::time::Duration::from_secs(25))?;
+        for (b, segs) in blocks.iter_mut().zip(got) {
+            b.segs = segs;
         }
     } else {
         let mut c = cfg.clone();
@@ -274,6 +285,41 @@ pub fn make(frame: &FrameData, private: &[[f64; 4]], tools: Tools, id: String) -
     }
     blocks.retain(|b| b.segs.iter().any(|s| !s.0.trim().is_empty()));
     Ok(Snapshot { id, w: frame.w, h: frame.h, image, translated_image: None, blocks, service, lang: lang.code.into(), rtl: lang.rtl, ms: t0.elapsed().as_millis() as u64 })
+}
+
+/// F247 (support #1723: "the snapshot does not work", Android): every text of the picture was asked from the server on its
+/// own, the first that got no answer threw the whole picture away, and a menu's words came back in English (a live line of
+/// capitals is not translated). Now `online` has them all at once with the picture; only when it cannot (its two pictures a
+/// day used up, no answer) `each`, one by one: a text without an answer is left out and the others stay, for `at_most` so
+/// long, and not on after three in a row without an answer. Nothing at all: why `online` could not.
+fn phone_texts(list: &[(usize, String)], online: impl FnOnce(&[(usize, String)]) -> Result<HashMap<usize, String>>, mut each: impl FnMut(&str) -> Result<Segments>, at_most: std::time::Duration) -> Result<Vec<Segments>> {
+    if list.is_empty() {
+        return Ok(Vec::new());
+    }
+    let why = match online(list) {
+        Ok(got) => return Ok(list.iter().map(|(i, _)| got.get(i).filter(|t| !t.is_empty()).map(|t| vec![(t.clone(), None)]).unwrap_or_default()).collect()),
+        Err(e) => e,
+    };
+    let (t0, mut failed, mut done) = (Instant::now(), 0, HashMap::<&str, Segments>::new());
+    for (_, en) in list {
+        if failed >= 3 || t0.elapsed() > at_most {
+            break;
+        }
+        if done.contains_key(en.as_str()) {
+            continue;
+        }
+        match each(en) {
+            Ok(segs) => {
+                failed = 0;
+                done.insert(en, segs);
+            }
+            Err(_) => failed += 1,
+        }
+    }
+    if done.is_empty() {
+        return Err(why);
+    }
+    Ok(list.iter().map(|(_, en)| done.get(en.as_str()).cloned().unwrap_or_default()).collect())
 }
 
 /// A menu's ALL-CAPS label in ordinary case ("ASPHALT HANDLING" -> "Asphalt handling"): translators
@@ -528,6 +574,22 @@ fn jpeg_b64(frame: &FrameData, max_w: u32, quality: u8) -> Result<String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(&out))
 }
 
+/// gtr's /snap goes through servers that take 256 KB a request (nginx; 2 MB for /snap since 2026-12-23): a busy 4K scene at
+/// 1568 / 85% was up to ~800 KB in base64 and refused (413). The picture is only the context, its texts go apart: made
+/// smaller step by step until it fits, never refused.
+const GAMEFA_SNAP_B64: usize = 190 * 1024;
+
+fn gamefa_jpeg(frame: &FrameData) -> Result<String> {
+    let mut out = String::new();
+    for (w, q) in [(1568, 85), (1568, 72), (1366, 68), (1280, 60), (1120, 55), (960, 50), (800, 45), (640, 40), (480, 35)] {
+        out = jpeg_b64(frame, w, q)?;
+        if out.len() <= GAMEFA_SNAP_B64 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 pub fn jpeg_data_url(frame: &FrameData, max_w: u32, quality: u8) -> Result<String> {
     Ok(format!("data:image/jpeg;base64,{}", jpeg_b64(frame, max_w, quality)?))
 }
@@ -569,6 +631,57 @@ mod tests {
         assert_eq!(g[0].words, vec![0, 1, 2, 3, 4]);
         assert_eq!(g[0].lines, 2);
         assert_eq!(g[1].words, vec![5]);
+    }
+
+    /// F247 (support #1723): one text without an answer does not throw the picture away
+    #[test]
+    fn f247_a_picture_is_never_lost_for_one_text() {
+        let list: Vec<(usize, String)> = ["INVENTORY", "Silver sword", "Quests", "Silver sword"].iter().enumerate().map(|(i, t)| (i + 1, t.to_string())).collect();
+        let long = std::time::Duration::from_secs(60);
+        let fa = |s: &str| vec![(s.to_string(), None)];
+        // all at once: nothing is asked one by one, a text left out stays out
+        let got = phone_texts(&list, |l| Ok(l.iter().take(2).map(|(i, _)| (*i, format!("fa{i}"))).collect()), |_| panic!("asked again"), long).unwrap();
+        assert_eq!(got, vec![fa("fa1"), fa("fa2"), vec![], vec![]]);
+        // it cannot: one by one, the same text once, the one that fails left out
+        let mut asked = Vec::new();
+        let got = phone_texts(
+            &list,
+            |_| bail!("two pictures a day"),
+            |en| {
+                asked.push(en.to_string());
+                if en == "INVENTORY" { bail!("no answer") } else { Ok(vec![(format!("fa {en}"), None)]) }
+            },
+            long,
+        )
+        .unwrap();
+        assert_eq!(got, vec![vec![], fa("fa Silver sword"), fa("fa Quests"), fa("fa Silver sword")]);
+        assert_eq!(asked, ["INVENTORY", "Silver sword", "Quests"]);
+        // nothing answers: three are asked, not all of a full menu, and the reason is the server's own
+        let many: Vec<(usize, String)> = (1..40).map(|i| (i, format!("Text {i}"))).collect();
+        let mut n = 0;
+        let e = phone_texts(&many, |_| bail!("two pictures a day"), |_| { n += 1; bail!("no answer") }, long).unwrap_err();
+        assert_eq!((n, e.to_string().as_str()), (3, "two pictures a day"));
+        assert!(phone_texts(&[], |_| panic!(), |_| panic!(), long).unwrap().is_empty());
+    }
+
+    /// F209 (2026-12-23, the proxies' log: /snap 413): whatever is on the screen, the picture sent fits the servers' limit;
+    /// a plain one keeps its size
+    #[test]
+    fn f209_the_snapshot_sent_always_fits() {
+        let (w, h) = (1920u32, 1080u32);
+        let mut x = 0x2545_F491u32;
+        let noise: Vec<u8> = (0..w * h * 4)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x as u8
+            })
+            .collect();
+        let hard = gamefa_jpeg(&FrameData { w, h, rgba: noise, seq: 1 }).unwrap();
+        assert!(hard.len() <= GAMEFA_SNAP_B64, "{} KB", hard.len() / 1024);
+        let easy = FrameData { w, h, rgba: vec![90; (w * h * 4) as usize], seq: 2 };
+        assert_eq!(gamefa_jpeg(&easy).unwrap(), jpeg_b64(&easy, 1568, 85).unwrap());
     }
 
     #[test]

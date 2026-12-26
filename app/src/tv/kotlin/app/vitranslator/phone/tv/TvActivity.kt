@@ -327,7 +327,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
         val col = k.column()
         if (TvUpdate.found != null) col.addView(updateLine())
         col.addView(line("game", R.drawable.ic_play, "بازی شما", games.firstOrNull { it.first == game }?.second ?: game) {
-            k.pick("بازی شما", games, game, note = GamePick.NOTE, unit = "بازی") { playGame(it) }
+            k.pick("بازی شما", games, game, note = GamePick.NOTE, unit = "بازی", oneLine = true) { playGame(it) }
         })
         // 0.6.59 (owner 2026-12-25: "each game its own menu, opened when it is chosen"): what this game has
         col.addView(line("own", R.drawable.ic_info, "تنظیمات این بازی", "دیدن") { tellOwn(game) })

@@ -163,6 +163,15 @@ class Kit(val ctx: Context, val dark: Boolean) {
         setLineSpacing(0f, 1.15f)
     }
 
+    /** a name that stays on one line (OneLine) */
+    fun line(s: String, size: Float = base, color: Int = text, face: Typeface = regular): TextView = OneLine(ctx).apply {
+        this.text = Remote.say(s)
+        textDirection = if (T.rtl) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
+        textSize = size
+        setTextColor(color)
+        typeface = face
+    }
+
     /** a section title (h3) */
     fun h3(s: String) = text(s, base + 2f, text, bold).apply {
         setPadding(0, dp(18), 0, dp(6))
@@ -330,8 +339,8 @@ class Kit(val ctx: Context, val dark: Boolean) {
         }
 
     /** A choice (the desktop's <select>): shows the chosen label; a tap opens the list. */
-    fun select(options: List<Pair<String, String>>, value: String, title: String = "", fontOf: ((String) -> Typeface?)? = null, note: String = "", unit: String = "گزینه", changed: (String) -> Unit): TextView {
-        val tv = TextView(ctx)
+    fun select(options: List<Pair<String, String>>, value: String, title: String = "", fontOf: ((String) -> Typeface?)? = null, note: String = "", unit: String = "گزینه", oneLine: Boolean = false, changed: (String) -> Unit): TextView {
+        val tv = if (oneLine) OneLine(ctx) else TextView(ctx)
         fun show(v: String) {
             tv.text = options.firstOrNull { it.first == v }?.second ?: v
             fontOf?.invoke(v)?.let { tv.typeface = it } ?: run { tv.typeface = regular }
@@ -343,7 +352,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             minHeight = dp(touch)
             gravity = Gravity.CENTER_VERTICAL
-            maxLines = 2
+            maxLines = if (oneLine) 1 else 2
             ellipsize = TextUtils.TruncateAt.END
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, tinted(app.vitranslator.phone.R.drawable.ic_chevron, muted, 16)?.let { RotatedDrawable(it, 90f) }, null)
@@ -352,7 +361,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
             show(value)
             setOnClickListener {
                 if (!isEnabled) return@setOnClickListener
-                pick(title, options, tag as String, fontOf, note, unit) { v ->
+                pick(title, options, tag as String, fontOf, note, unit, oneLine) { v ->
                     tag = v
                     show(v)
                     changed(v)
@@ -368,10 +377,10 @@ class Kit(val ctx: Context, val dark: Boolean) {
      * bar that stays, and while there is more below, a red line at the bottom that says how many (a tap goes on).
      * [note]: a warning under the title.
      */
-    fun pick(title: String, options: List<Pair<String, String>>, current: String, fontOf: ((String) -> Typeface?)? = null, note: String = "", unit: String = "گزینه", picked: (String) -> Unit) {
+    fun pick(title: String, options: List<Pair<String, String>>, current: String, fontOf: ((String) -> Typeface?)? = null, note: String = "", unit: String = "گزینه", oneLine: Boolean = false, picked: (String) -> Unit) {
         val d = Dialog(ctx)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val box = pickBox(title, options, current, fontOf, note, unit) { v ->
+        val box = pickBox(title, options, current, fontOf, note, unit, oneLine) { v ->
             d.dismiss()
             if (v != current) picked(v)
         }
@@ -382,9 +391,10 @@ class Kit(val ctx: Context, val dark: Boolean) {
         d.show()
     }
 
-    fun pickBox(title: String, options: List<Pair<String, String>>, current: String, fontOf: ((String) -> Typeface?)?, note: String, unit: String, tap: (String) -> Unit): View {
+    fun pickBox(title: String, options: List<Pair<String, String>>, current: String, fontOf: ((String) -> Typeface?)?, note: String, unit: String, oneLine: Boolean = false, tap: (String) -> Unit): View {
         val list = column().apply { setPadding(0, dp(4), 0, dp(4)) }
         val rows = ArrayList<View>()
+        val names = options.filter { !it.first.startsWith(GROUP) }.map { it.second }
         for ((v, label) in options) {
             if (v.startsWith(GROUP)) {
                 list.addView(label(label).apply { setPadding(dp(18), dp(14), dp(18), dp(4)) })
@@ -397,7 +407,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
                     setPadding(dp(3), dp(3), dp(3), dp(3))
                     layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
                 },
-                grow(text(label, base + 0.5f, text, if (on) bold else (fontOf?.invoke(v) ?: regular))),
+                (if (on) bold else (fontOf?.invoke(v) ?: regular)).let { f -> grow(if (oneLine) line(label, base + 0.5f, text, f).apply { (this as OneLine).among = names } else text(label, base + 0.5f, text, f)) },
                 gap = 12,
             ).apply {
                 background = if (on) round(accentSoft, 10) else null
@@ -780,5 +790,45 @@ class SwitchRow(private val k: Kit, label: String, on: Boolean, small: Boolean, 
             val atEnd = on != rtl
             c.drawCircle(if (atEnd) w - h / 2 else h / 2, h / 2, kr, p)
         }
+    }
+}
+
+/**
+ * 0.6.70, F248 (owner 2026-12-26, F226: "names that take two lines: write them so they take one"): one line whatever the phone's
+ * letter size; where the name doesn't fit, its letters get smaller, just enough (down to [LEAST] of their size, then "…").
+ */
+class OneLine(ctx: android.content.Context) : TextView(ctx) {
+    /** the names of the same list: the longest one sets the size of all of them */
+    var among: List<String> = emptyList()
+    private var full = textSize
+    private var fitting = false
+
+    init {
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    override fun setTextSize(unit: Int, size: Float) {
+        super.setTextSize(unit, size)
+        if (!fitting) full = textSize
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+            val room = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
+            val p = android.text.TextPaint(paint).apply { textSize = full }
+            val need = (among + text.toString()).maxOf { p.measureText(it) }
+            val size = full * (if (need <= room || need <= 0f) 1f else (room / need * 0.98f).coerceIn(LEAST, 1f))
+            if (kotlin.math.abs(size - textSize) > 0.1f) {
+                fitting = true
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size)
+                fitting = false
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    companion object {
+        const val LEAST = 0.6f
     }
 }

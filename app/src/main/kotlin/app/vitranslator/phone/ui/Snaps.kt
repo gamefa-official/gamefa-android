@@ -28,11 +28,19 @@ import org.json.JSONObject
 object Snaps {
     private val RTL = setOf("ar", "ur", "fa")
 
+    /** the last one, for a support report (F247) */
+    @Volatile var last = "none since the start"
+        private set
+
+    /** The server's reason without its advice for Windows («محلی» is not in the phone's app). */
+    internal fun said(e: String) = e.replace(Regex("(؛(\\s*فعلاً)?|\\s+یا|\\s*تا آن موقع)\\s*«محلی»[^.]*\\.?"), ".").replace("..", ".")
+
     /** Translate the last frame read; [done] gets the snapshot JSON or an error (on the main thread). */
     fun take(h: Host, done: (JSONObject?, String?) -> Unit) {
         val frame = App.reader?.last
         if (frame == null) {
-            done(null, T("No picture yet"))
+            last = "no picture yet (the game not connected)"
+            done(null, "هنوز تصویری از بازی نیامده؛ اول «شروع ترجمه» را بزنید و وقتی تصویر بازی آمد دوباره امتحان کنید.")
             return
         }
         h.io {
@@ -41,7 +49,8 @@ object Snaps {
             } catch (e: Exception) {
                 null to (e.message ?: e.toString())
             }
-            h.ui { done(r.first, r.second ?: if (r.first == null) T("Not in the phone app yet: coming with an update.") else null) }
+            last = if (r.first != null) "ok, ${r.first?.optJSONArray("blocks")?.length() ?: 0} texts, ${r.first?.optLong("ms")} ms" else "failed: ${r.second?.take(200)}"
+            h.ui { done(r.first, r.second?.let { said(it) } ?: if (r.first == null) T("Not in the phone app yet: coming with an update.") else null) }
         }
     }
 

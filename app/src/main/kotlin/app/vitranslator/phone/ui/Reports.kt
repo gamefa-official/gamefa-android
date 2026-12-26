@@ -247,6 +247,7 @@ object Reports {
             s.append("Beta updates: ").append(About.betaLine(ctx)).append('\n')
             s.append("Last exits: ").append(exits(ctx)).append('\n')
             s.append("Phone translation: ").append(app.vitranslator.phone.run.PhoneTr.report(ctx)).append('\n')
+            s.append("Snapshot: ").append(Snaps.last).append('\n')
             s.append("Text reader: ").append(app.vitranslator.phone.read.OcrCpu.state).append('\n')
             s.append("Xbox way: ").append(app.vitranslator.phone.xbox.XboxAuth.way()).append('\n')
             s.append("Xbox stream: ").append(app.vitranslator.phone.xbox.XboxStream.log.ifEmpty { "not tried since the start" }).append('\n')

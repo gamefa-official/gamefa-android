@@ -42,8 +42,12 @@ class PhoneTrLookTest {
         val stub = StubCore(a, object : Recognizer {
             override fun recognize(bgra: ByteArray, width: Int, height: Int) = emptyList<Word>()
         })
-        fun look(name: String, dark: Boolean, on: Boolean, state: String): String {
-            a.getSharedPreferences("gamefa", 0).edit().putBoolean("phone_tr", on).putString("token", "t").commit()
+        // (a phone the strong model runs on: 64-bit, 8 GB)
+        org.robolectric.shadows.ShadowBuild.setSupportedAbis(arrayOf("arm64-v8a"))
+        shadowOf(a.getSystemService(android.app.ActivityManager::class.java)).setMemoryInfo(android.app.ActivityManager.MemoryInfo().apply { totalMem = 7600L * 1048576; availMem = 4000L * 1048576 })
+        var press: ((List<TextView>) -> Unit)? = null
+        fun look(name: String, dark: Boolean, on: Boolean, state: String, strong: Boolean = false): String {
+            a.getSharedPreferences("gamefa", 0).edit().putBoolean("phone_tr", on).putBoolean("phone_tr_strong", strong).putString("token", "t").commit()
             val sub = Class.forName("app.vitranslator.phone.run.Sub")
             val now = System.currentTimeMillis() / 1000
             val until = if (state == "open") now + 3600 else now - 60
@@ -56,11 +60,11 @@ class PhoneTrLookTest {
                 override fun go(tab: String) = Unit
                 override fun rerender() = Unit
                 override fun io(block: () -> Unit) = Unit
-                override fun ui(block: () -> Unit) = block()
+                override fun ui(block: () -> Unit) { android.os.Handler(Looper.getMainLooper()).post(block) } // (as the app does)
                 override fun pickLanguage() = Unit
             }
             val card = PhoneTrCard(h).view
-            all(card).filterIsInstance<TextView>().first { it.text.toString() == "توضیح کامل" }.performClick()
+            press?.invoke(all(card).filterIsInstance<TextView>()) ?: all(card).filterIsInstance<TextView>().first { it.text.toString() == "توضیح کامل" }.performClick()
             val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32); layoutDirection = View.LAYOUT_DIRECTION_RTL; addView(card, LinearLayout.LayoutParams(-1, -2)) }
             a.setContentView(box)
             shadowOf(Looper.getMainLooper()).idle()
@@ -78,17 +82,25 @@ class PhoneTrLookTest {
             t.getDeclaredField("code").apply { isAccessible = true }.set(null, code)
         }
         lang("fa")
+        assertTrue("on for everyone who chose nothing (F251)", PhoneTr.on(a))
         // (this build is the TV's: it says "TV" where the phone's says "phone")
         fun tv(x: String) = x.replace("گوشی", "تلویزیون")
         val off = look("off", true, false, "open")
         val on = look("on", true, true, "open")
         look("light", false, true, "open")
+        press = { v -> v.first { it.text.toString() == "انتخاب و دانلود (حدود ۳۰ مگابایت)" }.performClick() }
+        val picked = look("picked", true, false, "open", strong = true)
+        assertTrue(PhoneTr.on(a) && !PhoneTr.strong(a))
+        press = null
         val shut = look("shut", true, true, "over")
         lang("en")
         for (w in listOf(off, on, shut)) assertTrue("its quality is said in full:\n$w", PhoneTrCard.QUALITY in w && tv(PhoneTrCard.WHAT) in w)
-        assertTrue("مدل سبک" in on && "مدل قوی" in on && "مدل سبک" !in off)
+        // F247 (owner 2026-12-26: "there is no option to choose the model"): both models with their buttons before anything is switched on
+        for (w in listOf(off, on)) assertTrue("both models, each with its button:\n$w", "مدل سبک" in w && "مدل قوی" in w && "حدود ۳۰ مگابایت)" in w && "انتخاب و دانلود (حدود ۲٫۵ گیگابایت)" in w)
         assertFalse("nothing to switch on when the time is over", "مدل سبک" in shut)
         assertTrue("دیدن اشتراک‌ها" in shut)
         assertFalse(PhoneTr.mine(a))
+        // (choosing one is enough: it is switched on with it, and the other one is not the one in use any more)
+        assertTrue("drawn once:\n$picked", picked.split("مدل قوی").size == 2)
     }
 }

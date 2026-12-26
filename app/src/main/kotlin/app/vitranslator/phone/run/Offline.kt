@@ -1287,7 +1287,8 @@ object Offline {
 
     /** The order the lines were seen in, for the server to learn what comes next (gtr /seq). */
     fun sendSeq(ctx: Context, keys: List<String>) {
-        if (keys.size < 2) return
+        // (any other game: its lines stay on the phone, and are no part of what comes after what in gamefa's games)
+        if (keys.size < 2 || packGame == OTHER) return
         val token = app.vitranslator.phone.ui.Gamefa.token(ctx)
         pool.execute {
             try {
@@ -1587,7 +1588,8 @@ object Offline {
         val now = System.currentTimeMillis()
         if (now - toldAt < 600_000) return
         toldAt = now
-        notice(ctx, "برای «بازی‌های دیگر» باید «ترجمهٔ خود گوشی» را در «منبع ترجمه» روشن و مدل آن را دانلود کنید.")
+        notice(ctx, if (PhoneTr.on(ctx)) "مدل «ترجمهٔ خود گوشی» (حدود ۳۰ مگابایت) هنوز دانلود نشده است. اینترنت گوشی را وصل نگه دارید؛ آماده که شد، زیرنویس می‌آید."
+            else "برای «بازی‌های دیگر» باید «ترجمهٔ خود گوشی» را در «منبع ترجمه» روشن کنید.")
     }
 
     /** The LibreTranslate answer: kept lines at once, the others from gamefa's server. */
@@ -1622,6 +1624,7 @@ object Offline {
         // it stays English (never an error)
         val offline = appCtx?.let { isOffline(it) } == true
         // F246: what no pack has and the server cannot give now, the phone translates itself (any other game: it alone does)
+        if (miss.isNotEmpty()) appCtx?.let { PhoneTr.prepare(it) }
         if (miss.isNotEmpty()) appCtx?.let { ctx -> if (g == OTHER || PhoneTr.ready(ctx)) return withPhone(ctx, req, single, texts, out, miss, g) }
         if (miss.isNotEmpty() && offline) {
             try {

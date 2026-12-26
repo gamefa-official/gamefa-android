@@ -1,6 +1,7 @@
 package app.vitranslator.phone.run
 
 import android.content.Context
+import app.vitranslator.phone.BuildConfig
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -19,10 +20,13 @@ object PhoneTr {
     /** once it did not answer: for so long the phone translates at once, and the server is asked beside it */
     const val DOWN_MS = 20_000L
     private const val STRONG_MS = 5000L
+    const val FETCH_AGAIN_MS = 600_000L
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences("gamefa", 0)
 
-    fun on(ctx: Context) = sp(ctx).getBoolean("phone_tr", false)
+    /** F251 (owner 2026-12-26: "the 30 MB one on for everyone: no line may be left out when the AI does not answer or the internet
+     *  is cut"): on unless the player switched it off */
+    fun on(ctx: Context) = sp(ctx).getBoolean("phone_tr", true)
     fun setOn(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("phone_tr", on).apply()
 
     /** the player wants the strong model where it can be had */
@@ -38,8 +42,25 @@ object PhoneTr {
     fun lightReady() = MlTranslate.state("fa") == MlTranslate.State.READY
     fun strongReady(ctx: Context) = strong(ctx) && Gemma.here(ctx) && Gemma.cannot(ctx) == null
 
+    @Volatile private var fetchedAt = 0L
+
+    /** is it time to fetch the light model? (once, and again ten minutes after a try that brought nothing) */
+    fun fetchNow(on: Boolean, mine: Boolean, here: Boolean, last: Long, now: Long) = on && mine && !here && (last == 0L || now - last >= FETCH_AGAIN_MS)
+
+    /**
+     * F251: the light model (~30 MB, once) comes by itself for whoever may use the app: when the subscription's answer is here,
+     * when a game begins, and at a line the server could not give. Not on the main thread (Google's own store is asked).
+     */
+    fun prepare(ctx: Context) {
+        if (BuildConfig.TV_APP) return
+        val now = System.currentTimeMillis()
+        if (!fetchNow(on(ctx), mine(ctx), false, fetchedAt, now) || lightReady()) return
+        fetchedAt = now
+        MlTranslate.startDownload("fa")
+    }
+
     /** may the phone translate a line now? */
-    fun ready(ctx: Context): Boolean = on(ctx) && mine(ctx) && (lightReady() || strongReady(ctx))
+    fun ready(ctx: Context): Boolean = !BuildConfig.TV_APP && on(ctx) && mine(ctx) && (lightReady() || strongReady(ctx))
 
     // ---------------------------------------------------------------- when
 
@@ -126,11 +147,12 @@ object PhoneTr {
 
     /** a game begins: with nothing but the phone to translate it, the strong model is ready before the first line */
     fun begin(ctx: Context) {
+        prepare(ctx)
         if (Offline.game == Offline.OTHER || Offline.packGame == Offline.OTHER) if (on(ctx) && mine(ctx) && strongReady(ctx)) Gemma.warm(ctx)
     }
 
     /** for a support report */
-    fun report(ctx: Context): String = "on=${on(ctx)} subscriber=${mine(ctx)} light=${MlTranslate.state("fa")}${MlTranslate.failure("fa")?.let { " ($it)" } ?: ""} " +
+    fun report(ctx: Context): String = "on=${on(ctx)} fetched=${if (fetchedAt == 0L) "-" else "${(System.currentTimeMillis() - fetchedAt) / 1000}s ago"} subscriber=${mine(ctx)} light=${MlTranslate.state("fa")}${MlTranslate.failure("fa")?.let { " ($it)" } ?: ""} " +
         "strong=${if (strong(ctx)) "wanted" else "no"}/${if (Gemma.here(ctx)) "here" else if (Gemma.begun(ctx)) "${Gemma.percent(ctx)}%" else "none"}${if (Gemma.loaded) "/loaded" else ""} " +
         "load=${Gemma.loadMs}ms line=${Gemma.ms}ms lines light=${light.get()} strong=${strongN.get()} last because=${why.ifEmpty { "-" }}" +
         (if (Gemma.stopped.isNotEmpty()) " download: ${Gemma.stopped}" else "") + (if (Gemma.problem.isNotEmpty()) " strong problem: ${Gemma.problem}" else "") + (if (problem.isNotEmpty()) " light problem: $problem" else "")

@@ -29,7 +29,13 @@ import org.json.JSONObject
  * read areas, each with Change), and the live translations.
  */
 /** gamefa: "sub" (Persian subtitles full screen), later "dub" and "both" */
-fun showMode(ctx: android.content.Context): String = ctx.getSharedPreferences("gamefa", 0).getString("show_mode", "sub") ?: "sub"
+fun showMode(ctx: android.content.Context): String =
+    (ctx.getSharedPreferences("gamefa", 0).getString("show_mode", "sub") ?: "sub").let { if (phoneOnly(ctx) && (it == "dub" || it == "both")) "sub" else it }
+
+/** 0.6.70, F249 (owner 2026-12-26: "when the phone's own subtitles are chosen, the dub's menus and the extra things are hidden"):
+ *  «بازی‌های دیگر» is the game: subtitles by the phone alone, no dub. The player's own choices are kept for the other games. */
+fun phoneOnly(ctx: android.content.Context): Boolean =
+    ctx.getSharedPreferences("gamefa", 0).getString("pack_game", "gta6") == app.vitranslator.phone.run.Offline.OTHER
 
 /** owner 2026-11-23: the game's menus translated (the game pages). 0.4.97 (owner 2026-12-04: "by default only the
  *  subtitles and the mission under them; an option to translate the phone and the game's menus"): one switch for the
@@ -148,6 +154,7 @@ fun clearOfCamera(root: View, v: View, baseX: Float, baseY: Float, gap: Int) {
 @Volatile var tvShowing = false
 
 fun dubOn(ctx: android.content.Context): Boolean {
+    if (phoneOnly(ctx)) return false
     val m = showMode(ctx)
     return m == "dub" || m == "both" || ctx.getSharedPreferences("gamefa", 0).getBoolean("dub_extra", false)
 }
@@ -161,9 +168,19 @@ class PlayPanel(h: Host) : Panel(h) {
     private val fullBtn = k.button("باز کردن زیرنویس تمام‌صفحه", primary = false) { subtitleScreen() }.apply {
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
     }
+    private var dubTest: View? = null
+
+    private fun fullShown() {
+        fullBtn.visibility = if (showMode(h.act) == "sub" || showMode(h.act) == "both") View.VISIBLE else View.GONE
+    }
+
     private var tvAskedAt = 0L
     private val preview = PreviewView(k, cfg)
     private val stageMsg: LinearLayout
+    /** 0.6.70, F250 (owner 2026-12-26, F228: two of the buttons lay on "turn on preview"): the preview's title and its buttons in one
+     *  line above the picture, never on it; the picture's place is there only while it is on */
+    private val stageHead = k.column()
+    private val stage: FrameLayout
     private val stats: TextView
 
     /**
@@ -235,7 +252,7 @@ class PlayPanel(h: Host) : Panel(h) {
                 Triple("game", "بازی و زیرنویس روی گوشی", false),
                 Triple("dub", "فقط دوبله فارسی (صدا از گوشی)", false),
                 Triple("both", "زیرنویس و دوبله", false),
-            )) {
+            ).filter { !phoneOnly(h.act) || (it.first != "dub" && it.first != "both") }) {
                 val on = now == id
                 modes.addView(k.column(
                     k.row(k.grow(k.text(name, k.base, k.text, k.bold)), k.badge(if (soon) "به‌زودی" else if (on) "فعال" else "", on)),
@@ -255,6 +272,7 @@ class PlayPanel(h: Host) : Panel(h) {
                             if ((was == "game") != (id == "game")) h.act.recreate() else {
                                 drawModes()
                                 dubChanged()
+                                fullShown()
                             }
                         }
                     }
@@ -294,7 +312,7 @@ class PlayPanel(h: Host) : Panel(h) {
             drawMore()
             dubRow.removeAllViews()
             val m = showMode(h.act)
-            if (m == "dub" || m == "both") return
+            if (m == "dub" || m == "both" || phoneOnly(h.act)) return
             val on = h.act.getSharedPreferences("gamefa", 0).getBoolean("dub_extra", false)
             dubRow.addView(k.column(
                 k.row(k.grow(k.text("دوبلهٔ فارسی هم پخش شود", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
@@ -358,9 +376,14 @@ class PlayPanel(h: Host) : Panel(h) {
             val game = GamePick.now(cfg)
             if (own.tag != game) {
                 own.tag = game
+                // (F249: with «بازی‌های دیگر» nothing of the dub; back with the other games)
+                drawModes()
+                dubChanged()
+                fullShown()
+                dubTest?.visibility = if (phoneOnly(h.act)) View.GONE else View.VISIBLE
                 own.removeAllViews()
                 listOf(infoRow, pagesRow, dubOwn).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
-                val name = GamePick.list(cfg).firstOrNull { it.first == game }?.second ?: cfg.gameName(game)
+                val name = GamePick.name(cfg, game)
                 own.addView(k.h3("تنظیمات \u2068$name\u2069"))
                 val facts = k.card(12)
                 for ((title, text) in GameOwn.rows(game)) {
@@ -433,8 +456,10 @@ class PlayPanel(h: Host) : Panel(h) {
             }
         }.apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
+            dubTest = this
         })
-        if (showMode(h.act) == "sub" || showMode(h.act) == "both") add(fullBtn)
+        add(fullBtn)
+        fullShown()
 
         // ---- the picture
         stageMsg = k.column().apply { gravity = Gravity.CENTER }
@@ -442,32 +467,20 @@ class PlayPanel(h: Host) : Panel(h) {
             setShadowLayer(4f, 0f, 1f, Color.BLACK)
             setPadding(k.dp(8), k.dp(6), k.dp(8), k.dp(6))
         }
-        val buttons = k.row(
-            k.iconButton(R.drawable.ic_camera, T("Translate the whole picture")) { snapshot() },
-            k.iconButton(R.drawable.ic_fullscreen, T("Full screen")) { fullScreen() },
-            gap = 8,
-        )
-        // owner 2026-11-21: once the preview is on there was no way to turn it off
-        if (Prefs(h.act).preview) buttons.addView(k.iconButton(R.drawable.ic_eye_off, "خاموش کردن پیش‌نمایش") {
-            Prefs(h.act).preview = false
-            android.widget.Toast.makeText(h.act, "پیش‌نمایش خاموش شد؛ ترجمه ادامه دارد.", android.widget.Toast.LENGTH_SHORT).show()
-            h.rerender()
-        }.apply { (layoutParams as? LinearLayout.LayoutParams)?.marginStart = k.dp(8) })
-        val stage = FrameLayout(h.act).apply {
+        stage = FrameLayout(h.act).apply {
             background = k.round(k.stage, 14, k.line)
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
             (preview.parent as? ViewGroup)?.removeView(preview)
             addView(preview, FrameLayout.LayoutParams(-1, -2))
             addView(tvHolder, FrameLayout.LayoutParams(-1, -1))
-            addView(stageMsg, FrameLayout.LayoutParams(-1, -1))
+            addView(stageMsg, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
             addView(stats, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
-            addView(buttons, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(k.dp(10), k.dp(10), k.dp(10), k.dp(10)) })
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
         }
         preview.tapped = { id -> preview.selected = id }
         preview.showAreas = false
-        add(stage)
+        add(k.card(12, stageHead, stage).apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) } })
 
         // ---- at a glance
         add(glance.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(4) } })
@@ -549,12 +562,11 @@ class PlayPanel(h: Host) : Panel(h) {
         if (games.tag == Triple(now, list, wrong)) return
         games.tag = Triple(now, list, wrong)
         games.removeAllViews()
-        val pick = GamePick.select(h) { h.rerender() }
+        val pick = GamePick.view(h, "برای دیدن همهٔ بازی‌ها روی نام بازی بزنید و فهرست را پایین بکشید.") { h.rerender() }
         games.addView(k.row(k.grow(k.text("بازی شما", k.base + 2f, k.text, k.heavy)), k.badge("${k.fa(list.size)} بازی"), gap = 8))
         // (owner 2026-12-24: "a warning above the translation: the wrong game chosen, and the translation comes incomplete")
-        games.addView(k.warnBox(GamePick.NOTE), LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
+        if (!phoneOnly(h.act)) games.addView(k.warnBox(GamePick.NOTE), LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
         games.addView(pick, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
-        games.addView(k.muted("برای دیدن همهٔ بازی‌ها روی نام بازی بزنید و فهرست را پایین بکشید.", small = true).apply { setPadding(0, k.dp(6), 0, 0) })
         if (wrong != null) games.addView(k.column(
             k.text("⚠ " + wrong.text, k.base, k.warn, k.bold),
             k.button("انتخاب " + wrong.name, primary = true) { playGame(wrong.game) }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) } },
@@ -608,7 +620,7 @@ class PlayPanel(h: Host) : Panel(h) {
             // 0.6.5: the dub is on but the game's lines have no speakers' names
             Live.state == Live.State.READING && app.vitranslator.phone.run.Dub.on && app.vitranslator.phone.run.Dub.noNames ->
                 "وصل است ✓ ولی دوبله صدا ندارد، چون زیرنویس بازی نام گوینده ندارد. در بازی: Settings › Subtitles › «Speaker Names» را روشن کنید."
-            Live.state == Live.State.READING && console == "xbox" -> "وصل است ✓ " + (if (GameOwn.nameless(GamePick.now(cfg))) "زیرنویس بازی" else "زیرنویس و Speaker Names بازی") + " را روشن کنید و وارد یک گفتگو در بازی شوید. صفحهٔ گوشی روشن بماند."
+            Live.state == Live.State.READING && console == "xbox" -> "وصل است ✓ " + (if (phoneOnly(h.act) || GameOwn.nameless(GamePick.now(cfg))) "زیرنویس بازی" else "زیرنویس و Speaker Names بازی") + " را روشن کنید و وارد یک گفتگو در بازی شوید. صفحهٔ گوشی روشن بماند."
             Live.state == Live.State.READING -> "وصل است ✓ زیرنویس بازی را روشن کنید و وارد یک گفتگو در بازی شوید. (اگر دستهٔ PS5 قطع شد، یعنی برنامه با حساب بازی‌تان وصل شده: راهنما › «حساب PSN دوم»)"
             console == "xbox" -> T("Xbox: Microsoft's Remote Play player opens; keep the phone's screen on while playing.")
             console == "ps5" -> T("Keep VI Translator open while playing (with a PS5 the screen can be off).")
@@ -684,21 +696,48 @@ class PlayPanel(h: Host) : Panel(h) {
             .show()
     }
 
+    /** the one switch of the preview: the eye. Off: no picture is asked for any more, and its page goes too (the phone stays cool). */
+    private fun setPreview(on: Boolean) {
+        Prefs(h.act).preview = on
+        if (!on) {
+            App.reader?.preview = null
+            tvHolder.removeAllViews()
+            tvPage?.destroy()
+            tvPage = null
+            overlayUrl = null
+            preview.drawText = true
+            preview.picture = null
+        }
+        refresh()
+    }
+
+    private fun drawHead(on: Boolean) {
+        if (stageHead.tag == on) return
+        stageHead.tag = on
+        stageHead.removeAllViews()
+        val eye = k.iconButton(if (on) R.drawable.ic_eye else R.drawable.ic_eye_off, if (on) "خاموش کردن پیش‌نمایش" else "روشن کردن پیش‌نمایش") { setPreview(!on) }
+        if (on) eye.apply {
+            background = k.round(k.accentSoft, 10, k.accentUi, 1.5)
+            setImageDrawable(k.tinted(R.drawable.ic_eye, k.accentUi, 21))
+        }
+        val row = k.row(
+            k.grow(k.column(k.line("پیش‌نمایش بازی", k.base, k.text, k.bold), k.muted(if (on) "روشن" else "خاموش", small = true))),
+            k.iconButton(R.drawable.ic_camera, T("Translate the whole picture")) { snapshot() },
+            gap = 8,
+        )
+        for (b in listOfNotNull(if (on) k.iconButton(R.drawable.ic_fullscreen, T("Full screen")) { fullScreen() } else null, eye))
+            row.addView(b, LinearLayout.LayoutParams(k.dp(k.touch), k.dp(k.touch)).apply { marginStart = k.dp(8) })
+        stageHead.addView(row)
+    }
+
     private fun stageMessage() {
         stageMsg.removeAllViews()
         val on = Prefs(h.act).preview
+        drawHead(on)
+        stage.visibility = if (on) View.VISIBLE else View.GONE
         stageMsg.visibility = View.VISIBLE
         when {
-            !on -> {
-                stageMsg.addView(k.icon(R.drawable.ic_eye_off, k.muted, 28))
-                stageMsg.addView(k.text(T("Preview is off"), k.base + 1f, Color.WHITE, k.bold).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(6), 0, 0) })
-                stageMsg.addView(k.text(T("Translations keep working. Turn it on to see the game here."), k.base - 1.5f, 0xffa0a7b5.toInt()).apply { gravity = Gravity.CENTER })
-                stageMsg.addView(k.button(T("Turn on preview")) {
-                    Prefs(h.act).preview = true
-                    h.rerender()
-                }.apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = k.dp(8) } })
-                stageMsg.setBackgroundColor(k.stage)
-            }
+            !on -> stageMsg.visibility = View.GONE
             preview.picture == null -> {
                 stageMsg.addView(k.text(T("No picture yet"), k.base + 1f, Color.WHITE, k.bold).apply { gravity = Gravity.CENTER })
                 val msg = if (Live.state == Live.State.IDLE || Live.state == Live.State.ENDED || Live.state == Live.State.FAILED)
@@ -894,6 +933,9 @@ class PlayPanel(h: Host) : Panel(h) {
      * and to lock it sideways; the status in tiny dim letters at the very bottom.
      */
     private fun subtitleScreen() {
+        // (F250, owner 2026-12-26: "with the full-screen subtitles open the preview must go off by itself: no sense in showing it
+        // there too, and the phone gets hot")
+        if (Prefs(h.act).preview) setPreview(false)
         val d = Dialog(h.act, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val face = try {

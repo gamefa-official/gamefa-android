@@ -18,12 +18,13 @@ internal class PhoneTrCard(private val h: Host) {
 
     companion object {
         const val WHAT = "وقتی هوش مصنوعی گیمفا جواب ندهد (اینترنت قطع یا ضعیف باشد، سرور جواب ندهد یا سهم ترجمهٔ روز پر شده باشد)، خود گوشی جمله را ترجمه می‌کند تا چیزی جا نماند."
+        const val ALL = "برای همه روشن است و مدل سبکش (حدود ۳۰ مگابایت) یک بار خودش دانلود می‌شود."
         const val QUALITY = "کیفیت این ترجمه از ترجمهٔ هوش مصنوعی گیمفا پایین‌تر است: ساده‌تر و گاهی رسمی یا اشتباه است و اصطلاح و شوخی را همیشه نمی‌فهمد."
         val MORE = listOf(
             "اول همیشه بستهٔ روی گوشی و هوش مصنوعی گیمفا هستند. ترجمهٔ خود گوشی فقط جای خالی را پر می‌کند.",
             "این ترجمه فقط روی صفحهٔ شما نشان داده می‌شود و هیچ‌جا ذخیره نمی‌شود؛ دفعهٔ بعد که همان جمله بیاید، ترجمهٔ اصلی گیمفا می‌آید.",
             "جمله‌هایی که خود گوشی ترجمه می‌کند دوبله ندارند.",
-            "برای همهٔ بازی‌هاست. بازی شما در فهرست نیست؟ «بازی‌های دیگر» را انتخاب کنید: زیرنویس انگلیسی پایین تصویر را خود گوشی ترجمه می‌کند.",
+            "برای همهٔ بازی‌هاست. بازی شما در فهرست نیست؟ زیر فهرست، «بازی‌های دیگر» را بزنید: زیرنویس انگلیسی پایین تصویر را خود گوشی ترجمه می‌کند.",
             "بعد از دانلود، بدون اینترنت هم کار می‌کند.",
             "استفاده از آن به انتخاب خودتان است: هر وقت نخواستید خاموشش کنید؛ آن وقت جمله‌ای که هوش مصنوعی جواب نداده انگلیسی می‌ماند.",
         )
@@ -51,15 +52,14 @@ internal class PhoneTrCard(private val h: Host) {
             view.addView(under(k.muted("زمان استفادهٔ شما تمام شده است؛ ترجمهٔ خود گوشی هم مثل بقیهٔ برنامه با اشتراک باز می‌شود.")))
             view.addView(under(k.button("دیدن اشتراک‌ها", primary = true) { (act as? MainActivity)?.showMenu("sub") }))
         } else {
+            view.addView(under(k.muted(ALL)))
             view.addView(under(k.card(12, k.switch("ترجمهٔ خود گوشی", on) {
                 PhoneTr.setOn(act, it)
                 // (nothing works without the light one: it comes with the switch)
                 if (it && !PhoneTr.lightReady()) light() else draw()
             })))
-            if (on) {
-                models()
-                if (PhoneTr.ready(act)) tryIt()
-            }
+            models(on)
+            if (PhoneTr.ready(act)) tryIt()
         }
         view.addView(under(k.link("توضیح کامل") {
             open = !open
@@ -75,59 +75,85 @@ internal class PhoneTrCard(private val h: Host) {
         draw()
     }
 
-    private fun model(name: String, note: String, badge: String, good: Boolean): LinearLayout = k.column(
-        k.row(k.grow(k.text(name, k.base, k.text, k.bold)), k.badge(badge, good)),
+    /** the strong one is the player's choice and this phone can run it; else the light one is in use */
+    private fun strongChosen() = PhoneTr.strong(act) && Gemma.cannot(act) == null
+
+    private fun model(name: String, note: String, badge: String, chosen: Boolean): LinearLayout = k.column(
+        k.row(k.grow(k.text(name, k.base, k.text, k.bold)), k.badge(badge, chosen)),
         k.muted(note, small = true),
     ).apply {
-        background = k.round(if (good) k.accentSoft else k.panel, 12, if (good) k.accentUi else k.line, if (good) 1.5 else 1)
+        background = k.round(if (chosen) k.accentSoft else k.panel, 12, if (chosen) k.accentUi else k.line, if (chosen) 1.5 else 1)
         setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
         under(this)
     }
 
-    private fun models() {
+    /**
+     * F247 (owner 2026-12-26: "how is the light or the strong model chosen? there is no option"): both were shown only once the
+     * switch was on. Now both are always there, each with its button; the one chosen is marked, and choosing one switches it on.
+     */
+    private fun models(on: Boolean) {
+        val strong = on && strongChosen()
+        view.addView(under(k.text("کدام مدل ترجمه کند؟ یکی را انتخاب کنید:", k.base, k.text, k.bold), 14))
+        lightCard(on && !strong)
+        strongCard(strong)
+    }
+
+    private fun pick(strong: Boolean) {
+        PhoneTr.setOn(act, true)
+        PhoneTr.setStrong(act, strong)
+        // (the light one comes with the strong one too: it takes over when that is slow or is not loaded yet)
+        if (!PhoneTr.lightReady()) light() else draw()
+    }
+
+    private fun lightCard(chosen: Boolean) {
         val st = MlTranslate.state("fa")
-        view.addView(model("مدل سبک", LIGHT, when (st) {
-            MlTranslate.State.READY -> "آماده ✓"
-            MlTranslate.State.DOWNLOADING -> "در حال دانلود…"
+        val c = model("مدل سبک", LIGHT, when {
+            st == MlTranslate.State.DOWNLOADING -> "در حال دانلود…"
+            chosen && st == MlTranslate.State.READY -> "فعال ✓"
+            st == MlTranslate.State.READY -> "آماده"
             else -> "دانلود نشده"
-        }, st == MlTranslate.State.READY).apply {
-            if (st == MlTranslate.State.FAILED) addView(k.text(LIGHT_FAILED, k.base - 1f, k.warn).apply { setPadding(0, k.dp(6), 0, 0) })
-            if (st == MlTranslate.State.FAILED || st == MlTranslate.State.MISSING) addView(under(k.button(if (st == MlTranslate.State.FAILED) "دوباره دانلود کن" else "دانلود", primary = true) { light() }))
-        })
+        }, chosen)
+        view.addView(c)
+        if (st == MlTranslate.State.FAILED) c.addView(k.text(LIGHT_FAILED, k.base - 1f, k.warn).apply { setPadding(0, k.dp(6), 0, 0) })
+        when {
+            st == MlTranslate.State.DOWNLOADING -> tick() // (F251: it may have begun by itself: seen when it is here)
+            st == MlTranslate.State.READY -> if (!chosen) c.addView(under(k.button("انتخاب مدل سبک", primary = true) { pick(false) }))
+            st == MlTranslate.State.FAILED -> c.addView(under(k.button("دوباره دانلود کن", primary = true) { pick(false) }))
+            else -> c.addView(under(k.button("انتخاب و دانلود (حدود ۳۰ مگابایت)", primary = true) { pick(false) }))
+        }
+    }
+
+    private fun strongCard(chosen: Boolean) {
         val cannot = Gemma.cannot(act)
         val here = Gemma.here(act)
-        val ready = PhoneTr.strongReady(act)
         val busy = Gemma.downloading
-        val strong = model("مدل قوی", STRONG, when {
-            ready -> "آماده ✓"
+        val c = model("مدل قوی", STRONG, when {
             busy -> "${k.fa(Gemma.percent(act))}٪"
-            here -> "خاموش"
+            chosen && here -> "فعال ✓"
+            here -> "آماده"
             Gemma.begun(act) -> "ناتمام: ${k.fa(Gemma.percent(act))}٪"
             else -> "دانلود نشده"
-        }, ready)
-        view.addView(strong)
-        fun link(s: String, click: () -> Unit) = strong.addView(k.link(s, click).apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = k.dp(8) } })
+        }, chosen)
+        view.addView(c)
+        fun link(s: String, click: () -> Unit) = c.addView(k.link(s, click).apply { layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = k.dp(8) } })
         if (cannot != null) {
-            strong.addView(k.muted(cannot, small = true).apply { setPadding(0, k.dp(6), 0, 0) })
+            c.addView(k.muted(cannot, small = true).apply { setPadding(0, k.dp(6), 0, 0) })
             if (here || Gemma.begun(act)) link("حذف مدل قوی از گوشی") { remove() }
             return
         }
-        if (Gemma.stopped.isNotEmpty() && !busy && !here) strong.addView(k.text(Gemma.stopped, k.base - 1f, k.warn).apply { setPadding(0, k.dp(6), 0, 0) })
+        if (Gemma.stopped.isNotEmpty() && !busy && !here) c.addView(k.text(Gemma.stopped, k.base - 1f, k.warn).apply { setPadding(0, k.dp(6), 0, 0) })
         when {
             busy -> {
-                strong.addView(k.muted("در حال دانلود؛ برنامه را باز نگه دارید. اگر قطع شود از همان‌جا ادامه می‌دهد.", small = true).apply { setPadding(0, k.dp(6), 0, 0) })
-                strong.addView(under(k.button("توقف دانلود") {
+                c.addView(k.muted("در حال دانلود؛ برنامه را باز نگه دارید. اگر قطع شود از همان‌جا ادامه می‌دهد. تا آماده شدنش مدل سبک ترجمه می‌کند.", small = true).apply { setPadding(0, k.dp(6), 0, 0) })
+                c.addView(under(k.button("توقف دانلود") {
                     Gemma.pause()
                     draw()
                 }))
                 tick()
             }
-            !here -> strong.addView(under(k.button(if (Gemma.begun(act)) "ادامهٔ دانلود" else "دانلود (حدود ۲٫۵ گیگابایت)") { download() }))
+            !here -> c.addView(under(k.button(if (Gemma.begun(act)) "ادامهٔ دانلود" else "انتخاب و دانلود (حدود ۲٫۵ گیگابایت)") { download() }))
             else -> {
-                strong.addView(under(k.switch("از مدل قوی استفاده شود", PhoneTr.strong(act)) {
-                    PhoneTr.setStrong(act, it)
-                    draw()
-                }))
+                if (!chosen) c.addView(under(k.button("انتخاب مدل قوی", primary = true) { pick(true) }))
                 link("حذف مدل قوی از گوشی (آزاد شدن حدود ۳٫۳ گیگابایت)") { remove() }
             }
         }
@@ -140,9 +166,8 @@ internal class PhoneTrCard(private val h: Host) {
 
     private fun download() {
         fun go() {
-            PhoneTr.setStrong(act, true)
             Gemma.download(act) { h.ui { draw() } }
-            draw()
+            pick(true)
         }
         val metered = act.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
         if (metered) k.ask("الان با اینترنت سیم‌کارت وصل هستید. حدود ۲٫۵ گیگابایت از بستهٔ اینترنت شما کم می‌شود. دانلود شود؟", "دانلود") { go() } else go()

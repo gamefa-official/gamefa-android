@@ -35,6 +35,17 @@ class PhoneTrTest {
     }
 
     @Test
+    fun `the light model comes by itself for whoever may use the app`() { // F251 (owner 2026-12-26)
+        val t = 1_800_000_000_000L
+        assertTrue(PhoneTr.fetchNow(on = true, mine = true, here = false, last = 0, now = t))
+        assertFalse("it is here", PhoneTr.fetchNow(true, true, true, 0, t))
+        assertFalse("the app's time is over: nothing of it", PhoneTr.fetchNow(true, false, false, 0, t))
+        assertFalse("the player switched it off", PhoneTr.fetchNow(false, true, false, 0, t))
+        assertFalse("just tried", PhoneTr.fetchNow(true, true, false, t - 60_000, t))
+        assertTrue("tried ten minutes ago", PhoneTr.fetchNow(true, true, false, t - PhoneTr.FETCH_AGAIN_MS, t))
+    }
+
+    @Test
     fun `sentence by sentence`() {
         assertEquals(listOf("One pair.", "Go to the penthouse"), PhoneWords.sentences("One pair. Go to the penthouse"))
         assertEquals(listOf("Mr. Smith is here."), PhoneWords.sentences("Mr. Smith is here."))

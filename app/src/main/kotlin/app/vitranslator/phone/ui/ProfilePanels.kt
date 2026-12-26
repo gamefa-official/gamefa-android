@@ -65,13 +65,15 @@ class ProfilePanel(h: Host) : Panel(h) {
         val p = cfg.activeProfile() ?: return
         val opts = mutableListOf<Pair<String, String>>()
         opts += (Kit.GROUP + "b") to T("Built-in")
-        cfg.builtins().filter { !TranslatorPanel.SIMPLE || gta(it) }.forEach { opts += it.optString("id") to it.optString("name") }
+        // (F248: «بازی‌های دیگر» is chosen by itself, under the games' list: here only while it is the one in use)
+        cfg.builtins().filter { !TranslatorPanel.SIMPLE || gta(it) }.filter { it.optString("game") != app.vitranslator.phone.run.Offline.OTHER || it.optString("id") == p.optString("id") }
+            .forEach { opts += it.optString("id") to it.optString("name") }
         val mine = cfg.profiles().filter { !TranslatorPanel.SIMPLE || gta(it) }
         if (mine.isNotEmpty()) {
             opts += (Kit.GROUP + "m") to T("Your profiles")
             mine.forEach { opts += it.optString("id") to it.optString("name") }
         }
-        add(k.field(T("Profile in use"), k.select(opts, p.optString("id")) {
+        add(k.field(T("Profile in use"), k.select(opts, p.optString("id"), oneLine = true) {
             cfg.useProfile(it)
             h.rerender()
         }))
@@ -102,7 +104,9 @@ class ProfilePanel(h: Host) : Panel(h) {
         ).apply { setPadding(0, k.dp(10), 0, 0) })
         // how translations look (every profile, your own too: a copy kept the look it was copied with, and had nowhere
         // to change it)
-        run {
+        // F247 (#1719, #1725): not for GTA VI: its Persian stays above the English in one place, without a box (F097/F098), so
+        // neither these looks nor "follow" did anything there; up and down is the TV look's own choice
+        if (cfg.profileGame() != "gta6") {
             add(k.h3(T("How translations look")))
             val cover = cfg.coverLook()
             for ((on, label) in listOf(false to T("Above the game's text"), true to T("Over the game's text, on a black box that hides it"))) {

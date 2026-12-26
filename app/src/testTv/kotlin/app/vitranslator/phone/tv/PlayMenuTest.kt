@@ -48,7 +48,7 @@ class PlayMenuTest {
         val stub = StubCore(a, object : Recognizer {
             override fun recognize(bgra: ByteArray, width: Int, height: Int) = emptyList<Word>()
         })
-        val names = listOf("gta6" to "GTA VI", "rdr2" to "Red Dead Redemption 2", "gowr" to "God of War Ragnarök", "witcher3" to "The Witcher 3: Wild Hunt")
+        val names = listOf("gta6" to "GTA VI", "rdr2" to "Red Dead Redemption 2", "gowr" to "God of War Ragnarök", "witcher3" to "The Witcher 3: Wild Hunt", "other" to "بازی‌های دیگر (ترجمهٔ خود گوشی)")
         val conf = JSONObject(stub.configJson()).put("profile", "gta6")
             .put("builtins", JSONArray(names.map { (id, n) -> JSONObject().put("id", id).put("game", id).put("name", n).put("areas", JSONArray()) }))
         val core = object : Core by stub {
@@ -90,13 +90,51 @@ class PlayMenuTest {
             val g = look("gta6")
             for (w in gta) assertTrue("GTA VI has lost «$w»:\n$g", w in g)
             assertEquals(listOf("GTA VI"), menus(g))
-            for ((id, n) in names.drop(1)) {
+            for ((id, n) in names.drop(1).filter { it.first != "other" }) {
                 val w = look(id)
                 for (x in gta) assertFalse("$n shows GTA VI's «$x»:\n$w", x in w)
                 assertEquals(listOf(n), menus(w))
                 assertTrue("$n: the TV's speaker is for every game", "بلندگوی تلویزیون" in w)
             }
         }
+        // F249 (owner 2026-12-26: "with the phone's own subtitles the dub's menus and the extra things are hidden"), also when the
+        // player's choice was a dub; and it is as it was when a game of the list is chosen again
+        for (mode in listOf("both", "dub", "sub")) {
+            a.getSharedPreferences("gamefa", 0).edit().putString("show_mode", mode).commit()
+            val w = look("other")
+            assertFalse("no word of a dub with $mode:\n$w", "دوبله" in w)
+            assertFalse("no warning about the list's games:\n$w", "ترجمه و دوبله اشتباه" in w)
+            assertTrue(w, "فقط زیرنویس فارسی" in w && "بازی و زیرنویس روی" in w && "باز کردن زیرنویس تمام‌صفحه" in w)
+            assertEquals(listOf("بازی‌های دیگر"), menus(w))
+            assertFalse(app.vitranslator.phone.ui.dubOn(a))
+            val g = look("gta6")
+            assertTrue("GTA VI's dub is back with $mode:\n$g", "زیرنویس و دوبله" in g && "امتحان دوبله" in g && "بلندگوی تلویزیون" in g)
+            assertTrue(app.vitranslator.phone.ui.dubOn(a))
+            assertEquals(mode, app.vitranslator.phone.ui.showMode(a))
+        }
+        // F250 (owner 2026-12-26, F228): the preview's buttons beside its title, none over another; one eye turns it on and off
+        fun eyes() = all(p.view).filterIsInstance<android.widget.ImageView>().filter { it.isShown && it.contentDescription != null }
+        for (on in listOf(false, true, false)) {
+            app.vitranslator.phone.Prefs(a).preview = on
+            look("rdr2")
+            val b = eyes().filter { it.contentDescription.toString().let { d -> "پیش‌نمایش" in d || d == "Full screen" || d == "Translate the whole picture" } }
+            assertEquals("the preview's buttons ($on)", if (on) 3 else 2, b.size)
+            val at = b.map { v -> android.graphics.Rect(0, 0, v.width, v.height).also { p.view.let { r -> (r as ViewGroup).offsetDescendantRectToMyCoords(v, it) } } }
+            for (x in at.indices) for (y in at.indices) if (x < y) assertFalse("one over another: ${at[x]} ${at[y]}", android.graphics.Rect.intersects(at[x], at[y]))
+            assertFalse("Preview is off" in words(p.view))
+            val eye = b.single { "پیش‌نمایش" in it.contentDescription.toString() }
+            eye.performClick()
+            assertEquals("the eye turns it round", !on, app.vitranslator.phone.Prefs(a).preview)
+            eyes().single { "پیش‌نمایش" in it.contentDescription.toString() }.performClick()
+            assertEquals(on, app.vitranslator.phone.Prefs(a).preview)
+            File("build/tv-screens/phone-play-rdr2.png").copyTo(File("build/tv-screens/phone-preview-$on.png"), true)
+        }
+        // (the full-screen subtitles: the preview off by itself)
+        app.vitranslator.phone.Prefs(a).preview = true
+        p.refresh()
+        all(p.view).filterIsInstance<TextView>().single { it.text.toString() == "باز کردن زیرنویس تمام‌صفحه" }.performClick()
+        assertFalse("still on under the full-screen subtitles", app.vitranslator.phone.Prefs(a).preview)
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
         fun more(game: String) = c.c.put("profile", game).let { MorePanel(h).apply { a.setContentView(view); refresh() } }.let { words(it.view) }
         assertTrue("Game pages" in more("gta6"))
         assertFalse("Game pages" in more("rdr2"))

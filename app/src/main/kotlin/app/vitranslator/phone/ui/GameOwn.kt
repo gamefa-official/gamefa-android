@@ -39,5 +39,5 @@ internal object GameOwn {
     }
 
     fun rows(game: String): List<Pair<String, String>> =
-        listOf("فارسی می‌شود" to reads(game), "دوبله" to voice(game), "در تنظیمات خود بازی" to setup(game))
+        listOf("فارسی می‌شود" to reads(game), "دوبله" to voice(game), "در تنظیمات خود بازی" to setup(game)).filter { game != "other" || it.first != "دوبله" }
 }

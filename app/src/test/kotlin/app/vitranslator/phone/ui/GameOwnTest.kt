@@ -16,7 +16,7 @@ class GameOwnTest {
     fun `no other game speaks of GTA VI's phone and streets`() {
         for (g in GAMES) {
             val rows = GameOwn.rows(g)
-            assertEquals(g, 3, rows.size)
+            assertEquals(g, if (g == "other") 2 else 3, rows.size) // (F249: no word of a dub)
             assertTrue(g, rows.all { it.first.isNotBlank() && it.second.isNotBlank() })
             if (g != "gta6") assertFalse(g, rows.any { gtaWords.containsMatchIn(it.second) })
         }
@@ -24,7 +24,8 @@ class GameOwnTest {
 
     @Test
     fun `any other game says it has the phone alone and no dub`() {
-        assertTrue("other" in GAMES && "خود گوشی" in GameOwn.reads("other") && "ندارد" in GameOwn.voice("other"))
+        // (the TV's app has no such tool: not among its games)
+        assertTrue(("other" in GAMES) == !app.vitranslator.phone.BuildConfig.TV_APP && "خود گوشی" in GameOwn.reads("other") && "ندارد" in GameOwn.voice("other"))
     }
 
     @Test

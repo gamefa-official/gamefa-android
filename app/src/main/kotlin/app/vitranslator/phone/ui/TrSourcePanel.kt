@@ -22,7 +22,7 @@ class TrSourcePanel(h: Host) : Panel(h) {
         off.useGame(h.act, game)
         val pack = Packs.of(h.act, game)
         add(k.muted("بازی خود را انتخاب کنید؛ منبع ترجمهٔ همان بازی پایین می‌آید."))
-        add(GamePick.select(h) { h.rerender() }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
+        add(GamePick.view(h) { h.rerender() }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
         // F246: any other game has the phone's own translation alone: nothing else to choose
         if (game == off.OTHER) {
             add(k.muted("بازی‌هایی که در فهرست نیستند بستهٔ ترجمه و هوش مصنوعی ندارند؛ زیرنویسشان را فقط خود گوشی ترجمه می‌کند.").apply { setPadding(0, k.dp(8), 0, 0) })
