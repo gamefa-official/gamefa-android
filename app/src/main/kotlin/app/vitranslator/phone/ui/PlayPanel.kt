@@ -199,6 +199,9 @@ class PlayPanel(h: Host) : Panel(h) {
     private var overlayUrl: String? = null
     /** the game being played, chosen right above «شروع ترجمه» (owner 2026-12-22: "no need to go to the profile for it") */
     private val games = k.column()
+    /** 0.6.59: the chosen game's own menu, under the start button: GTA VI's switches only with GTA VI (GameOwn) */
+    private val own = k.column()
+    private var drawOwn: () -> Unit = {}
     private val glance = k.column()
     private val log = k.column()
     private val paused: TextView
@@ -217,6 +220,7 @@ class PlayPanel(h: Host) : Panel(h) {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
         }
         add(k.card(14, games, start, startNote, fixBtn))
+        add(own)
 
         // ---- gamefa: what the phone does while translating (owner 2026-11-21)
         add(k.h3("حالت نمایش"))
@@ -261,10 +265,12 @@ class PlayPanel(h: Host) : Panel(h) {
         add(modes)
         val dubRow = k.column()
         val dubMore = k.column()
+        val dubOwn = k.column()
         // 0.6.44 (owner 2026-12-23: "a player asks for the voices of the people of the street and of everything in GTA; the
         // default is good, but let whoever wants it turn it on"): seen while the dub is on, all off until chosen
         fun drawMore() {
             dubMore.removeAllViews()
+            dubOwn.removeAllViews()
             if (!dubOn(h.act)) return
             // 0.6.51 (owner 2026-12-23): the voice from the TV's own speakers, off until chosen
             val tvCard = k.card(12)
@@ -277,12 +283,12 @@ class PlayPanel(h: Host) : Panel(h) {
             for ((kind, name, about) in listOf(
                 Triple(app.vitranslator.phone.run.DubMore.STREET, "مردم خیابان", "محلی‌ها، توریست‌ها، راننده‌ها و بی‌خانمان‌ها، با چند صدای مختلف. بازی نمی‌گوید گوینده زن است یا مرد، پس صدا گاهی با او جور نیست."),
                 Triple(app.vitranslator.phone.run.DubMore.PLAIN, "جمله‌های بدون نام گوینده", "با یک صدای ثابت؛ اگر سرور گوینده را بشناسد، با صدای خودش."),
-                Triple(app.vitranslator.phone.run.DubMore.TEXTS, "پیامک‌ها، هدف مأموریت و راهنمای بازی", "با همان صدای ثابت خوانده می‌شوند؛ فقط آن‌هایی که ترجمه‌شان روشن است (پایین همین صفحه)."),
+                Triple(app.vitranslator.phone.run.DubMore.TEXTS, "پیامک‌ها، هدف مأموریت و راهنمای بازی", "با همان صدای ثابت خوانده می‌شوند؛ فقط آن‌هایی که ترجمه‌شان روشن است (همین بالا)."),
             )) {
                 card.addView(k.switch(name, app.vitranslator.phone.run.DubMore.on(h.act, kind)) { app.vitranslator.phone.run.DubMore.set(h.act, kind, it) })
                 card.addView(k.muted(about, small = true))
             }
-            dubMore.addView(card.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
+            dubOwn.addView(card.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
         }
         fun drawDub() {
             drawMore()
@@ -292,7 +298,7 @@ class PlayPanel(h: Host) : Panel(h) {
             val on = h.act.getSharedPreferences("gamefa", 0).getBoolean("dub_extra", false)
             dubRow.addView(k.column(
                 k.row(k.grow(k.text("دوبلهٔ فارسی هم پخش شود", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
-                k.muted("صدای فارسی جمله‌ها از گوشی، همراه همین حالت. نام گوینده در زیرنویس بازی باید روشن باشد.", small = true),
+                k.muted("صدای فارسی جمله‌ها از گوشی، همراه همین حالت. تنظیم لازم برای هر بازی، بالا در «تنظیمات» همان بازی است.", small = true),
             ).apply {
                 background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
                 setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
@@ -330,8 +336,6 @@ class PlayPanel(h: Host) : Panel(h) {
                 }
             })
         }
-        drawInfo()
-        add(infoRow)
         val pagesRow = k.column()
         fun drawPages() {
             pagesRow.removeAllViews()
@@ -350,8 +354,27 @@ class PlayPanel(h: Host) : Panel(h) {
                 }
             })
         }
-        drawPages()
-        add(pagesRow)
+        drawOwn = {
+            val game = GamePick.now(cfg)
+            if (own.tag != game) {
+                own.tag = game
+                own.removeAllViews()
+                listOf(infoRow, pagesRow, dubOwn).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+                val name = GamePick.list(cfg).firstOrNull { it.first == game }?.second ?: cfg.gameName(game)
+                own.addView(k.h3("تنظیمات \u2068$name\u2069"))
+                val facts = k.card(12)
+                for ((title, text) in GameOwn.rows(game)) {
+                    facts.addView(k.text(title, k.base, k.text, k.bold).apply { if (facts.childCount > 0) setPadding(0, k.dp(8), 0, 0) })
+                    facts.addView(k.muted(text, small = true))
+                }
+                own.addView(facts, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
+                if (GameOwn.switches(game)) {
+                    drawInfo()
+                    drawPages()
+                    for (v in listOf(infoRow, pagesRow, dubOwn)) own.addView(v)
+                }
+            }
+        }
         // 0.5.3 (#180 #183 #194 #203 #250: "the game's sound goes off on the TV once Remote Play connects"): the PS5 sends
         // its sound to the Remote Play device and mutes the TV; so the phone plays it (on by default)
         val soundRow = k.column()
@@ -400,7 +423,7 @@ class PlayPanel(h: Host) : Panel(h) {
         TvLook.apply(h.act, cfg)
         // owner 2026-11-21: the dub can be checked without the PlayStation (three sample lines from the server)
         add(k.button("امتحان دوبله (بدون پلی‌استیشن)", primary = false) {
-            android.widget.Toast.makeText(h.act, "سه جملهٔ نمونه (لوسیا، جیسون، کَل) پخش می‌شود…", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(h.act, "سه جملهٔ نمونه (از GTA VI) پخش می‌شود…", android.widget.Toast.LENGTH_SHORT).show()
             app.vitranslator.phone.run.Dub.selfTest { ok, msg ->
                 if (!h.act.isFinishing) android.app.AlertDialog.Builder(h.act)
                     .setTitle(if (ok) "دوبله سالم است" else "دوبله کار نکرد")
@@ -520,6 +543,7 @@ class PlayPanel(h: Host) : Panel(h) {
         val list = GamePick.list(cfg)
         val now = GamePick.now(cfg)
         app.vitranslator.phone.run.Offline.useGame(h.act, now)
+        drawOwn()
         // (refresh() comes with every change of state: the same choice is not built again under the player's finger)
         val wrong = app.vitranslator.phone.run.WrongGame.shown(now)?.takeIf { w -> list.any { it.first == w.game } }
         if (games.tag == Triple(now, list, wrong)) return
@@ -584,7 +608,7 @@ class PlayPanel(h: Host) : Panel(h) {
             // 0.6.5: the dub is on but the game's lines have no speakers' names
             Live.state == Live.State.READING && app.vitranslator.phone.run.Dub.on && app.vitranslator.phone.run.Dub.noNames ->
                 "وصل است ✓ ولی دوبله صدا ندارد، چون زیرنویس بازی نام گوینده ندارد. در بازی: Settings › Subtitles › «Speaker Names» را روشن کنید."
-            Live.state == Live.State.READING && console == "xbox" -> "وصل است ✓ زیرنویس و Speaker Names بازی را روشن کنید و وارد یک گفتگو در بازی شوید. صفحهٔ گوشی روشن بماند."
+            Live.state == Live.State.READING && console == "xbox" -> "وصل است ✓ " + (if (GameOwn.nameless(GamePick.now(cfg))) "زیرنویس بازی" else "زیرنویس و Speaker Names بازی") + " را روشن کنید و وارد یک گفتگو در بازی شوید. صفحهٔ گوشی روشن بماند."
             Live.state == Live.State.READING -> "وصل است ✓ زیرنویس بازی را روشن کنید و وارد یک گفتگو در بازی شوید. (اگر دستهٔ PS5 قطع شد، یعنی برنامه با حساب بازی‌تان وصل شده: راهنما › «حساب PSN دوم»)"
             console == "xbox" -> T("Xbox: Microsoft's Remote Play player opens; keep the phone's screen on while playing.")
             console == "ps5" -> T("Keep VI Translator open while playing (with a PS5 the screen can be off).")
@@ -736,7 +760,15 @@ class PlayPanel(h: Host) : Panel(h) {
             off.fullLines > 0 -> "بستهٔ آفلاین روی گوشی (${off.fullLines} جمله)؛ برای نسخهٔ کامل «تغییر» را بزنید"
             else -> "بستهٔ کامل هنوز دریافت نشده؛ «تغییر» را بزنید"
         }
-        glance.addView(glanceCard(R.drawable.ic_globe, "منبع ترجمه", if (isOff) "بستهٔ آفلاین" else "ترجمهٔ آنلاین", trNote) { h.go("trsource") })
+        // F246: any other game: the phone's own translation, and whether it can yet
+        val other = off.packGame == off.OTHER
+        val own = app.vitranslator.phone.run.PhoneTr
+        if (other) glance.addView(glanceCard(R.drawable.ic_globe, "منبع ترجمه", "ترجمهٔ خود گوشی", when {
+            !own.mine(h.act) -> "زمان استفاده تمام شده؛ اشتراک لازم است"
+            !own.on(h.act) -> "خاموش است؛ «تغییر» را بزنید و روشنش کنید"
+            else -> "کیفیتش از هوش مصنوعی گیمفا پایین‌تر است"
+        }) { h.go("trsource") })
+        else glance.addView(glanceCard(R.drawable.ic_globe, "منبع ترجمه", if (isOff) "بستهٔ آفلاین" else "ترجمهٔ آنلاین", trNote) { h.go("trsource") })
         val lang = langs.firstOrNull { it.code == cfg.str("target_lang", "ar") }
         val engine = TranslatorPanel.engineName(cfg.str("engine", "local"))
         glance.addView(glanceCard(R.drawable.ic_translator, T("Language"), lang?.name ?: cfg.str("target_lang"), engine) { h.go("translator") })
@@ -1150,14 +1182,36 @@ class PlayPanel(h: Host) : Panel(h) {
             }
         }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> arrange() }
+        // owner 2026-12-25 (F220: "the ✕ and the others, two hours in one place, leave a shadow on the screen; let them be
+        // hidden"): a touch of the page puts its buttons and the line at the bottom away, another brings them back (kept)
+        val own = h.act.getSharedPreferences("gamefa", 0)
+        var bare = own.getBoolean("subs_bare", false)
+        fun say(t: String) = android.widget.Toast.makeText(h.act, t, android.widget.Toast.LENGTH_LONG).show()
+        fun dress() {
+            for (i in 0 until root.childCount) root.getChildAt(i).let { if (it.tag == "top" || it.tag == "arrow") it.visibility = if (bare) View.INVISIBLE else View.VISIBLE }
+        }
+        dress()
+        if (bare) say("برای برگشتن دکمه‌ها، یک بار روی صفحه بزنید") else if (own.getInt("subs_bare_told", 0) < 2) {
+            own.edit().putInt("subs_bare_told", own.getInt("subs_bare_told", 0) + 1).apply()
+            say("یک بار لمس صفحه، دکمه‌ها را پنهان می‌کند و لمس دوباره برمی‌گرداند")
+        }
         // a swipe: right-to-left = older, left-to-right = newer
         var downX = 0f
+        var downY = 0f
         root.setOnTouchListener { _, e ->
             when (e.action) {
-                android.view.MotionEvent.ACTION_DOWN -> downX = e.x
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downX = e.x
+                    downY = e.y
+                }
                 android.view.MotionEvent.ACTION_UP -> {
                     val dx = e.x - downX
                     if (dx < -k.dp(60)) older() else if (dx > k.dp(60)) newer()
+                    else if (kotlin.math.abs(dx) < k.dp(12) && kotlin.math.abs(e.y - downY) < k.dp(12) && e.eventTime - e.downTime < 500) {
+                        bare = !bare
+                        own.edit().putBoolean("subs_bare", bare).apply()
+                        dress()
+                    }
                 }
             }
             true
@@ -1447,7 +1501,9 @@ class PlayPanel(h: Host) : Panel(h) {
                         } else {
                             notice.visibility = View.GONE
                             center.visibility = View.VISIBLE
-                            diag.visibility = View.VISIBLE
+                            // (put away with the buttons, but for what the player has to do)
+                            val quiet = Live.state == Live.State.READING && !(app.vitranslator.phone.run.Dub.on && app.vitranslator.phone.run.Dub.noNames)
+                            diag.visibility = if (bare && quiet) View.GONE else View.VISIBLE
                         }
                         // the game's map up: its translation on the whole screen (kept 1.5 s over a frame it was missed in);
                         // the subtitles come back with the game

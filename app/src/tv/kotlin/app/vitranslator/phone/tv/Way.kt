@@ -34,7 +34,16 @@ object Way {
 
     fun now(ctx: Context): String = of(sp(ctx).getString("tv_way", null), Inputs.passthrough(ctx).size)
 
-    fun choose(ctx: Context, way: String) = sp(ctx).edit().putString("tv_way", way).apply()
+    fun choose(ctx: Context, way: String) = sp(ctx).edit().putString("tv_way", way).remove("tv_taken").apply()
+
+    // ---- 0.6.66 (#1619, #1711: a Gplus TV): the input played inside the app, and the TV's own HDMI screen comes over it at once
+
+    /** (pure) the app left the screen by itself within seconds of opening the input: neither Home nor «leave» */
+    fun taken(way: String, finishing: Boolean, home: Boolean, sinceTuneMs: Long) = way == HDMI_INSIDE && !finishing && !home && sinceTuneMs in 0..20_000
+
+    fun tookOver(ctx: Context) = sp(ctx).getBoolean("tv_taken", false)
+
+    fun setTaken(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("tv_taken", on).apply()
 
     /** the console's input: its id, chosen once */
     fun input(ctx: Context): Inputs.Hdmi? {
@@ -60,7 +69,7 @@ object Way {
         append("way=").append(now(ctx)).append(", overlay allowed=").append(Settings.canDrawOverlays(ctx)).append(", shown=").append(Overlay.shown)
         append(", refused=").append(Overlay.refused).append(", inputs=").append(Inputs.passthrough(ctx).joinToString("|") { it.label + ":" + it.id.takeLast(24) })
         append(", chosen=").append(input(ctx)?.label ?: "-").append(", input now=").append(Inputs.current(ctx.contentResolver) ?: "not told")
-        append(", inside=").append(PlayActivity.said).append(", page=").append(GamePage.said)
+        append(", inside=").append(PlayActivity.said).append(if (tookOver(ctx)) " (the TV's own screen came over it)" else "").append(", page=").append(GamePage.said)
         append(", web engine=").append(try { WebView.getCurrentWebViewPackage()?.versionName } catch (e: RuntimeException) { null } ?: "none")
         val m = ActivityManager.MemoryInfo().also { ctx.getSystemService(ActivityManager::class.java)?.getMemoryInfo(it) }
         append(", memory free=").append(m.availMem shr 20).append("/").append(m.totalMem shr 20).append(" MB low=").append(m.lowMemory)

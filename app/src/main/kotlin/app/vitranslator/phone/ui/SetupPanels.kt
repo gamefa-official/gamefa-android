@@ -272,6 +272,7 @@ class ShowPanel(h: Host) : Panel(h) {
     private val tvFound = k.column()
     private val tvConnected = k.column()
     private val lanInfo = k.callout()
+    private val tvWays by lazy { TvWays(h) { findTvs(); tvFound.requestRectangleOnScreen(android.graphics.Rect(0, -k.dp(200), 1, k.dp(200))) } }
 
     override fun refresh() {
         view.removeAllViews()
@@ -310,6 +311,8 @@ class ShowPanel(h: Host) : Panel(h) {
         (tvFound.parent as? android.view.ViewGroup)?.removeView(tvFound)
         add(tvFound)
         add(k.link(T("Type the TV's address")) { typeAddress() })
+        // (up to the TV's list, where its code is typed)
+        add(tvWays.view.also { v -> (v.parent as? android.view.ViewGroup)?.removeView(v) })
         (tvConnected.parent as? android.view.ViewGroup)?.removeView(tvConnected)
         add(tvConnected)
         listTvs()

@@ -831,7 +831,9 @@ pub const BUILTINS: [&str; 1] = ["gta6"];
 /// Gamefa's other games (owner 2026-12-21 in the test apps; 2026-12-22: "four games allowed, for the dub and the subtitles":
 /// in every app): built-in profiles of their own beside GTA VI's. gtr keeps each game's lines and voices apart.
 /// 2026-12-23 (owner: "add Cyberpunk, The Witcher 3, Death Stranding 2 and Elden Ring: eight games"): four more.
-pub const MORE_GAMES: [&str; 12] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson"];
+/// 2026-12-26 (F246, owner: "the phone's own simple translation ... on for all the games"): "other", on the phone alone: any game with
+/// its English subtitles at the bottom, translated by the phone itself (run/PhoneTr.kt); nothing of it goes to gtr.
+pub const MORE_GAMES: [&str; 13] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson", "other"];
 
 /// The built-in profiles' ids this app has.
 pub fn builtin_ids() -> Vec<&'static str> {
@@ -1068,6 +1070,8 @@ fn place_of(id: &str) -> Place {
         "kcd2" => p("Kingdom Come: Deliverance II", [0.17, 0.845, 0.66, 0.14], (0.655, 0.18, "bottom")),
         // (one row at 0.817-0.84, the one before it at 0.778-0.80; larger ones 0.767-0.833, at a shop's 0.86-0.878; the game's own hints from 0.905)
         "crimson" => p("Crimson Desert", [0.15, 0.755, 0.70, 0.14], (0.57, 0.175, "bottom")),
+        // (F246: any other game: between them the games above write theirs at 0.716-0.979)
+        "other" => p("بازی‌های دیگر (ترجمهٔ خود گوشی)", [0.10, 0.725, 0.80, 0.255], (0.54, 0.17, "bottom")),
         // (0.796-0.86, in films 0.812-0.856; three lines from 0.765)
         _ => p("Red Dead Redemption 2", [0.12, 0.765, 0.76, 0.185], (0.585, 0.18, "bottom")),
     }
@@ -2115,7 +2119,7 @@ mod profile_tests {
     #[test]
     fn eleven_games_in_every_app() {
         let c = Config::default();
-        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson"]);
+        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson", "other"]);
         assert_eq!(c.game(), "gta6");
         for (id, name) in [
             ("rdr2", "Red Dead Redemption 2"),
@@ -2130,6 +2134,7 @@ mod profile_tests {
             ("bf6", "Battlefield 6"),
             ("kcd2", "Kingdom Come: Deliverance II"),
             ("crimson", "Crimson Desert"),
+            ("other", "بازی‌های دیگر (ترجمهٔ خود گوشی)"),
         ] {
             let p = builtin_profile(id).unwrap();
             assert_eq!((p.id.as_str(), p.game.as_str(), p.areas.len(), p.areas[0].id.as_str()), (id, id, 1, "subtitles"));
@@ -2174,6 +2179,8 @@ mod profile_tests {
             ("kcd2", 0.438, 0.863, 0.560, 0.887),
             ("crimson", 0.215, 0.767, 0.787, 0.840),
             ("crimson", 0.373, 0.858, 0.787, 0.880),
+            ("other", 0.216, 0.744, 0.786, 0.816),
+            ("other", 0.201, 0.837, 0.829, 0.965),
         ] {
             let a = at(id);
             assert!(a.x <= x0 && a.y + 0.01 <= y0 && a.x + a.w >= x1 && a.y + a.h >= y1 + 0.01, "{id}: {y0}-{y1} in {}-{}", a.y, a.y + a.h);

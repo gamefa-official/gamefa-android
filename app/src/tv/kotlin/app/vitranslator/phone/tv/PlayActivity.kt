@@ -41,6 +41,9 @@ class PlayActivity : Activity(), Live.Watcher {
     private lateinit var middle: TextView
     private var tv: TvView? = null
     private var way = Way.STREAM
+    /** when the input was opened, and whether the player pressed Home since (Way.taken) */
+    private var tunedAt = 0L
+    private var home = false
     private val hidePanel = Runnable { panel(false) }
     /** Home pressed and not back for a minute: nobody is watching */
     private val left = Runnable { TranslateService.stop(applicationContext) }
@@ -105,6 +108,7 @@ class PlayActivity : Activity(), Live.Watcher {
     override fun onStart() {
         super.onStart()
         main.removeCallbacks(left)
+        home = false
         Overlay.covered = true
         page.start()
         Live.watch(this)
@@ -112,7 +116,17 @@ class PlayActivity : Activity(), Live.Watcher {
         if (way == Way.HDMI_INSIDE) Way.input(this)?.let { tune(it) } ?: pickInput()
     }
 
+    override fun onUserLeaveHint() {
+        home = true
+        super.onUserLeaveHint()
+    }
+
     override fun onStop() {
+        val since = if (tunedAt == 0L) -1 else android.os.SystemClock.elapsedRealtime() - tunedAt
+        if (Way.taken(way, isFinishing, home, since)) {
+            said = "left the screen by itself ${since} ms after the input was opened"
+            Way.setTaken(this, true)
+        }
         Live.unwatch(this)
         page.stop()
         // (only the app in front may play an input)
@@ -149,6 +163,7 @@ class PlayActivity : Activity(), Live.Watcher {
         middle.visibility = View.GONE
         try {
             tv?.tune(h.id, TvContract.buildChannelUriForPassthroughInput(h.id))
+            tunedAt = android.os.SystemClock.elapsedRealtime()
             said = "tuned ${h.label}"
         } catch (e: RuntimeException) {
             noPicture("refused " + e.javaClass.simpleName)

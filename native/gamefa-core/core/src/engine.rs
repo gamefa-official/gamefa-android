@@ -1011,7 +1011,12 @@ static AREA_ROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// Parts overlap by OV (more than a line's height): a line across a border is taken from the part its
 /// middle is in, where it's whole. Words come back in the whole height's pixels, with its crop (the
 /// colours, icons and boxes are looked for there).
-pub fn read_stacked(ocr: &ocr::Ocr, rgba: &[u8], fw: u32, fh: u32, base: &crate::config::Area, grown: &crate::config::Area) -> (Option<Crop>, Vec<ocr::Word>, bool) {
+///
+/// Gamefa F244 (God of War's walls of runes, the owner's film F222): the band above is scenery far more often than text, and
+/// what is read in it by mistake made the whole reading "not sure" — a line read well the first time waited three times as
+/// long, and a short one was gone before its translation. The band's reading counts only when words of it are part of the
+/// lines; and in the games whose area holds every line (`quick_above`, all but GTA VI) one look tells whether text is there.
+pub fn read_stacked(ocr: &ocr::Ocr, rgba: &[u8], fw: u32, fh: u32, base: &crate::config::Area, grown: &crate::config::Area, quick_above: bool) -> (Option<Crop>, Vec<ocr::Word>, bool) {
     const OV: f64 = 0.04;
     const BAND: f64 = 0.125; // (three of GTA VI's lines: 44 px apart at 1080p)
     let crop = Crop::from_frame(rgba, fw, fh, grown.x, grown.y, grown.w, grown.h);
@@ -1021,13 +1026,22 @@ pub fn read_stacked(ocr: &ocr::Ocr, rgba: &[u8], fw: u32, fh: u32, base: &crate:
     let mid = |w: &ocr::Word| w.rect.1 + w.rect.3 / 2;
     let shift = |w: ocr::Word, dy: u32, line: u32| ocr::Word { rect: (w.rect.0, w.rect.1 + dy, w.rect.2, w.rect.3), line: w.line + line, ..w };
     let (mut words, mut sure) = (Vec::new(), true);
+    let mut unsure_above: Vec<u32> = Vec::new();
     // (the part read last: its top, as a fraction of the picture and in the whole height's pixels)
     let mut top = base.y.max(grown.y);
     for n in 0u32.. {
         let (y, h) = if n == 0 { (top, grown.y + grown.h - top) } else { ((top - BAND).max(grown.y), (top - (top - BAND).max(grown.y)) + OV) };
         let Some(part) = Crop::from_frame(rgba, fw, fh, grown.x, y, grown.w, h) else { break };
-        let (got, ok) = ocr.recognize_checked(&part).unwrap_or((Vec::new(), true));
-        sure &= ok;
+        let (got, ok) = match (quick_above, n) {
+            (true, 0) => ocr.recognize_named(&part),
+            (true, _) => ocr.recognize_above(&part),
+            _ => ocr.recognize_checked(&part),
+        }.unwrap_or((Vec::new(), true));
+        if n == 0 {
+            sure = ok;
+        } else if !ok {
+            unsure_above.push(n);
+        }
         let dy = row(y).saturating_sub(row(grown.y));
         let border = row(top).saturating_sub(row(grown.y)); // (the top of the part below, in the whole height)
         if n > 0 {
@@ -1060,6 +1074,9 @@ pub fn read_stacked(ocr: &ocr::Ocr, rgba: &[u8], fw: u32, fh: u32, base: &crate:
         if stack.is_empty() || highest - part_top >= 3.0 * lh {
             break;
         }
+    }
+    if !unsure_above.is_empty() {
+        sure &= !ocr::bottom_stack(&words, gh).iter().any(|w| unsure_above.contains(&(w.line / 10_000)));
     }
     (crop, words, sure)
 }
@@ -2847,7 +2864,7 @@ impl Reader {
                                         (crop, words, true)
                                     }
                                     None => {
-                                        read_stacked(ocr, &frame.rgba, fw, fh, area_cfg, area)
+                                        read_stacked(ocr, &frame.rgba, fw, fh, area_cfg, area, c.game() != "gta6")
                                     }
                                 };
                                 keep_read(&area.id, &frame.rgba, fw, fh, area, &words, sure);
@@ -4910,7 +4927,9 @@ fn translate_line(
             None => return (Err(anyhow::anyhow!(NOT_REMEMBERED)), false),
         },
     };
-    if let (false, Ok(segs)) = (hit, &result) {
+    // (Gamefa, F246: the phone's own simple translation is shown, never remembered)
+    let rough = !hit && via.tr.as_ref().is_some_and(|t| t.rough);
+    if let (false, false, Ok(segs)) = (hit, rough, &result) {
         let mut m = memory.lock().unwrap();
         // (translated for the language in use when the job started: if the player switched since,
         // it belongs to neither memory)
@@ -5931,6 +5950,11 @@ mod quick_talk_tests {
 
     /// A server that takes `ms` for each line; it tells how many it was asked.
     fn slow_server(ms: u64) -> (String, Arc<Mutex<Vec<String>>>) {
+        server_of(ms, 0)
+    }
+
+    /// The same, its first `rough` answers the phone's own simple translation.
+    fn server_of(ms: u64, rough: usize) -> (String, Arc<Mutex<Vec<String>>>) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -5959,9 +5983,11 @@ mod quick_talk_tests {
                         r.read_exact(&mut b).unwrap();
                         let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
                         let en: Vec<String> = v["q"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect();
+                        let first = seen.lock().unwrap().iter().filter(|t| **t == en[0]).count() < rough;
                         seen.lock().unwrap().extend(en.clone());
                         std::thread::sleep(Duration::from_millis(ms));
-                        let out = serde_json::json!({ "translatedText": en.iter().map(|t| format!("جمله {}", t.len())).collect::<Vec<_>>() }).to_string();
+                        let word = if first { "خام" } else { "جمله" };
+                        let out = serde_json::json!({ "translatedText": en.iter().map(|t| format!("{word} {}", t.len())).collect::<Vec<_>>(), "rough": first }).to_string();
                         let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{out}", out.len());
                     }
                 });
@@ -6027,6 +6053,34 @@ mod quick_talk_tests {
         assert!(!ev("rdr2", "subtitles", "Movo tho bov to tho Cooding Doint"));
         assert!(ev("rdr2", "subtitles", "آقای گیلیس رو دنبال کن") && ev("rdr2", "subtitles", "داچ: Tahiti رو یادته؟") && ev("rdr2", "subtitles", "OK"));
         assert!(ev("gta6", "subtitles", "Movo tho bov to tho Cooding Doint") && ev("rdr2", "menu", "New Austin Map"));
+    }
+
+    /// F246 (owner 2026-12-26: "the phone's own translation, only to be shown"): it is kept nowhere: the same line is asked again, and
+    /// the server's own answer is the one remembered.
+    #[test]
+    fn f246_the_phones_own_translation_is_shown_and_never_kept() {
+        for game in ["gta6", "rdr2"] {
+            let (url, asked) = server_of(0, 2);
+            let tmp = std::env::temp_dir().join(format!("vi-rough-{game}-{}", std::process::id()));
+            let c = Config { target_lang: "fa".into(), engine: "libre".into(), libre_url: url, profile: game.into(), ..Config::default() };
+            let memory = Arc::new(Mutex::new(memory::Memory::load(tmp.clone(), "fa")));
+            let mut tr = Translator::new(tmp.clone());
+            let wanted = || true;
+            let mut one = || {
+                let mut via = Via { tr: Some(&mut tr), wanted: &wanted, hits: Vec::new(), recolor: false };
+                let (r, hit) = translate_line(&mut via, &c, &memory, "The bridge is out tonight.", &[], &[("bridge".into(), "#ffd25a".into())], &|_| {});
+                (r.unwrap().iter().map(|s| s.0.as_str()).collect::<String>(), hit)
+            };
+            let first = one();
+            assert!(first.0.contains("خام") && !first.1, "{first:?}");
+            assert!(one().0.contains("خام"));
+            assert!(memory.lock().unwrap().get("The bridge is out tonight.", &[], &[]).is_none(), "nothing of the phone's own is remembered");
+            let real = one();
+            assert!(real.0.contains("جمله") && !real.1, "{real:?}");
+            assert!(one().1, "the server's answer is remembered");
+            assert!(asked.lock().unwrap().iter().filter(|t| *t == "The bridge is out tonight.").count() == 3);
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
     }
 
     /// GTA VI as before: one at a time, a line replaced meanwhile not asked for (its lines are on the device).

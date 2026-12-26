@@ -179,6 +179,15 @@ object Reports {
         if (send(ctx, "crash", out.toString()) != null) f.delete()
     }
 
+    /** 0.6.66: how the app's last runs ended, a memory kill too: Android's reason, status, importance and memory (MB) */
+    private fun exits(ctx: Context): String = if (Build.VERSION.SDK_INT < 30) "not told before Android 11" else try {
+        ctx.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(ctx.packageName, 0, 5).joinToString(" | ") { x ->
+            "${java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(x.timestamp))} reason=${x.reason} status=${x.status} importance=${x.importance} pss=${x.pss / 1024} ${(x.description ?: "").take(60)}".trim()
+        }.ifEmpty { "none" }
+    } catch (e: Exception) {
+        "? " + e.javaClass.simpleName
+    }
+
     /** 0.4.97 (owner 2026-12-04: "when the support message is sent, a message on the screen: sent successfully"): a window in the middle of the screen */
     fun sentDialog(ctx: Context, id: String?) {
         try {
@@ -236,9 +245,12 @@ object Reports {
             // 0.6.52 (#1545): how far the Microsoft sign-in came
             s.append("Xbox sign-in: ").append(if (app.vitranslator.phone.xbox.XboxAuth.signedIn(ctx)) "yes" else "no").append(", ").append(app.vitranslator.phone.xbox.XboxAuth.log.ifEmpty { "not tried since the start" }).append('\n')
             s.append("Beta updates: ").append(About.betaLine(ctx)).append('\n')
+            s.append("Last exits: ").append(exits(ctx)).append('\n')
+            s.append("Phone translation: ").append(app.vitranslator.phone.run.PhoneTr.report(ctx)).append('\n')
             s.append("Text reader: ").append(app.vitranslator.phone.read.OcrCpu.state).append('\n')
             s.append("Xbox way: ").append(app.vitranslator.phone.xbox.XboxAuth.way()).append('\n')
             s.append("Xbox stream: ").append(app.vitranslator.phone.xbox.XboxStream.log.ifEmpty { "not tried since the start" }).append('\n')
+            s.append("Site login: ").append(SiteLogin.last).append(if (SiteLogin.hasCookie()) ", cookie kept" else ", no cookie").append('\n')
             s.append("Phone network: ").append(app.vitranslator.phone.run.NetLog.text()).append('\n')
             s.append("TLS: ").append(app.vitranslator.phone.Tls.state).append('\n')
             s.append("PS5 search: ").append(app.vitranslator.phone.run.TranslateService.searchLog).append('\n')
@@ -257,6 +269,7 @@ object Reports {
             } catch (e: Exception) {
                 s.append("TVs: ? ").append(e.javaClass.simpleName).append('\n')
             }
+            for (l in TvWays.log.takeLast(60)) s.append("TV install: ").append(l).append('\n')
             val id = try {
                 send(ctx, if (message.isNotEmpty()) "support" else "manual", s.toString(), message)
             } catch (e: Exception) {

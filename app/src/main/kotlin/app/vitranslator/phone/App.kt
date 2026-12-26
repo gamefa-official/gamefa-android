@@ -21,7 +21,9 @@ class App : Application() {
         app.vitranslator.phone.ui.Reports.install(this)
         // 0.6.53 (F223): when the phone's own network came and went, for the support report
         app.vitranslator.phone.run.NetLog.start(this)
-        core = Cores.create(this, MlKitRecognizer())
+        // 0.6.68 (F246): did the phone's own strong model close the app the last time?
+        app.vitranslator.phone.run.Gemma.started(this)
+        core = Cores.create(this, MlKitRecognizer(this))
         // (the stream resolutions this app kept itself before the core had them: moved in, once)
         try {
             val prefs = Prefs(this)

@@ -108,6 +108,8 @@ class ScreensTest {
         gf.edit().putString("token", "t").putString("name", "Ali").commit()
         FakePs5.console = null
         Live.set(Live.State.IDLE, null)
+        // (never the real server's answer)
+        TvUpdate.minJson = { throw java.io.IOException("a test") }
     }
 
     @After
@@ -176,6 +178,27 @@ class ScreensTest {
         shot(d.window!!.decorView, name)
         walk(d.window!!.decorView, name)
         return d
+    }
+
+    /** only in the app for everyone (-PtvPublic): the test app has no updates of its own */
+    @Test
+    fun beta_updates_are_off_until_switched_on() {
+        org.junit.Assume.assumeFalse(app.vitranslator.phone.BuildConfig.TEST_APP)
+        link()
+        val a = open()
+        assertFalse(TvUpdate.beta(a))
+        val row = find(a.window.decorView, "نسخهٔ آزمایشی (بتا)")
+        row.requestFocus()
+        assertTrue(page(a, "home-beta"), "خاموش" in words(row))
+        row.requestFocus()
+        settle()
+        shot(a.window.decorView, "home-beta-row")
+        row.performClick()
+        val d = dialog("pick-beta")
+        find(d.window!!.decorView, "روشن:").performClick()
+        settle()
+        assertTrue(TvUpdate.beta(a))
+        assertTrue("روشن" in words(find(a.window.decorView, "نسخهٔ آزمایشی (بتا)")))
     }
 
     @Test
@@ -339,6 +362,8 @@ class ScreensTest {
         fun put(k: String, v: Any?) = TvUpdate::class.java.getDeclaredField(k).apply { isAccessible = true }.set(null, v)
         put("found", TvUpdate.New("0.6.99", listOf("https://dl.gamefa.com/a.apk"), "0".repeat(64), 1))
         put("state", TvUpdate.State.FOUND)
+        // (this version has asked already: the app for everyone, -PtvPublic, would ask the real server at once)
+        app.vitranslator.phone.Updater.heard(ctx, "0.6.99")
         try {
             val a = open()
             val v = a.window.decorView
@@ -349,6 +374,72 @@ class ScreensTest {
             put("found", null)
             put("state", TvUpdate.State.NONE)
         }
+    }
+
+    /** 0.6.64: a version below min.json's "tvsolo": nothing but the update; not in the middle of a game, not when there is none newer */
+    @Test
+    fun too_old_a_version_is_not_used() {
+        org.junit.Assume.assumeFalse(app.vitranslator.phone.BuildConfig.TEST_APP)
+        link()
+        fun put(k: String, v: Any?) = TvUpdate::class.java.getDeclaredField(k).apply { isAccessible = true }.set(null, v)
+        val kept = ctx.getSharedPreferences("updates", 0)
+        put("found", TvUpdate.New("9.9.9", listOf("https://dl.gamefa.com/a.apk"), "0".repeat(64), 1))
+        put("state", TvUpdate.State.FOUND)
+        app.vitranslator.phone.Updater.heard(ctx, "9.9.9")
+        TvUpdate.minJson = { """{"android":"0.0.1","tvsolo":"9.9.9","msg":""}""" }
+        try {
+            val a = open()
+            val w = page(a, "locked")
+            assertTrue(w, "به‌روزرسانی لازم است" in w && "نسخهٔ تازه 9.9.9" in w)
+            assertFalse(w, "شروع ترجمه" in w || "پشتیبانی" in w)
+            assertTrue("به‌روزرسانی" in words(a.window.decorView.findFocus()))
+            a.go("support")
+            assertTrue("به‌روزرسانی لازم است" in page(a, "locked"))
+            for ((s, t) in listOf(TvUpdate.State.LOADING to "در حال دریافت", TvUpdate.State.BROKEN to "دریافت نشد")) {
+                put("state", s)
+                a.rerender()
+                assertTrue(t in page(a, "locked-" + s.name.lowercase()))
+            }
+            put("state", TvUpdate.State.FOUND)
+            a.go("home")
+            Live.set(Live.State.READING, null)
+            a.rerender()
+            assertTrue("a game going on is not stopped", "توقف ترجمه" in page(a, "locked-playing"))
+            Live.set(Live.State.IDLE, null)
+            a.rerender()
+            assertTrue("به‌روزرسانی لازم است" in words(a.window.decorView))
+            put("state", TvUpdate.State.LATEST)
+            a.rerender()
+            assertTrue("nothing newer: it opens", "شروع ترجمه" in words(a.window.decorView))
+            put("state", TvUpdate.State.NONE)
+            assertEquals("the server's answer is kept", "9.9.9", kept.getString("force_min", ""))
+            kept.edit().putString("force_min", app.vitranslator.phone.BuildConfig.VERSION_NAME).commit()
+            a.rerender()
+            assertTrue("this very version is new enough", "شروع ترجمه" in words(a.window.decorView))
+        } finally {
+            put("found", null)
+            put("state", TvUpdate.State.NONE)
+            kept.edit().clear().commit()
+        }
+    }
+
+    /** #1619, #1711: the TV's own HDMI screen came over the game inside the app */
+    @Test
+    fun the_tv_took_the_screen() {
+        assertTrue(Way.taken(Way.HDMI_INSIDE, finishing = false, home = false, sinceTuneMs = 900))
+        assertFalse("Home was pressed", Way.taken(Way.HDMI_INSIDE, false, true, 900))
+        assertFalse("left by the player", Way.taken(Way.HDMI_INSIDE, true, false, 900))
+        assertFalse("played for a while", Way.taken(Way.HDMI_INSIDE, false, false, 60_000))
+        assertFalse("nothing was opened", Way.taken(Way.HDMI_INSIDE, false, false, -1))
+        assertFalse(Way.taken(Way.STREAM, false, false, 900))
+        link()
+        Way.setTaken(ctx, true)
+        val a = open()
+        assertTrue("نگذاشت تصویر HDMI" in page(a, "home-taken"))
+        find(a.window.decorView, "با ریموت پلی").performClick()
+        settle()
+        assertFalse("نگذاشت تصویر HDMI" in words(a.window.decorView))
+        assertFalse(Way.tookOver(ctx))
     }
 
     /** Android 8, the oldest it is for */

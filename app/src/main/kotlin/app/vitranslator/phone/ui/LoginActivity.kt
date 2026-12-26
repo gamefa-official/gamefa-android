@@ -574,6 +574,10 @@ class LoginActivity : Activity() {
         }
     }
 
+    /** F245: this login is on the site inside the app as well */
+    @Volatile
+    private var siteIn = false
+
     /** one step on the site; the answer picks the next screen */
     private fun step(name: String, fields: Map<String, String>, err: Map<String, TextView>? = null) {
         busy = true
@@ -600,6 +604,8 @@ class LoginActivity : Activity() {
                 code = c.responseCode
                 val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
                 j = try { JSONObject(text) } catch (e: Exception) { JSONObject() }
+                // F245: the login the site gives with this answer is the web view's too (the site inside the app)
+                siteIn = code == 200 && j.optString("step") == "done" && SiteLogin.keep(c)
             } catch (e: java.io.IOException) {
                 failure = if (code >= 300) LoginErrors.http(code) else LoginErrors.transport(e, noActiveNetwork())
             } catch (e: Exception) {
@@ -662,7 +668,7 @@ class LoginActivity : Activity() {
                     show("ورود کامل نشد؛ دوباره امتحان کنید.")
                     return
                 }
-                Gamefa.save(this, token, j.optString("name").take(80))
+                Gamefa.save(this, token, j.optString("name").take(80), siteIn)
                 toMain()
             }
             "" -> show(LoginErrors.invalid)

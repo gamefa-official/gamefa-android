@@ -542,6 +542,7 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         main.removeCallbacks(beat)
         dub?.stop()
         dub = null
+        Gemma.release()
         instance = null
         main.removeCallbacks(reconnectPs)
         reconnect.reset()
@@ -583,6 +584,8 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         main.postDelayed(beat, 60_000)
         // gamefa: the Persian dub (plays only in the dub / both display modes)
         dub = Dub(applicationContext).also { it.start() }
+        // F246: any other game: the phone's own translator ready for its first line
+        Thread { PhoneTr.begin(applicationContext) }.start()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

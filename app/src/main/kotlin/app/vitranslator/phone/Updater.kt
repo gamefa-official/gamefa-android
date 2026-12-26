@@ -51,6 +51,70 @@ object Updater {
         return compareValuesBy(a, b, { it.first }, { it.second }, { it.third }) > 0
     }
 
+    /** this app's own number: Android refuses to install a lower one over it (never BuildConfig's: see [step]) */
+    fun code(ctx: Context): Long = try {
+        val i = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT >= 28) i.longVersionCode else i.versionCode.toLong()
+    } catch (e: Exception) {
+        0
+    }
+
+    /**
+     * gamefa (owner 2026-12-25: "switching the beta off installs the last version published for everyone"): can Android put
+     * [want], a version as the server names it, over this app ([name], numbered [code])?
+     */
+    fun fits(want: JSONObject, name: String, code: Long): Boolean {
+        val c = want.optLong("code")
+        return if (c == 0L) newer(want.optString("version"), name) else c > code
+    }
+
+    /** everyone's version as the server has just named it; kept with the version that asked (see [isBeta]) */
+    fun heard(ctx: Context, public: String) =
+        ctx.getSharedPreferences("gamefa", 0).edit().putString("public_v", public).putString("public_for", BuildConfig.VERSION_NAME).apply()
+
+    /** has this version asked yet? an answer an older one got says nothing about this one */
+    fun hasHeard(ctx: Context) = ctx.getSharedPreferences("gamefa", 0).getString("public_for", "") == BuildConfig.VERSION_NAME
+
+    /**
+     * gamefa (owner 2026-12-25: "the version's number under Gamefa: if it is a beta, write so beside it"): newer than
+     * everyone's version. The same file is later everyone's: the word then goes by itself.
+     */
+    fun isBeta(ctx: Context): Boolean {
+        val p = ctx.getSharedPreferences("gamefa", 0)
+        return !BuildConfig.TEST_APP && beta(BuildConfig.VERSION_NAME, p.getString("public_v", "") ?: "", p.getString("public_for", "") ?: "")
+    }
+
+    fun beta(me: String, public: String, heardBy: String) = heardBy == me && newer(me, public)
+
+    /** " (بتا)" after a beta's number, or nothing */
+    fun betaWord(ctx: Context) = if (isBeta(ctx)) " (بتا)" else ""
+
+    /**
+     * F239 (owner 2026-12-25: "I do not see beta under the version's number"): a line with the version's number on a page drawn
+     * once. Right after an update it is drawn before the server has named everyone's version, and is written again when it has.
+     * (Android holds such a listener weakly: the line itself keeps it.)
+     */
+    fun versionLine(line: android.widget.TextView, words: () -> String) {
+        val named = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "public_v" || key == "public_for") line.text = words()
+        }
+        line.tag = named
+        line.context.getSharedPreferences("gamefa", 0).registerOnSharedPreferenceChangeListener(named)
+        line.text = words()
+    }
+
+    /**
+     * [want] itself does not fit: the server's app-steps.json has the same versions once more under higher numbers, for going
+     * back from a beta and on to it again; the lowest that fits. "none": there is none (the next version always fits).
+     */
+    fun step(want: JSONObject, steps: JSONObject, code: Long): JSONObject {
+        val all = steps.optJSONArray("steps")
+        val it = (0 until (all?.length() ?: 0)).map { all!!.getJSONObject(it) }
+            .filter { it.optString("version") == want.optString("version") && it.optLong("code") > code }.minByOrNull { it.optLong("code") }
+        return if (it != null) JSONObject(it.toString()) else JSONObject(want.toString()).put("none", true)
+    }
+
     /** The release in GitHub's answer, if it's newer than [current] and has this app's APK. */
     fun fromLatest(json: String, current: String): Release? {
         val o = JSONObject(json)

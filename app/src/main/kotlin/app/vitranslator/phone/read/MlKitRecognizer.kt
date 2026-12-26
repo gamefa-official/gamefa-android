@@ -1,5 +1,6 @@
 package app.vitranslator.phone.read
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import app.vitranslator.phone.core.Recognizer
@@ -13,10 +14,10 @@ import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 
 /** Google ML Kit's text recognition (Latin script, on the phone), called synchronously by the core. */
-class MlKitRecognizer : Recognizer {
+class MlKitRecognizer(ctx: Context) : Recognizer {
     init {
         // (before Google's library first looks at the processor)
-        OcrCpu.start()
+        OcrCpu.start(ctx)
     }
 
     private val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)

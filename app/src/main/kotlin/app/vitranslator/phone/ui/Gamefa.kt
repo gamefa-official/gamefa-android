@@ -37,7 +37,9 @@ object Gamefa {
     fun token(ctx: Context): String = p(ctx).getString("token", "") ?: ""
     fun name(ctx: Context): String = p(ctx).getString("name", "") ?: ""
 
-    fun save(ctx: Context, token: String, name: String) {
+    /** [siteIn] the site inside the app is logged in as this member already (F245); else it is asked for at its next opening */
+    fun save(ctx: Context, token: String, name: String, siteIn: Boolean = false) {
+        SiteLogin.wanted(ctx, !siteIn)
         p(ctx).edit().putString("token", token).putString("name", name).apply()
         applyKey(token)
         // (another member's subscription is not this one's)

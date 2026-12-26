@@ -20,7 +20,10 @@ class MorePanel(h: Host) : Panel(h) {
             tile("profile", R.drawable.ic_profile, k.accentUi, T("Game profile"), profile),
             tile("areas", R.drawable.ic_areas, k.accentUi, T("Read areas"), T("Where the app reads text in the picture")),
         ))
-        add(tiles(
+        // (0.6.59: only GTA VI has pages of its own)
+        if (!GameOwn.switches(GamePick.now(cfg))) add(tile("snapshot", R.drawable.ic_snapshot, k.warn, T("Snapshot"), T("Translate the whole picture"))
+            .apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) } })
+        else add(tiles(
             tile("pages", R.drawable.ic_pages, k.live, T("Game pages"), T("Game pages with ready translations")),
             tile("snapshot", R.drawable.ic_snapshot, k.warn, T("Snapshot"), T("Translate the whole picture")),
         ).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = k.dp(12) })

@@ -63,6 +63,9 @@ object OfflineSeen {
         }
     }
 
+    /** is there something to send? */
+    val waiting: Boolean get() = synchronized(lock) { !loaded || kept.isNotEmpty() }
+
     /** sends what is kept (on a background thread); what gtr took is dropped here */
     fun flush(ctx: Context) {
         val token = app.vitranslator.phone.ui.Gamefa.token(ctx)

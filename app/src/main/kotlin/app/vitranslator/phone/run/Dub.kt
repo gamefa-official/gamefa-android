@@ -45,12 +45,9 @@ class Dub(private val ctx: Context) {
         var tries = 0
     }
     private val queue = ArrayDeque<Pending>()
-    /** the lines queued in the last 30 s (English, when), so a line read again is spoken once */
-    private val recentSaid = ArrayList<Pair<String, Long>>()
-    /** 0.6.44: the game's texts read out lately (they stay on the screen for minutes) */
-    private val recentTexts = ArrayList<Pair<String, Long>>()
-    /** 0.6.44: the lines without a name said lately in the steady voice */
-    private val recentPlain = ArrayList<Pair<String, Long>>()
+    /** the lines queued lately, so that a line read again is said once (F243); the game's texts on their own */
+    private val saidLines = SaidOnce()
+    private val saidTexts = SaidOnce(DubMore.AGAIN_TEXTS, texts = true)
     /** what the voice now playing is (DubMore) */
     private var curKind = DubMore.STORY
     @Volatile
@@ -94,7 +91,13 @@ class Dub(private val ctx: Context) {
     private var namesToldAt = 0L
 
     private fun countNames(en: String) {
-        if (Offline.game != "gta6") return
+        // (0.6.59: GTA VI's warning does not stay for the game chosen after it)
+        if (Offline.game != "gta6") {
+            noNames = false
+            plainLines = 0
+            namedLines = 0
+            return
+        }
         // 0.6.5 (support 2026-12-08..11, ~12 players: "only the Spanish is dubbed"): with Speaker Names off the game still
         // writes the language ("Spanish: …"): not a name, so the player is told to turn the names on
         if (SPEAKER.containsMatchIn(en) && !languageTag(en)) {
@@ -240,6 +243,8 @@ class Dub(private val ctx: Context) {
         }
         for (l in each) {
             if (l.translated.isBlank()) continue
+            // F246: the phone's own simple translation is only shown: no voice, nothing of it sent
+            if (PhoneTr.made(l.translated)) continue
             // 0.6.44: the people of the street, the lines without a name and the game's texts: only when turned on
             val game = Offline.game
             val kind = DubMore.kind(l.areaId, l.original, game) ?: continue
@@ -263,9 +268,8 @@ class Dub(private val ctx: Context) {
                 }
                 val now = System.currentTimeMillis()
                 val at = if (l.timeMs > 0) l.timeMs else now
-                recentSaid.removeAll { now - it.second > 30_000 }
-                if (recentSaid.any { similar(it.first, l.original) }) continue
-                recentSaid.add(l.original to now)
+                if (saidLines.again(l.original, l.translated, now)) continue
+                saidLines.add(l.original, l.translated, now)
                 tried++
                 storyFirst()
                 queue.addLast(Pending(vk, at).apply { state = READY })
@@ -283,12 +287,9 @@ class Dub(private val ctx: Context) {
             lag = now - at
             val k0 = key(l.original, game)
             // the game shows a line for seconds and it is read again, sometimes a letter different: once
-            recentSaid.removeAll { now - it.second > 30_000 }
-            if (recentSaid.any { similar(it.first, l.original) }) continue
-            // (0.6.44: said already without its name, which was read late)
-            recentPlain.removeAll { now - it.second > 30_000 }
-            if (recentPlain.any { DubMore.same(it.first, l.original) { a, b -> similar(a, b) } }) continue
-            recentSaid.add(l.original to now)
+            // (F243: nor when some of its words, or its name, were read late)
+            if (saidLines.again(l.original, l.translated, now)) continue
+            saidLines.add(l.original, l.translated, now)
             val k = k0
             tried++
             storyFirst()
@@ -320,17 +321,14 @@ class Dub(private val ctx: Context) {
     private fun more(l: app.vitranslator.phone.core.Line, kind: Int, game: String) {
         val now = System.currentTimeMillis()
         val at = if (l.timeMs > 0) l.timeMs else now
-        val said = if (kind == DubMore.TEXTS) recentTexts else recentSaid
-        said.removeAll { now - it.second > DubMore.again(kind) }
-        if (l.original.count { it.isLetter() } < 2 || said.any { similar(it.first, l.original) }) return
-        if (kind == DubMore.PLAIN && said.any { DubMore.same(l.original, it.first) { a, b -> similar(a, b) } }) return
+        val said = if (kind == DubMore.TEXTS) saidTexts else saidLines
+        if (l.original.count { it.isLetter() } < 2 || said.again(l.original, l.translated, now)) return
         // (left out now: a line of the street is not said later either, its moment is over; a text read again may be)
         if (!DubMore.joins(kind, queue.map { it.kind })) {
-            if (kind != DubMore.TEXTS) said.add(l.original to now)
+            if (kind != DubMore.TEXTS) said.add(l.original, l.translated, now)
             return
         }
-        said.add(l.original to now)
-        if (kind == DubMore.PLAIN) recentPlain.add(l.original to now)
+        said.add(l.original, l.translated, now)
         extra++
         add(Pending(key(l.original, game), at, l.original, l.translated, game, kind))
     }
@@ -448,7 +446,9 @@ class Dub(private val ctx: Context) {
             local?.setLastModified(System.currentTimeMillis())
             // (the game server first; the second try from Amsterdam)
             if (local != null) mp.setDataSource(local.path) else mp.setDataSource(Offline.audioUrl(Offline.AUDIO[attempt % Offline.AUDIO.size], k))
+            var began = 0L
             mp.setOnPreparedListener {
+                began = android.os.SystemClock.elapsedRealtime()
                 // 0.4.39: while behind, a little faster (the pitch kept), so the dub catches up with the game
                 // without leaving anything out (0.4.42: by how far behind the subtitle it is, [wanted])
                 val speed = wanted()
@@ -491,7 +491,8 @@ class Dub(private val ctx: Context) {
                 lastErr = "$what/$extra"
                 // the other server once (the game server, then Amsterdam); then the next line
                 if (player === p) {
-                    if (attempt < 1) {
+                    // (F243: half of it heard already: not from its beginning again)
+                    if (attempt < 1 && (began == 0L || android.os.SystemClock.elapsedRealtime() - began < 700)) {
                         handler.postDelayed({ if (running && current == k && player === p) play(k, attempt + 1, at) }, 300L)
                     } else {
                         release()
@@ -556,12 +557,17 @@ class Dub(private val ctx: Context) {
         private const val FAILED = 2
 
         /** the same line read again, perhaps a letter or two different ("complcated") */
-        private fun similar(a: String, b: String): Boolean {
+        fun similar(a: String, b: String): Boolean {
             val x = norm(a)
             val y = norm(b)
             if (x == y) return true
             val n = maxOf(x.length, y.length)
             if (n == 0 || kotlin.math.abs(x.length - y.length) > n / 6) return false
+            return lettersOff(x, y) <= n / 6
+        }
+
+        /** how many letters to change, add or leave out to make one the other */
+        fun lettersOff(x: String, y: String): Int {
             var prev = IntArray(y.length + 1) { it }
             for (i in 1..x.length) {
                 val cur = IntArray(y.length + 1)
@@ -569,7 +575,7 @@ class Dub(private val ctx: Context) {
                 for (j in 1..y.length) cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (x[i - 1] == y[j - 1]) 0 else 1)
                 prev = cur
             }
-            return prev[y.length] <= n / 6
+            return prev[y.length]
         }
         /** a name and a colon near the start ("Jason: …", "EESAME Jason: …", "Kolt & Associates: …") */
         private val NAMED = Regex("^.{1,46}?[A-Za-z]:\\s")

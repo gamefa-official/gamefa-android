@@ -149,7 +149,7 @@ object SubShop {
         val until = n.optLong("until")
         if (until <= now) return null
         return if (n.optLong("start") > 0) "آزمایش رایگان شما تا ساعت ${at(until)} باز است ✓ زیرنویس و دوبله کار می‌کند. برای بعد از آن، همین‌جا اشتراک بخرید."
-        else "${fa((until - now + 1800) / 3600)} ساعت آزمایش رایگان دارید ✓ زمانش از اولین ترجمه شروع می‌شود، نه از حالا. برای بعد از آن، همین‌جا اشتراک بخرید."
+        else "${fa((until - now + 1800) / 3600)} ساعت آزمایش رایگان دارید ✓ زمانش از اولین ورود شما بعد از نصب حساب می‌شود، چه بازی کنید چه نکنید. برای بعد از آن، همین‌جا اشتراک بخرید."
     }
 
     /** gamefa's Telegram for questions about the subscription (the owner writes it in the panel); null: none */
@@ -244,6 +244,64 @@ object SubShop {
                 busy = false
                 note = said
                 changed?.invoke()
+            }
+        }.start()
+    }
+
+    const val SEE = "دیدن رسید"
+
+    /** the payment whose receipt an active member is shown: the newest one with a picture; null: none (a server before gtr 0.76.9 too) */
+    fun seen(j: JSONObject): Long? = list(j.optJSONArray("pays")).firstOrNull { it.optBoolean("pic") }?.optLong("id")
+
+    private var seeing = false
+
+    /** 0.6.63 (owner 2026-12-25: "the member must be able to see their own receipt, with a button on the subscription page") */
+    private fun see(act: Activity, k: Kit, id: Long) {
+        if (seeing) return
+        seeing = true
+        android.widget.Toast.makeText(act, "در حال گرفتن عکس رسید…", android.widget.Toast.LENGTH_SHORT).show()
+        val app = act.applicationContext
+        Thread {
+            var why = "عکس رسید نیامد؛ اینترنت را بررسی کنید و دوباره بزنید."
+            val pic = try {
+                val c = URL(Sub.url(Gamefa.token(app)) + "&pic=$id").openConnection() as HttpURLConnection
+                try {
+                    c.connectTimeout = 10000
+                    c.readTimeout = 40000
+                    if (c.responseCode == 200) {
+                        val b = c.inputStream.use { it.readBytes() }
+                        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, o)
+                        // (a phone's whole photo is far larger than the screen)
+                        var n = 1
+                        while (maxOf(o.outWidth, o.outHeight) / n > 2600) n *= 2
+                        android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = n })
+                            ?: null.also { why = "عکس این رسید روی این دستگاه باز نمی‌شود." }
+                    } else null.also { if (c.responseCode == 404) why = "عکس این رسید پیدا نشد." }
+                } finally {
+                    c.disconnect()
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("gfa-sub", "receipt", e)
+                Gtr.failed()
+                null
+            }
+            main.post {
+                seeing = false
+                if (act.isFinishing || act.isDestroyed) return@post
+                if (pic == null) return@post android.widget.Toast.makeText(act, why, android.widget.Toast.LENGTH_LONG).show()
+                val m = act.resources.displayMetrics
+                lateinit var d: android.app.Dialog
+                val close = k.button("بستن", primary = true) { d.dismiss() }
+                d = k.dialog(k.card(16, ImageView(act).apply {
+                    setImageBitmap(pic)
+                    adjustViewBounds = true
+                    maxHeight = (m.heightPixels * 0.72).toInt()
+                    contentDescription = "رسید"
+                    layoutParams = LinearLayout.LayoutParams(-1, -2)
+                }, k.gap(12), close))
+                d.show()
+                close.requestFocus()
             }
         }.start()
     }
@@ -345,6 +403,7 @@ object SubShop {
                     col.addView(k.card(14, *mine(j, System.currentTimeMillis() / 1000).map { (what, said) ->
                         k.row(k.grow(k.muted(what)), k.text(said, k.base, k.text, k.bold)).apply { setPadding(0, k.dp(5), 0, k.dp(5)) }
                     }.toTypedArray()), wide())
+                    seen(j)?.let { id -> col.addView(outline(SEE) { see(act, k, id) }, wide()) }
                     col.addView(k.muted("با همین حساب روی یک موبایل، یک کامپیوتر و یک تلویزیون (برنامهٔ گیمفا بدون گوشی) کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", small = true), wide())
                 } else if (new != null) col.addView(k.text(new, k.base, k.ok, k.bold))
                 else if (!j.optBoolean("waiting")) col.addView(k.text(if (Sub.get(act).free) "ترجمه فعلاً برای همه رایگان است؛ از حالا می‌توانید اشتراک بخرید." else "اشتراک ندارید. زیرنویس و دوبلهٔ فارسی با اشتراک باز می‌شود؛ سایت، پیام‌ها و نقشه رایگان است."))
@@ -371,6 +430,7 @@ object SubShop {
                     for (p in pays) {
                         val why = p.optString("why")
                         col.addView(k.muted("${day(p.optLong("at"))} · ${p.optString("plan")} · ${money(p.optLong("price"))} · ${p.optString("text")}${if (why.isEmpty()) "" else ": $why"}", small = true), wide(4))
+                        if (p.optBoolean("pic")) col.addView(outline(SEE) { see(act, k, p.optLong("id")) }, wide(4))
                     }
                 }
             } else col.addView(k.muted(note.ifEmpty { "در حال گرفتن…" }))

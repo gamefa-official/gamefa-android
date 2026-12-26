@@ -326,11 +326,26 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                     if (url.startsWith(Gamefa.SITE)) prefs.edit().putString("site_last", url).apply()
                     // nothing wider than the screen (a wide embed or table scrolls inside itself instead)
                     view.evaluateJavascript("(function(){var s=document.createElement('style');s.textContent='html,body{max-width:100%;overflow-x:clip}';document.head&&document.head.appendChild(s)})()", null)
+                    // F245: a guest's page while the app is logged in: the site is asked for the login, and the page read again
+                    if (SiteLogin.ours(url)) view.evaluateJavascript(SiteLogin.MEMBER_JS) { r ->
+                        if (web !== view || view.url != url || (r != "true" && r != "false")) return@evaluateJavascript
+                        when (site.page(r == "true", Gamefa.token(act), now())) {
+                            SiteLogin.Step.RELOAD -> view.reload()
+                            SiteLogin.Step.ASK -> siteLogin { if (it && view.url == url) view.reload() }
+                            SiteLogin.Step.NOTHING -> {}
+                        }
+                    }
                 }
 
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val u = request.url
                     val host = u.host ?: ""
+                    // F245: the site's login page, asked for by a link or a page: the app's own login instead (its form only when refused)
+                    if (request.isForMainFrame && SiteLogin.isLogin(u.toString()) && site.mayAsk(Gamefa.token(act), now())) {
+                        val to = SiteLogin.target(u.toString()).ifEmpty { view.url?.takeIf { SiteLogin.ours(it) && !SiteLogin.isLogin(it) } ?: (Gamefa.SITE + "/") }
+                        siteLogin { ok -> if (!ok) view.loadUrl(u.toString()) else if (to == view.url) view.reload() else view.loadUrl(to) }
+                        return true
+                    }
                     if ((u.scheme == "https" || u.scheme == "http") && (host == "gamefa.com" || host.endsWith(".gamefa.com"))) return false
                     try {
                         act.startActivity(Intent(Intent.ACTION_VIEW, u))
@@ -387,7 +402,26 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         return w
     }
 
-    private var webLogin = false
+    /** F245: the app's login on the site inside it */
+    private val site = SiteLogin()
+    private fun now() = android.os.SystemClock.elapsedRealtime()
+
+    /** the site asked for the login by the app's key; [then] on the main thread, true when the web view is logged in now */
+    private fun siteLogin(then: (Boolean) -> Unit) {
+        val token = Gamefa.token(act)
+        site.asked(now())
+        progress?.let { it.progress = 8; it.visibility = View.VISIBLE }
+        Thread {
+            val r = SiteLogin.ask(token)
+            main.post {
+                if (web == null || act.isFinishing || Gamefa.token(act) != token) return@post
+                progress?.visibility = View.GONE
+                site.answered(r)
+                if (r != null) SiteLogin.wanted(act, false)
+                then(r == true)
+            }
+        }.start()
+    }
 
     /**
      * owner 2026-11-22 ("«سایت» only opens the app's browser"): the browser as it is - the page the menu or
@@ -411,14 +445,10 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         }
         if (loaded != url) {
             loaded = url
-            // gamefa (gft-app-login 1.2.0): not logged in on the site yet -> the app's key logs a plain
-            // member in (POST, the key never in an address), then on to the page. Once a run.
-            val cookies = CookieManager.getInstance().getCookie(Gamefa.SITE) ?: ""
-            val token = Gamefa.token(act)
-            if (!webLogin && token.isNotEmpty() && !cookies.contains("wordpress_logged_in_")) {
-                webLogin = true
-                val body = "token=" + java.net.URLEncoder.encode(token, "UTF-8") + "&to=" + java.net.URLEncoder.encode(url, "UTF-8")
-                w.postUrl(Gamefa.SITE + "/?gfapp_web=1", body.toByteArray())
+            // gamefa (gft-app-login 1.2.0): not logged in on the site yet -> the app's key logs a plain member in, then on to the page
+            // (F245: also after a new login in the app, for the same member on the site)
+            if ((!SiteLogin.hasCookie() || SiteLogin.isWanted(act)) && site.mayAsk(Gamefa.token(act), now())) {
+                siteLogin { if (loaded == url) w.loadUrl(url) else if (it) w.reload() }
             } else {
                 w.loadUrl(url)
             }
@@ -749,7 +779,8 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
     /** owner 2026-11-22: the new version is downloaded; the player only presses «نصب». */
     private fun installBanner() {
         banner.removeAllViews()
-        banner.addView(k.text("نسخهٔ تازهٔ برنامه دریافت شد", k.base - 1f, Color.WHITE, k.bold), LinearLayout.LayoutParams(0, -2, 1f))
+        val v = about?.readyVersion() ?: ""
+        banner.addView(k.text(if (v.isNotEmpty() && About.goingBack(v)) "نسخهٔ اصلی ($v) دریافت شد" else "نسخهٔ تازهٔ برنامه دریافت شد", k.base - 1f, Color.WHITE, k.bold), LinearLayout.LayoutParams(0, -2, 1f))
         banner.addView(bannerButton("نصب") { about?.installReady() })
         // (0.4.94, owner: the install said "There was a problem parsing the package": downloaded again from the start)
         banner.addView(bannerButton("دانلود دوباره") {
@@ -906,7 +937,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                 return
             }
             banner.removeAllViews()
-            banner.addView(k.text("نسخهٔ تازهٔ برنامه آمده: $v", k.base - 1f, Color.WHITE, k.bold), LinearLayout.LayoutParams(0, -2, 1f))
+            banner.addView(k.text(if (About.goingBack(v)) "برگشت به نسخهٔ اصلی: $v" else "نسخهٔ تازهٔ برنامه آمده: $v", k.base - 1f, Color.WHITE, k.bold), LinearLayout.LayoutParams(0, -2, 1f))
             banner.addView(TextView(act).apply {
                 text = "دریافت"
                 textSize = 14f

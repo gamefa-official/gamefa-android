@@ -63,10 +63,12 @@ class LooksPanel(h: Host) : Panel(h) {
             for (t in listOf(sBefore, sNow)) t.typeface = SubStyle.face(ctx)
             sNow.textSize = size * 0.8f
             sNow.setTextColor(SubStyle.color(ctx))
-            sNow.text = SubStyle.styled(ctx, "Jason: We should check the marina before the storm.", "جیسون: باید قبل از طوفان یه سر به اسکله بزنیم.")
+            sNow.text = if (GameOwn.switches(GamePick.now(cfg))) SubStyle.styled(ctx, "Jason: We should check the marina before the storm.", "جیسون: باید قبل از طوفان یه سر به اسکله بزنیم.")
+                else SubStyle.styled(ctx, "Stranger: We should leave before the storm.", "غریبه: باید قبل از طوفان راه بیفتیم.")
             sBefore.textSize = size * 0.5f
             sBefore.setTextColor(Color.argb(110, 255, 255, 255))
-            sBefore.text = SubStyle.styled(ctx, "Lucia: You coming or not?", "لوسیا: میای یا نه؟")
+            sBefore.text = if (GameOwn.switches(GamePick.now(cfg))) SubStyle.styled(ctx, "Lucia: You coming or not?", "لوسیا: میای یا نه؟")
+                else SubStyle.styled(ctx, "Traveler: You coming or not?", "مسافر: میای یا نه؟")
             sBefore.visibility = if (SubStyle.before(ctx)) View.VISIBLE else View.GONE
             sTip.visibility = if (SubStyle.tips(ctx)) View.VISIBLE else View.GONE
         }

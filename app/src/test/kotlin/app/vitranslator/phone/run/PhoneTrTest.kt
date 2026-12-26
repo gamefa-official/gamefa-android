@@ -1,0 +1,124 @@
+package app.vitranslator.phone.run
+
+import app.vitranslator.phone.ui.PhoneTrCard
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** F246 (owner 2026-12-26): the phone's own translation: its words before and after, whom it is for, when it steps in. */
+class PhoneTrTest {
+    private val now = 1_800_000_000L
+
+    @Test
+    fun `what players say is said plainly first`() {
+        for ((en, plain) in listOf(
+            "Locals: What the fuck are you doing? No!" to "Locals: What are you doing? No!",
+            "l'm gonna get outta here" to "I'm going to get out of here",
+            "He ain't comin' back." to "He is not coming back.",
+            "Lunatic motherfucker!" to "Lunatic bastard!",
+            "Shut the fuck up!" to "Shut up!",
+            "I got to find 'em" to "I got to find them",
+            "You've gotta be fucking kidding me" to "You've got to be kidding me",
+            "WE NEED TO LEAVE NOW" to "We need to leave now",
+            "Jason: Move, move! Andrea: God damn it." to "Jason: Move, move! Andrea: Damn it.",
+        )) assertEquals(plain, PhoneWords.plain(en))
+    }
+
+    @Test
+    fun `a clean line is left as it is`() {
+        for (s in listOf("Lucia: Open the van.", "Is this the class? It is a glass.", "Let's meet at the marina before the storm.", "Mr. Smith will see you.", "The assassin passed the bass.", "I shall ask."))
+            assertEquals(s, PhoneWords.plain(s))
+    }
+
+    @Test
+    fun `sentence by sentence`() {
+        assertEquals(listOf("One pair.", "Go to the penthouse"), PhoneWords.sentences("One pair. Go to the penthouse"))
+        assertEquals(listOf("Mr. Smith is here."), PhoneWords.sentences("Mr. Smith is here."))
+    }
+
+    @Test
+    fun `its Persian is tidied, the names in Persian letters`() {
+        val names = mapOf("Lucia" to "لوسیا")
+        assertEquals("لوسیا: او می\u200cآید؟", PhoneWords.shown("Lucia: Is he coming?", "Lucia: او مي آيد?") { names[it] })
+        assertEquals("خانه\u200cها", PhoneWords.shown("Houses here", "خانه ها"))
+    }
+
+    @Test
+    fun `no ugly word, no made up line, no English`() {
+        assertEquals("لعنتی", PhoneWords.shown("Damn!", "فاک"))
+        for (bad in listOf("چه سکس خوبی", "This is English", "Roxy goes home و", "", "بله بله بله بله بله بله")) assertNull(bad, PhoneWords.shown("Some line here", bad))
+        assertNull(PhoneWords.shown("Hi.", "سلام ".repeat(30)))
+        // (words that only look like one)
+        for (good in listOf("اکنون می\u200cرویم", "کسی این\u200cجا نیست", "دیکتاتور رفت", "کیرا متز")) assertNotNull(good, PhoneWords.shown("A line of the game", good))
+    }
+
+    @Test
+    fun `the larger model gives its translation and nothing about it`() {
+        assertEquals("بیا بریم.", PhoneWords.answer("Let's go.", "بیا بریم."))
+        for (bad in listOf("**بیا بریم**", "ترجمه: بیا بریم.", "بیا بریم.\n(غیررسمی)\nیا: بریم", "(بیا بریم)")) assertNull(bad, PhoneWords.answer("Let's go.", bad))
+        assertNotNull(PhoneWords.answer("Can you translate this?", "می\u200cتونی اینو ترجمه کنی؟"))
+    }
+
+    @Test
+    fun `the names are in the line before the larger model sees it`() {
+        assertEquals("آرتور مورگان: Dutchess and داچ", PhoneTr.named("Arthur Morgan: Dutchess and Dutch", mapOf("Arthur" to "آرتور", "Arthur Morgan" to "آرتور مورگان", "Dutch" to "داچ")))
+    }
+
+    /** (owner 2026-12-26: "when it is over nothing may be open, not even the phone's own translation"): `answer` asks Sub before
+     *  any translation, the phone's too, and PhoneTr itself is open only while Sub is */
+    @Test
+    fun `open in the free hours and with a subscription, shut after them, without the internet too`() {
+        fun s(j: String) = Sub.of(200, JSONObject(j), now)!!
+        assertTrue(s("""{"ok":true,"required":true,"until":${now + 86400}}""").active(now))
+        val free = s("""{"ok":true,"required":true,"until":${now + 3600},"newcomer":{"until":${now + 3600},"start":${now - 60}}}""")
+        assertTrue(free.active(now) && !free.active(now + 3601))
+        val src = java.io.File("src/main/kotlin/app/vitranslator/phone/run")
+        val answer = java.io.File(src, "Offline.kt").readText().substringAfter("private fun answer(body: String)")
+        assertTrue(answer.indexOf("if (!Sub.allowed(ctx)) return subClosed(ctx)") in 0 until answer.indexOf("withPhone("))
+        assertTrue("fun mine(ctx: Context): Boolean = Sub.allowed(ctx)" in java.io.File(src, "PhoneTr.kt").readText())
+    }
+
+    @Test
+    fun `the server first, the phone at once only while it does not answer`() {
+        PhoneTr.serverAnswered()
+        assertEquals(PhoneTr.PATIENCE_MS, PhoneTr.patience(1000))
+        PhoneTr.serverFailed(1000)
+        assertEquals(0L, PhoneTr.patience(1000 + PhoneTr.DOWN_MS - 1))
+        assertEquals(PhoneTr.PATIENCE_MS, PhoneTr.patience(1000 + PhoneTr.DOWN_MS))
+        PhoneTr.serverFailed(1000)
+        PhoneTr.serverAnswered()
+        assertEquals(PhoneTr.PATIENCE_MS, PhoneTr.patience(1001))
+    }
+
+    @Test
+    fun `its lines are known by their Persian, with the name or without`() {
+        assertFalse(PhoneTr.made("لوسیا: بیا بریم."))
+        PhoneTr.remember("لوشیا: بیا بریم.")
+        assertTrue(PhoneTr.made("لوسیا: بیا بریم") && PhoneTr.made("بیا بریم.") && PhoneTr.made("یک خط دیگر\nلوسیا: بیا بریم"))
+        assertFalse(PhoneTr.made("لوسیا: نه، بمون."))
+    }
+
+    @Test
+    fun `which phones the strong model is for`() {
+        assertNull(Gemma.cannot(true, 7400, false))
+        assertNotNull(Gemma.cannot(true, 5600, false))
+        assertNotNull(Gemma.cannot(false, 7400, false))
+        assertNotNull(Gemma.cannot(true, 7400, true))
+    }
+
+    @Test
+    fun `the player is told that gamefa's own is better`() {
+        assertTrue("پایین‌تر" in PhoneTrCard.QUALITY && "هوش مصنوعی" in PhoneTrCard.QUALITY)
+    }
+
+    /** (0.6.68: seen here: ~790 MB written beside the model at its first load; in the app's own cache it would have been wiped each time) */
+    @Test
+    fun `what the strong model writes is kept with it and gone with it`() {
+        val g = java.io.File("src/main/kotlin/app/vitranslator/phone/run/Gemma.kt").readText()
+        assertTrue("cacheDir = cache.path" in g && "File(dir(ctx), \"cache\")" in g && "ctx.cacheDir" !in g && "dir(app).deleteRecursively()" in g)
+    }
+}

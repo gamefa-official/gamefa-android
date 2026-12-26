@@ -7,6 +7,9 @@
  * nothing else in the app) reads a /proc/cpuinfo that says Cortex-A53, the same instructions without the optional
  * ones, and it picks its ordinary NEON code. Everywhere else nothing is touched.
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* (sched.h: one core at a time) */
+#endif
 #include <jni.h>
 
 #if defined(__arm__)
@@ -14,6 +17,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <link.h>
+#include <sched.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -32,8 +36,8 @@ static void ill(int s)
 	siglongjmp(back, 1);
 }
 
-/* 1: the processor runs vsdot.s8, 0: it does not */
-int gf_dot_works(void)
+/* 1: this core runs vsdot.s8, 0: it does not */
+static int dot_here(void)
 {
 	struct sigaction sa, old;
 	memset(&sa, 0, sizeof(sa));
@@ -53,6 +57,30 @@ int gf_dot_works(void)
 		ok = 1;
 	}
 	sigaction(SIGILL, &old, NULL);
+	return ok;
+}
+
+/*
+ * 1: every core runs it, 0: one does not. (0.6.65: a TCL TV, Android 11: tried once it worked, and the library's own thread
+ * stopped at the same instruction seconds later: its cores are not all alike.) A core that is asleep cannot be tried:
+ * OcrCpu.kt keeps to the plain code once the app was closed this way.
+ */
+int gf_dot_works(void)
+{
+	cpu_set_t all, one;
+	int ok = dot_here();
+	if(!ok || sched_getaffinity(0, sizeof(all), &all) != 0)
+		return ok;
+	for(int i = 0; ok && i < CPU_SETSIZE; i++)
+	{
+		if(!CPU_ISSET(i, &all))
+			continue;
+		CPU_ZERO(&one);
+		CPU_SET(i, &one);
+		if(sched_setaffinity(0, sizeof(one), &one) == 0)
+			ok = dot_here();
+	}
+	sched_setaffinity(0, sizeof(all), &all);
 	return ok;
 }
 

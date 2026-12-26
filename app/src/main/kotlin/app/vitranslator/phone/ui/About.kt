@@ -164,11 +164,17 @@ class About(private val act: Activity, private val k: Kit) {
         setOnClickListener { click() }
     }
 
+    /** «نسخهٔ 0.6.59 (بتا)»; the server may name everyone's version after the page was first drawn */
+    private val versionLine = k.text("", k.base - 1f, k.muted).apply { gravity = Gravity.CENTER }
+    private fun versionText() = "نسخهٔ " + BuildConfig.VERSION_NAME +
+        (if (TEST) " (آزمایشی، ساخت " + BuildConfig.TEST_BUILD + ")" else app.vitranslator.phone.Updater.betaWord(act))
+
     fun draw() {
+        app.vitranslator.phone.Updater.versionLine(versionLine, ::versionText)
         if (body.childCount > 0) return
         body.addView(ImageView(act).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(k.dp(88), k.dp(88)))
         body.addView(k.text("Gamefa", k.base + 8f, k.text, k.heavy).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(12), 0, 0) })
-        body.addView(k.text("نسخهٔ " + BuildConfig.VERSION_NAME + (if (TEST) " (آزمایشی، ساخت " + BuildConfig.TEST_BUILD + ")" else ""), k.base - 1f, k.muted).apply { gravity = Gravity.CENTER })
+        body.addView(versionLine)
         body.addView(k.text(
             "برنامهٔ رسمی گیمفا برای گیمرهای فارسی‌زبان: زیرنویس و دوبلهٔ فارسی بازی‌ها، خبرها و مطالب سایت، پروفایل و پیام‌های خصوصی شما.",
             k.base - 0.5f, k.text,
@@ -205,7 +211,7 @@ class About(private val act: Activity, private val k: Kit) {
         // owner 2026-11-21: players write their problem to support (it reaches the owner on Telegram too);
         // 2026-11-23 (owner: "support under the update, above what's new")
         supportCol.addView(k.h3("پیام به پشتیبانی"))
-        supportCol.addView(k.muted("مشکل، خطا یا پیشنهادتان را دقیق بنویسید (چه کردید و چه پیامی آمد). جواب را در پیام‌های گیمفا می‌گیرید.", small = true).apply {
+        supportCol.addView(k.muted("مشکل، خطا یا پیشنهادتان را دقیق بنویسید (چه کردید و چه پیامی آمد). جواب‌ها را در «تاریخچهٔ جواب‌های پشتیبانی» (همین پایین) می‌توانید ببینید.", small = true).apply {
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.3f)
         })
@@ -280,27 +286,14 @@ class About(private val act: Activity, private val k: Kit) {
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) } })
         supportCol.addView(supportMsg)
         // owner 2026-11-23 ("under «send to support» the history of the answers gamefa gave them"): every answer in a window
-        supportCol.addView(TextView(act).apply {
-            text = "تاریخچهٔ جواب‌های پشتیبانی"
-            textSize = 14f
-            setTextColor(k.text)
-            gravity = Gravity.CENTER
-            background = k.round(k.panel, 14, k.line, 1)
-            setPadding(k.dp(16), k.dp(10), k.dp(16), k.dp(10))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
-            setOnClickListener { answers() }
-        })
+        // (0.6.59, owner 2026-12-25: "the history, send and the Telegram group: the buttons of one size")
+        supportCol.addView(k.button("تاریخچهٔ جواب‌های پشتیبانی") { answers() }
+            .apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
         // 0.6.20 (owner 2026-12-17: "the app's Telegram group, always there, under the history of support's messages")
-        supportCol.addView(TextView(act).apply {
-            text = "گروه تلگرامی برنامه"
-            textSize = 16f
-            typeface = k.bold
+        supportCol.addView(k.button("گروه تلگرامی برنامه") { telegram() }.apply {
             setTextColor(android.graphics.Color.WHITE)
-            gravity = Gravity.CENTER
-            background = k.round(android.graphics.Color.rgb(34, 139, 204), 14)
-            setPadding(k.dp(16), k.dp(13), k.dp(16), k.dp(13))
+            background = k.round(android.graphics.Color.rgb(34, 139, 204), 10)
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
-            setOnClickListener { telegram() }
         })
 
 
@@ -455,7 +448,7 @@ class About(private val act: Activity, private val k: Kit) {
             setOnClickListener {
                 android.app.AlertDialog.Builder(act)
                     .setTitle("مجوزهای متن‌باز")
-                    .setMessage("این برنامه بر پایهٔ نرم‌افزارهای متن‌باز ساخته شده و با همان مجوز منتشر می‌شود (GNU AGPL-3.0؛ بدون هیچ ضمانتی):\n\n• VI Translator (AGPL-3.0)\n• chiaki-ng (AGPL-3.0)\n\nکد این برنامه: github.com/gamefa-official/gamefa-android")
+                    .setMessage("این برنامه بر پایهٔ نرم‌افزارهای متن‌باز ساخته شده و با همان مجوز منتشر می‌شود (GNU AGPL-3.0؛ بدون هیچ ضمانتی):\n\n• VI Translator (AGPL-3.0)\n• chiaki-ng (AGPL-3.0)\n• LiteRT-LM (Apache-2.0)\n• مدل Gemma 4 گوگل (Apache-2.0: apache.org/licenses/LICENSE-2.0)\n\nکد این برنامه: github.com/gamefa-official/gamefa-android")
                     .setPositiveButton("باشه", null)
                     .show()
             }
@@ -533,16 +526,17 @@ class About(private val act: Activity, private val k: Kit) {
         val on = betaOn(act)
         betaRow.addView(k.column(
             k.row(k.grow(k.text("نسخهٔ آزمایشی (بتا)", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
-            k.muted("کارهای تازه را زودتر از بقیه می‌گیرید و امتحان می‌کنید؛ ممکن است هنوز ایراد داشته باشند. اگر چیزی درست کار نکرد، از «پیام به پشتیبانی» بگویید. هر وقت خاموشش کنید، همین نسخه می‌ماند تا نسخهٔ بعدی برای همه بیاید.", small = true),
+            k.muted("کارهای تازه را زودتر از بقیه می‌گیرید و امتحان می‌کنید؛ ممکن است هنوز ایراد داشته باشند. اگر چیزی درست کار نکرد، از «پیام به پشتیبانی» بگویید. هر وقت خاموشش کنید، آخرین نسخهٔ اصلی (همان که همه دارند) دریافت می‌شود و با «نصب» به آن برمی‌گردید؛ حساب و تنظیمات شما می‌ماند.", small = true),
         ).apply {
             background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
             setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
             setOnClickListener {
-                act.getSharedPreferences("gamefa", 0).edit().putBoolean("beta_updates", !on).remove("update_checked").apply()
+                act.getSharedPreferences("gamefa", 0).edit().putBoolean("beta_updates", !on).putBoolean("beta_back", on).remove("update_checked").apply()
                 drawBeta()
                 ask(act) { j ->
                     dropWithdrawn(j)
-                    if (!downloading && readyName.isEmpty()) check(auto = autoOn(act))
+                    // (switched off: everyone's version is fetched at once, the switch being the player's yes)
+                    if (!downloading && readyName.isEmpty()) check(auto = autoOn(act) || j?.optBoolean("back") == true)
                 }
             }
         })
@@ -551,7 +545,7 @@ class About(private val act: Activity, private val k: Kit) {
     /** What is downloading, or waiting for «نصب», is no longer offered (a beta taken back, or betas switched off): it goes. */
     private fun dropWithdrawn(j: org.json.JSONObject?): Boolean {
         val has = if (downloading) Dl.version else readyVersion()
-        if (TEST || j == null || !withdrawn(has, version(j))) return false
+        if (TEST || j == null || !withdrawn(has, version(j), BuildConfig.VERSION_NAME)) return false
         if (downloading) {
             dlRun++
             kick()
@@ -651,7 +645,7 @@ class About(private val act: Activity, private val k: Kit) {
                     action.setOnClickListener { check() }
                 }
                 v.isEmpty() || urls.isEmpty() || !isNewer(j) -> {
-                    status.text = "شما آخرین نسخه را دارید ✓"
+                    status.text = if (j.optBoolean("none")) "فعلاً همین نسخه می‌ماند؛ نسخهٔ بعدی خودش می‌آید." else "شما آخرین نسخه را دارید ✓"
                     action.text = "دوباره بررسی کن"
                     action.setOnClickListener { check() }
                 }
@@ -661,7 +655,7 @@ class About(private val act: Activity, private val k: Kit) {
                     if (auto) {
                         download(urls, v, sha, size)
                     } else {
-                        status.text = "نسخهٔ تازه آماده است: $v"
+                        status.text = if (goingBack(v)) "نسخهٔ اصلی آماده است: $v" else "نسخهٔ تازه آماده است: $v"
                         action.text = "دریافت نسخهٔ $v"
                         action.setOnClickListener { download(urls, v, sha, size) }
                     }
@@ -898,7 +892,7 @@ class About(private val act: Activity, private val k: Kit) {
         bar.progress = 100
         bar.visibility = View.GONE
         checkBtn.visibility = View.GONE
-        status.text = "نسخهٔ تازه دریافت شد. «نصب» را بزنید و در صفحهٔ اندروید «به‌روزرسانی» یا «نصب» را تأیید کنید. اگر نصب خطا داد، «دانلود دوباره» را بزنید."
+        status.text = (if (goingBack(readyVersion())) "نسخهٔ اصلی (${readyVersion()}) دریافت شد" else "نسخهٔ تازه دریافت شد") + ". «نصب» را بزنید و در صفحهٔ اندروید «به‌روزرسانی» یا «نصب» را تأیید کنید. اگر نصب خطا داد، «دانلود دوباره» را بزنید."
         action.visibility = View.VISIBLE
         action.text = "نصب"
         action.setOnClickListener { installReady() }
@@ -977,7 +971,7 @@ class About(private val act: Activity, private val k: Kit) {
         fun isNewer(j: org.json.JSONObject?): Boolean {
             if (j == null) return false
             return if (TEST) j.optInt("build") > app.vitranslator.phone.BuildConfig.TEST_BUILD
-            else Shell.newer(j.optString("version"), BuildConfig.VERSION_NAME)
+            else !j.optBoolean("none") && (j.optBoolean("back") || Shell.newer(j.optString("version"), BuildConfig.VERSION_NAME))
         }
 
         /** the update being downloaded (its .part) or downloaded and waiting for «نصب»: never cleaned away */
@@ -993,18 +987,39 @@ class About(private val act: Activity, private val k: Kit) {
         /** is the beta file's version the one to offer? only when newer than everyone's (a finished beta is the same version) */
         fun takeBeta(all: String, beta: String) = beta.isNotEmpty() && Shell.newer(beta, all)
 
-        /** [has], downloaded or downloading, is newer than all that is offered now: it was taken back */
-        fun withdrawn(has: String, offered: String) = has.isNotEmpty() && offered.isNotEmpty() && Shell.newer(has, offered)
+        /** [has], downloaded or downloading, is newer than all that is offered now: it was taken back; or it was everyone's
+         *  version to go back to from a beta, [installed], which is wanted again */
+        fun withdrawn(has: String, offered: String, installed: String) =
+            has.isNotEmpty() && offered.isNotEmpty() && (Shell.newer(has, offered) || (has != offered && !Shell.newer(has, installed)))
 
-        /** The version offered to this phone: everyone's, or with the switch on the beta when that is newer; null: no answer. */
+        /** [v], waiting for «نصب», is everyone's version for a player leaving a beta */
+        fun goingBack(v: String) = !TEST && Shell.newer(BuildConfig.VERSION_NAME, v)
+
+        /** The version offered to this phone: everyone's, or with the switch on the beta when that is newer; null: no answer.
+         *  "back": everyone's, older than this beta, after the switch was turned off; "none": nothing Android would take. */
         fun ask(ctx: android.content.Context, done: (org.json.JSONObject?) -> Unit) {
             val url = app.vitranslator.phone.Gtr.url
             Api.get(url + updateFile()) { all ->
-                if (all != null && !TEST) ctx.getSharedPreferences("gamefa", 0).edit().putString("public_v", version(all)).apply()
-                if (all == null || !betaOn(ctx)) return@get done(all)
+                if (all != null && !TEST) app.vitranslator.phone.Updater.heard(ctx, version(all))
+                if (all == null || TEST) return@get done(all)
+                if (!betaOn(ctx)) return@get fitting(ctx, all, done)
                 Api.get("$url/dl/app-beta.json") { b ->
-                    done(if (b != null && b.optString("url").isNotEmpty() && takeBeta(version(all), version(b))) b else all)
+                    fitting(ctx, if (b != null && b.optString("url").isNotEmpty() && takeBeta(version(all), version(b))) b else all, done)
                 }
+            }
+        }
+
+        private fun fitting(ctx: android.content.Context, want: org.json.JSONObject, done: (org.json.JSONObject?) -> Unit) {
+            val p = ctx.getSharedPreferences("gamefa", 0)
+            val me = BuildConfig.VERSION_NAME
+            val back = goingBack(version(want)) && !betaOn(ctx) && p.getBoolean("beta_back", false)
+            // (back on everyone's version, or past it)
+            if (!goingBack(version(want)) && p.contains("beta_back")) p.edit().remove("beta_back").apply()
+            if (!back && !Shell.newer(version(want), me)) return done(want)
+            val code = app.vitranslator.phone.Updater.code(ctx)
+            if (app.vitranslator.phone.Updater.fits(want, me, code)) return done(want.put("back", back))
+            Api.get(app.vitranslator.phone.Gtr.url + "/dl/app-steps.json") { s ->
+                done(s?.let { app.vitranslator.phone.Updater.step(want, it, code).put("back", back) })
             }
         }
 

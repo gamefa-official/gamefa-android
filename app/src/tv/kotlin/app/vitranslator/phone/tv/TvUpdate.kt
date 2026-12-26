@@ -24,6 +24,8 @@ internal object TvUpdate {
 
     private const val FILE = "/dl/tvsolo.json"
     private const val BETA_FILE = "/dl/tvsolo-beta.json"
+    private const val STEPS_FILE = "/dl/tvsolo-steps.json"
+    private const val MIN_FILE = "/dl/min.json"
     private const val EVERY_MS = 12 * 60 * 60 * 1000L
 
     @Volatile
@@ -38,13 +40,13 @@ internal object TvUpdate {
     var percent = 0
         private set
 
-    /** what the server says, when it is newer than [current] and whole */
+    /** what the server says, when it is newer than [current] (or the way back from a beta) and whole */
     fun read(json: String, current: String): New? {
         val o = JSONObject(json)
         val v = o.optString("version")
         val sha = o.optString("sha256").lowercase()
         val urls = listOf(o.optString("url"), o.optString("mirror"), Gtr.swap(o.optString("mirror"))).filter { it.startsWith("https://") }.distinct()
-        if (!Updater.newer(v, current) || urls.isEmpty() || sha.length != 64) return null
+        if (o.optBoolean("none") || !(o.optBoolean("back") || Updater.newer(v, current)) || urls.isEmpty() || sha.length != 64) return null
         return New(v, urls, sha, o.optLong("size"))
     }
 
@@ -52,7 +54,7 @@ internal object TvUpdate {
     fun beta(ctx: Context) = !BuildConfig.TEST_APP && ctx.getSharedPreferences("gamefa", 0).getBoolean("beta_updates", false)
 
     fun setBeta(ctx: Context, on: Boolean) {
-        ctx.getSharedPreferences("gamefa", 0).edit().putBoolean("beta_updates", on).apply()
+        ctx.getSharedPreferences("gamefa", 0).edit().putBoolean("beta_updates", on).putBoolean("beta_back", !on).apply()
         // (what was found under the other choice is not offered any more)
         if (state != State.LOADING) {
             found = null
@@ -79,15 +81,61 @@ internal object TvUpdate {
 
     private fun offered(ctx: Context): String {
         val all = get(FILE)
-        ctx.getSharedPreferences("gamefa", 0).edit().putString("public_v", JSONObject(all).optString("version")).apply()
-        return if (beta(ctx)) pick(all, try { get(BETA_FILE) } catch (e: IOException) { null }) else all
+        Updater.heard(ctx, JSONObject(all).optString("version"))
+        val want = if (beta(ctx)) pick(all, try { get(BETA_FILE) } catch (e: IOException) { null }) else all
+        val back = !beta(ctx) && ctx.getSharedPreferences("gamefa", 0).getBoolean("beta_back", false)
+        return fitting(want, back, BuildConfig.VERSION_NAME, Updater.code(ctx)) { get(STEPS_FILE) }
+    }
+
+    /** [want] as this app can take it: itself, the same under a higher number, or "none"; [back]: the beta was switched off, so
+     *  everyone's version is wanted even when it is older than [name] */
+    internal fun fitting(want: String, back: Boolean, name: String, code: Long, steps: () -> String): String {
+        val w = JSONObject(want)
+        val older = Updater.newer(name, w.optString("version"))
+        if (!(back && older) && !Updater.newer(w.optString("version"), name)) return want
+        val j = if (Updater.fits(w, name, code)) w else Updater.step(w, JSONObject(steps()), code)
+        return j.put("back", older).toString()
+    }
+
+    // ---- 0.6.64 (owner 2026-12-25: "the forced update's lock for the iPhone and the TV without a phone too"): min.json's "tvsolo", as the
+    // phone's "android": a version below it is not used. The last answer is kept, so no internet does not get round it.
+
+    /** (a test puts its own answer here) */
+    @Volatile
+    internal var minJson: () -> String = { get(MIN_FILE) }
+
+    private fun kept(ctx: Context) = ctx.applicationContext.getSharedPreferences("updates", Context.MODE_PRIVATE)
+
+    /** {the lowest version that may be used, what to say} of min.json; nothing forced when it does not say */
+    internal fun least(json: String): Pair<String, String> = JSONObject(json).let { it.optString("tvsolo").ifEmpty { "0.0.0" } to it.optString("msg") }
+
+    fun tooOld(ctx: Context) = !BuildConfig.TEST_APP && Updater.newer(kept(ctx).getString("force_min", "0.0.0") ?: "0.0.0", BuildConfig.VERSION_NAME)
+
+    /** Is this version not to be used? Never when the server has just said that there is nothing newer. */
+    fun locked(ctx: Context) = state != State.LATEST && tooOld(ctx)
+
+    fun lockedWhy(ctx: Context) = (kept(ctx).getString("force_msg", "") ?: "").ifBlank { "این نسخهٔ برنامه دیگر کار نمی‌کند. برای ادامه، همین‌جا «به‌روزرسانی» را بزنید." }
+
+    /** min.json asked now; [changed] on another thread, only when there was an answer */
+    fun askLeast(ctx: Context, changed: () -> Unit) {
+        if (BuildConfig.TEST_APP) return
+        Thread {
+            try {
+                val (min, msg) = least(minJson())
+                kept(ctx).edit().putString("force_min", min).putString("force_msg", msg).apply()
+                changed()
+            } catch (e: Exception) {
+                // (no answer: the last one stands)
+                android.util.Log.w("TvUpdate", "least", e)
+            }
+        }.start()
     }
 
     /** Asks the server: every 12 hours, or now ([asked]: from the button). [changed] on another thread. */
     fun look(ctx: Context, asked: Boolean = false, changed: () -> Unit) {
         if (BuildConfig.TEST_APP || state == State.LOOKING || state == State.LOADING) return
         val p = ctx.applicationContext.getSharedPreferences("updates", Context.MODE_PRIVATE)
-        if (!asked && (found != null || System.currentTimeMillis() - p.getLong("tv_looked", 0) < EVERY_MS)) return
+        if (!asked && Updater.hasHeard(ctx) && (found != null || System.currentTimeMillis() - p.getLong("tv_looked", 0) < EVERY_MS)) return
         state = State.LOOKING
         if (asked) changed()
         Thread {

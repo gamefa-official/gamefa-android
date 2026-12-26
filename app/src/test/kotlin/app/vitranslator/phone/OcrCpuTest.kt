@@ -21,4 +21,11 @@ class OcrCpuTest {
         for (p in listOf("0xc07", "0xc0f", "0xd03", "0xd04", "0xd07", "0xd08", "0xd09")) assertFalse(p, OcrCpu.named(info(p)))
         assertFalse(OcrCpu.named(""))
     }
+
+    @Test
+    fun `closed by an instruction it does not have, and nothing else`() {
+        assertTrue(OcrCpu.illegal(5, 4))
+        assertFalse(OcrCpu.illegal(5, 11))
+        assertFalse(OcrCpu.illegal(4, 4))
+    }
 }

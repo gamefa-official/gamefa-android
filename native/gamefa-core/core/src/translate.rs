@@ -472,6 +472,10 @@ pub struct Translator {
     model_dir: PathBuf,
     local: Option<LocalMt>,
     cache: HashMap<String, Segments>,
+    /// Gamefa, F246 (owner 2026-12-26: "the phone's own translation, only to be shown"): the last line came from the phone's simple
+    /// translator (`"rough": true` in the answer): shown now, kept nowhere, so the server's own is taken when it can be had.
+    pub rough: bool,
+    ahead_rough: bool,
     /// (a document's paragraphs translated together: see `document`)
     ahead: HashMap<String, String>,
     /// Arabic words for a highlighted English phrase (see `recolor`)
@@ -492,7 +496,7 @@ impl Translator {
             .timeout(Duration::from_secs(20))
             .build()
             .expect("http client");
-        Self { http, model_dir, local: None, cache: HashMap::new(), ahead: HashMap::new(), phrase_words: HashMap::new(), lang: String::new(), history: VecDeque::new(), cost_usd: 0.0, lines: 0, local_failed: None }
+        Self { http, model_dir, local: None, cache: HashMap::new(), rough: false, ahead_rough: false, ahead: HashMap::new(), phrase_words: HashMap::new(), lang: String::new(), history: VecDeque::new(), cost_usd: 0.0, lines: 0, local_failed: None }
     }
 
     /// `line` may contain button-icon placeholders "⟦n⟧" (see `ocr::text_with_icons`); `icons[n-1]` is
@@ -516,6 +520,7 @@ impl Translator {
             self.phrase_words.clear();
             self.history.clear();
         }
+        self.rough = false;
         let (protected, terms) = protect_terms(line);
         // nothing but kept terms ("GTA+"): nothing to translate
         let rest: String = protected.chars().filter(|c| c.is_alphabetic()).collect();
@@ -524,7 +529,9 @@ impl Translator {
         }
         let mut segs = self.translate_inner(cfg, &protected, phrases, icons, status)?;
         // (the phrasebook's hand-written lines carry no colours, and the translator may have missed one)
-        segs = self.recolor(cfg, segs, phrases, status);
+        if !self.rough {
+            segs = self.recolor(cfg, segs, phrases, status);
+        }
         if !terms.is_empty() {
             const AR_DIGITS: [char; 10] = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
             for seg in segs.iter_mut() {
@@ -645,7 +652,9 @@ impl Translator {
             }
         };
         self.lines += 1;
-        self.cache.insert(key, segs.clone());
+        if !self.rough {
+            self.cache.insert(key, segs.clone());
+        }
         Ok(segs)
     }
 
@@ -675,6 +684,9 @@ impl Translator {
                     let Ok(out) = self.mt_batch(cfg, &variants, status) else { return segs };
                     let w: Vec<String> =
                         out.iter().flat_map(|t| t.split_whitespace().map(ar_norm).collect::<Vec<_>>()).filter(|w| !w.is_empty()).collect();
+                    if self.rough {
+                        return segs;
+                    }
                     self.phrase_words.insert(bare.to_lowercase(), w.clone());
                     w
                 }
@@ -720,8 +732,10 @@ impl Translator {
             let mut known = DOCUMENT.lock().unwrap_or_else(|e| e.into_inner());
             known.extend(texts.iter().cloned());
         }
+        self.rough = false;
         if let Ok(out) = self.mt_batch(cfg, &texts, &|_| {}) {
             if out.len() == texts.len() {
+                self.ahead_rough = self.rough;
                 self.ahead = texts.into_iter().zip(out).collect();
             }
         }
@@ -730,6 +744,7 @@ impl Translator {
     fn mt_batch(&mut self, cfg: &Config, texts: &[String], status: &dyn Fn(String)) -> Result<Vec<String>> {
         if let [t] = texts {
             if let Some(got) = self.ahead.remove(t).filter(|g| g != t) {
+                self.rough |= self.ahead_rough;
                 return Ok(vec![got]);
             }
         }
@@ -858,6 +873,7 @@ impl Translator {
                     let why = v["error"].as_str().map(str::to_string).unwrap_or_else(|| text.chars().take(200).collect());
                     bail!("HTTP {}: {why}", code.as_u16());
                 }
+                self.rough |= v["rough"] == true;
                 match &v["translatedText"] {
                     Value::Array(_) => strings(&v["translatedText"], |t| t.as_str()),
                     Value::String(s) => Ok(vec![s.clone()]),

@@ -64,14 +64,8 @@ object DubMore {
      */
     fun leaveOut(waiting: Int, behind: Long, kind: Int): Boolean = behind > late(kind) || (waiting > 2 && behind > 6_000L) || waiting > 6
 
-    /** how long the same line is not said again, ms (a goal stays on the screen for minutes and is read again and again) */
-    fun again(kind: Int): Long = if (kind == TEXTS) 15 * 60_000L else 30_000L
-
-    /** [plain], a line without a name, is what [named] says (its name read later, or lost); a short "Okay." may be anyone's */
-    fun same(plain: String, named: String, alike: (String, String) -> Boolean): Boolean {
-        val c = Regex(":\\s").find(named.take(48)) ?: return false
-        return plain.count { it.isLetter() } >= 10 && alike(plain, named.substring(c.range.last + 1).trim())
-    }
+    /** a goal or a tip is on the screen for minutes: read once in this long, ms */
+    const val AGAIN_TEXTS = 15 * 60_000L
 
     private val PEOPLE = listOf("LOCAL", "LOCALS", "TOURIST", "TOURISTS", "VAGRANT", "VAGRANTS")
     /** (the whole name: "Taxi Driver" and the like are people of the missions) */

@@ -1,6 +1,7 @@
 package app.vitranslator.phone.tv
 
 import com.sun.net.httpserver.HttpServer
+import org.json.JSONObject
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertArrayEquals
@@ -55,6 +56,12 @@ class TvUpdateTest {
     private fun file() = File.createTempFile("tv-update", ".apk").apply { delete(); deleteOnExit() }
 
     @Test
+    fun the_least_version_that_may_be_used() {
+        assertEquals("0.6.61" to "m", TvUpdate.least("""{"android":"0.6.70","tvsolo":"0.6.61","msg":"m"}"""))
+        assertEquals("0.0.0", TvUpdate.least("""{"android":"0.6.70"}""").first)
+    }
+
+    @Test
     fun only_a_newer_and_whole_one() {
         assertNotNull(TvUpdate.read(json("0.6.55"), "0.6.54"))
         assertEquals("https://dl.gamefa.com/a.apk", TvUpdate.read(json("0.6.55"), "0.6.54")!!.urls[0])
@@ -103,5 +110,24 @@ class TvUpdateTest {
         assertFalse(TvUpdate.gone("0.6.58", json("0.6.58")))
         assertFalse(TvUpdate.gone("0.6.57", json("0.6.58")))
         assertFalse(TvUpdate.gone("0.6.58", "{}"))
+    }
+
+    /** owner 2026-12-25: the beta switched off: everyone's version comes, under a number Android takes */
+    @Test
+    fun back_from_a_beta() {
+        fun at(v: String, code: Int) = JSONObject(json(v)).put("code", code)
+        val steps = JSONObject().put("steps", org.json.JSONArray(listOf(at("0.6.57", 6581), at("0.6.58", 6582)))).toString()
+        val all = at("0.6.57", 6570).toString()
+        val back = TvUpdate.fitting(all, true, "0.6.58", 6580) { steps }
+        assertEquals("0.6.57", TvUpdate.read(back, "0.6.58")!!.version)
+        assertEquals(6581, JSONObject(back).optInt("code"))
+        // (not asked for: a newer one put on by hand stays, and nothing more is asked)
+        assertNull(TvUpdate.read(TvUpdate.fitting(all, false, "0.6.58", 6580) { error("asked") }, "0.6.58"))
+        // back on everyone's version: nothing to do; the next one as always
+        assertNull(TvUpdate.read(TvUpdate.fitting(all, true, "0.6.57", 6581) { error("asked") }, "0.6.57"))
+        assertEquals("0.6.59", TvUpdate.read(TvUpdate.fitting(at("0.6.59", 6590).toString(), true, "0.6.57", 6581) { error("asked") }, "0.6.57")!!.version)
+        // the beta again; and with no number left, nothing Android would refuse
+        assertEquals(6582, JSONObject(TvUpdate.fitting(at("0.6.58", 6580).toString(), false, "0.6.57", 6581) { steps }).optInt("code"))
+        assertNull(TvUpdate.read(TvUpdate.fitting(at("0.6.58", 6580).toString(), false, "0.6.57", 6582) { steps }, "0.6.57"))
     }
 }

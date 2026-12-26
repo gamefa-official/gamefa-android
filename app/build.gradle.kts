@@ -4,9 +4,10 @@ plugins {
 
 // The version: -Pversion=1.2.3 (the release workflow passes the tag's), else "dev" (a development
 // build: the app shows "vdev" and never offers itself an update). The version code grows with it
-// (1.2.3 -> 10203), so a newer release always installs over an older one; a dev build's is 1.
+// (1.2.3 -> 102030; gamefa: the last digit is for the same version once more under a higher number, with which a player
+// goes back from a beta: jobs/beta.sh), so a newer release always installs over an older one; a dev build's is 1.
 val appVersion = (findProperty("version") as String?)?.takeIf { it != "unspecified" } ?: "dev"
-val appVersionCode = if (appVersion == "dev") 1 else appVersion.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
+val appVersionCode = if (appVersion == "dev") 1 else appVersion.split(".").map { it.toInt() }.let { (a, b, c) -> (a * 10000 + b * 100 + c) * 10 }
 
 // Release signing, from the environment (the release workflow sets these from the repository's
 // secrets): the keystore's path, its password, the key's alias and the key's password.
@@ -151,6 +152,8 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     // on-device translation (the free offline translator): its language models download on first use
     implementation("com.google.mlkit:translate:17.0.3")
+    // F246: Google's newest open model on the phone (Gemma 4 E2B, run/Gemma.kt); its libraries are 64-bit only and not in the TV's app
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
     // the shared core's UniFFI bindings (app.vitranslator.core) call its library through JNA
     implementation("net.java.dev.jna:jna:5.17.0@aar")
     // gamefa 0.6.6 (F149): TLS 1.3 on Android 8 and 9, which have only 1.2 themselves (see Tls.kt)
@@ -163,4 +166,9 @@ dependencies {
     testImplementation("org.json:json:20250517")
     // the TV app's screens drawn and walked with the remote's arrows (src/testTv): there is no TV or emulator here
     "testTvImplementation"("org.robolectric:robolectric:4.16")
+}
+
+// F246: the strong model is for phones: its library stays out of the TV's app
+androidComponents {
+    onVariants(selector().withFlavor("store" to "tv")) { it.packaging.jniLibs.excludes.addAll("**/liblitert*.so", "**/libLiteRt*.so") }
 }

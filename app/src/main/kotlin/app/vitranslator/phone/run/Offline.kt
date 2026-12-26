@@ -1476,6 +1476,120 @@ object Offline {
         return 402 to JSONObject().put("error", text).toString()
     }
 
+    /** F246: any other game than gamefa's own (config.rs MORE_GAMES) */
+    const val OTHER = "other"
+
+    private val askers = Executors.newCachedThreadPool { r -> Thread(r, "gamefa-ask").apply { isDaemon = true } }
+
+    /** The server's answer for [miss], heard to its end even when it is not waited for: what it gives is kept for the next time. */
+    private fun heard(ctx: Context, req: JSONObject, texts: List<String>, miss: List<Int>, g: String): Pair<Int, String> {
+        val t0 = System.currentTimeMillis()
+        try {
+            val c = URL(app.vitranslator.phone.Gtr.url + "/translate").openConnection() as HttpURLConnection
+            try {
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.connectTimeout = 5000
+                c.readTimeout = 30000
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(JSONObject(req.toString()).put("q", JSONArray(miss.map { texts[it] })).toString().toByteArray()) }
+                val code = c.responseCode
+                if (code == 502 || code == 504 || code >= 520) app.vitranslator.phone.Gtr.failed()
+                val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+                val took = System.currentTimeMillis() - t0
+                noteAsk(t0, "${miss.size} lines HTTP $code")
+                if (code >= 500 || took > PhoneTr.PATIENCE_MS) PhoneTr.serverFailed() else PhoneTr.serverAnswered()
+                if (code == 402) Sub.ask(ctx)
+                if (code == 200) {
+                    beside(text, code)
+                    val arr = JSONObject(text).getJSONArray("translatedText")
+                    for ((j, i) in miss.withIndex()) arr.optString(j, texts[i]).let { if (it != texts[i]) lines[Dub.key(texts[i], g)] = it }
+                    if (OfflineSeen.waiting) pool.execute { OfflineSeen.flush(ctx) }
+                }
+                return code to text
+            } finally {
+                c.disconnect()
+            }
+        } catch (e: java.io.IOException) {
+            noteAsk(t0, "${miss.size} lines " + e.javaClass.simpleName + ": " + (e.message ?: ""))
+            PhoneTr.serverFailed()
+            // (0.4.81: no internet: the English kept, sent when it is back)
+            if (g == "gta6") OfflineSeen.add(ctx, miss.map { texts[it] })
+            throw e
+        }
+    }
+
+    /** [miss] from the server if it answers in time, and what it did not give from the phone itself ("rough": shown, never kept). */
+    private fun withPhone(ctx: Context, req: JSONObject, single: Boolean, texts: List<String>, out: Array<String?>, miss: List<Int>, g: String): Pair<Int, String> {
+        var left: List<Int> = miss
+        if (g != OTHER) {
+            val asked = askers.submit(java.util.concurrent.Callable { heard(ctx, req, texts, miss, g) })
+            val wait = PhoneTr.patience()
+            // (nothing of this kind on the phone: the server's word is waited for as before)
+            val said = try {
+                asked.get(wait, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                if (wait > 0) {
+                    PhoneTr.serverFailed()
+                    PhoneTr.why = "server slow"
+                }
+                null
+            } catch (e: java.util.concurrent.ExecutionException) {
+                PhoneTr.why = "no answer: " + (e.cause?.javaClass?.simpleName ?: "")
+                null
+            }
+            if (said != null) {
+                val (code, text) = said
+                if (code == 402 && !Sub.allowed(ctx)) return subClosed(ctx)
+                // (429, 408: the server has no time for it now: the phone does it)
+                if (code in 400..499 && code != 429 && code != 408) return code to text.ifEmpty { JSONObject().put("error", "HTTP $code").toString() }
+                val j = if (code == 200) JSONObject(text) else null
+                if (j != null) {
+                    val arr = j.getJSONArray("translatedText")
+                    for ((n, i) in miss.withIndex()) out[i] = arr.optString(n, texts[i])
+                }
+                // (a day's cap: its lines come back in English beside the server's word for it; without one, they are not Persian's to have)
+                left = when {
+                    j == null -> miss
+                    j.optString("reason").isNotEmpty() -> miss.filter { out[it] == texts[it] }
+                    else -> emptyList()
+                }
+                if (left.isNotEmpty()) PhoneTr.why = if (j == null) "HTTP $code" else j.optString("reason")
+            }
+        } else {
+            PhoneTr.why = "other game"
+            if (!PhoneTr.ready(ctx)) needsTool(ctx)
+        }
+        val doc = req.optString("page") == "doc"
+        val end = System.currentTimeMillis() + (if (doc) 15_000 else 6_000)
+        var rough = false
+        for ((n, i) in left.withIndex()) {
+            // (the coloured words of a line are asked beside it: only the line itself here)
+            val part = i > 0 && !doc && texts[0].contains(texts[i].removePrefix("the ").trimEnd('.'), true)
+            val fa = if (part || System.currentTimeMillis() > end || !PhoneTr.ready(ctx)) null else PhoneTr.line(ctx, texts[i], g, quick = n > 0)
+            if (fa != null) {
+                rough = true
+                PhoneTr.remember(fa)
+            }
+            out[i] = fa ?: out[i] ?: texts[i]
+        }
+        val res = if (single) JSONObject().put("translatedText", out[0] ?: "") else JSONObject().put("translatedText", JSONArray(out.map { it ?: "" }))
+        // (what came back in English is not remembered either: the server has not refused it)
+        if (rough || left.isNotEmpty()) res.put("rough", true)
+        return 200 to res.toString()
+    }
+
+    @Volatile
+    private var toldAt = 0L
+
+    /** «بازی‌های دیگر» without its tool: said once in a while, with where it is. */
+    private fun needsTool(ctx: Context) {
+        val now = System.currentTimeMillis()
+        if (now - toldAt < 600_000) return
+        toldAt = now
+        notice(ctx, "برای «بازی‌های دیگر» باید «ترجمهٔ خود گوشی» را در «منبع ترجمه» روشن و مدل آن را دانلود کنید.")
+    }
+
     /** The LibreTranslate answer: kept lines at once, the others from gamefa's server. */
     private fun answer(body: String): Pair<Int, String> {
         val req = JSONObject(body)
@@ -1507,6 +1621,8 @@ object Offline {
         // offline, a line in none of the packs is still asked of gamefa's server when the internet is there; with no internet
         // it stays English (never an error)
         val offline = appCtx?.let { isOffline(it) } == true
+        // F246: what no pack has and the server cannot give now, the phone translates itself (any other game: it alone does)
+        if (miss.isNotEmpty()) appCtx?.let { ctx -> if (g == OTHER || PhoneTr.ready(ctx)) return withPhone(ctx, req, single, texts, out, miss, g) }
         if (miss.isNotEmpty() && offline) {
             try {
                 val r = forward(req, single, texts, out, miss)

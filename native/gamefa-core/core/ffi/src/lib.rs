@@ -28,6 +28,7 @@ uniffi::setup_scaffolding!();
 mod ps;
 mod xbox;
 pub mod stream;
+pub mod tvinstall;
 pub mod ui;
 
 // ------------------------------------------------------------------------------------- what the app supplies

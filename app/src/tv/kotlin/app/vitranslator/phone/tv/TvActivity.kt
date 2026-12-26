@@ -33,6 +33,7 @@ import app.vitranslator.phone.run.TranslateService
 import app.vitranslator.phone.run.WrongGame
 import app.vitranslator.phone.ui.Api
 import app.vitranslator.phone.ui.Cfg
+import app.vitranslator.phone.ui.GameOwn
 import app.vitranslator.phone.ui.GamePick
 import app.vitranslator.phone.ui.Gamefa
 import app.vitranslator.phone.ui.Host
@@ -108,7 +109,8 @@ class TvActivity : Activity(), Host, Live.Watcher {
         Live.watch(this)
         Gamefa.check(this)
         Sub.fresh(this, 60_000)
-        TvUpdate.look(this) { ui { updated() } }
+        TvUpdate.look(this, asked = TvUpdate.tooOld(this) && TvUpdate.found == null) { ui { updated() } }
+        TvUpdate.askLeast(this) { ui { updated() } }
         if (loaded) draw()
     }
 
@@ -131,7 +133,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
     override fun onBackPressed() = back()
 
     private fun back() {
-        if (!::k.isInitialized || screen == HOME) {
+        if (!::k.isInitialized || screen == HOME || locked()) {
             moveTaskToBack(true)
             return
         }
@@ -189,7 +191,9 @@ class TvActivity : Activity(), Host, Live.Watcher {
 
     private fun draw(fresh: Boolean = false) {
         if (!loaded) return
-        val now = when (screen) {
+        val lock = locked()
+        val now = when (if (lock) LOCK else screen) {
+            LOCK -> listOf(LOCK, TvUpdate.state, TvUpdate.percent, TvUpdate.found?.version).joinToString("|")
             HOME -> homeKey()
             // (drawn when something in them changes)
             else -> screen + System.nanoTime()
@@ -198,7 +202,8 @@ class TvActivity : Activity(), Host, Live.Watcher {
         drawn = now
         val at = if (fresh) null else currentFocus?.tag
         root.removeAllViews()
-        val v = when (screen) {
+        val v = when (if (lock) LOCK else screen) {
+            LOCK -> lockScreen()
             LINK -> linkScreen()
             LOOK -> page("ظاهر زیرنویس", lookRows())
             HELP -> page("راهنما", guide())
@@ -209,7 +214,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
         root.addView(v, FrameLayout.LayoutParams(-1, -1))
         root.post {
             // (linking: always to what the open step asks for)
-            val to = if (screen == LINK) link?.first?.takeIf { it.isAttachedToWindow } else at?.let { root.findViewWithTag<View>(it) }
+            val to = if (screen == LINK && !lock) link?.first?.takeIf { it.isAttachedToWindow } else at?.let { root.findViewWithTag<View>(it) }
             if (to?.requestFocus() != true && root.findViewWithTag<View>(FIRST)?.requestFocus() != true) root.findViewWithTag<View>(BACK)?.requestFocus()
         }
     }
@@ -219,8 +224,8 @@ class TvActivity : Activity(), Host, Live.Watcher {
     /** a screen inside the edges a TV may cut off */
     private fun safe(v: View) = v.apply { setPadding(k.dp(44), k.dp(24), k.dp(44), k.dp(20)) }
 
-    private fun homeKey(): String = listOf(Live.state, Live.detail, GamePick.now(cfg), Ps5.saved(this)?.let { it.nickname + it.host }, Way.now(this), Way.input(this)?.id,
-        showMode(this), gameAudioOn(this), soft(), Gamefa.name(this), WrongGame.shown(GamePick.now(cfg))?.game, Settings.canDrawOverlays(this), Overlay.refused, TvUpdate.state, TvUpdate.percent).joinToString("|")
+    private fun homeKey(): String = listOf(Live.state, Live.detail, GamePick.now(cfg), Ps5.saved(this)?.let { it.nickname + it.host }, Way.now(this), Way.tookOver(this), Way.input(this)?.id,
+        showMode(this), gameAudioOn(this), soft(), Gamefa.name(this), WrongGame.shown(GamePick.now(cfg))?.game, Settings.canDrawOverlays(this), Overlay.refused, TvUpdate.state, TvUpdate.percent, app.vitranslator.phone.Updater.isBeta(this)).joinToString("|")
 
     private fun home(): View {
         val name = Gamefa.name(this)
@@ -230,7 +235,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
                 layoutParams = LinearLayout.LayoutParams(k.dp(40), k.dp(40))
             },
             k.text("گیمفا", k.base + 6f, k.text, k.heavy),
-            k.muted("نسخهٔ تلویزیون " + BuildConfig.VERSION_NAME + (if (BuildConfig.TEST_APP) " · آزمایشی " + BuildConfig.TEST_BUILD else ""), small = true),
+            k.muted("نسخهٔ تلویزیون " + BuildConfig.VERSION_NAME + (if (BuildConfig.TEST_APP) " · آزمایشی " + BuildConfig.TEST_BUILD else app.vitranslator.phone.Updater.betaWord(this)), small = true),
             k.grow(View(this)),
             k.muted(if (name.isEmpty()) "" else "وارد شده: $name", small = true),
             gap = 12,
@@ -276,7 +281,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
         val note = when {
             Live.state == Live.State.FAILED -> "⚠ " + Setup.explain(Live.detail)
             Live.state == Live.State.ENDED && Live.detail != null -> Setup.explain(Live.detail)
-            Live.state == Live.State.READING -> "زیرنویس و «Speaker Names» را در خود بازی روشن کنید و وارد یک گفتگو شوید."
+            Live.state == Live.State.READING -> "وارد یک گفتگو در بازی شوید. در تنظیمات خود بازی: " + GameOwn.setup(GamePick.now(cfg))
             running -> "اگر بیش از یک دقیقه طول کشید: PS5 روشن باشد، تلویزیون و PS5 به یک مودم وصل باشند و VPN خاموش باشد."
             Ps5.saved(this) == null -> "یک بار «اتصال به PS5» را انجام دهید؛ بعد هر بار فقط همین دکمه را می‌زنید."
             way == Way.STREAM -> "اول در PS5 وارد بازی شوید، بعد این دکمه را بزنید. بازی همین‌جا داخل برنامه پخش می‌شود."
@@ -285,6 +290,11 @@ class TvActivity : Activity(), Host, Live.Watcher {
         c.addView(k.text(note, k.base - 1.5f, if (Live.state == Live.State.FAILED) k.err else k.muted).apply { setLineSpacing(0f, 1.3f); setPadding(0, k.dp(12), 0, 0) })
         if (Live.state == Live.State.FAILED || (Live.state == Live.State.ENDED && Live.detail != null))
             c.addView(k.button("راهنمای رفع خطا") { tell(Setup.fixSteps(Live.detail, "ps5")) }.apply { tag = "fix"; layoutParams = lp(12) })
+        if (Way.tookOver(this)) {
+            c.addView(k.warnBox("این تلویزیون نگذاشت تصویر HDMI داخل برنامه بماند و صفحهٔ خودش را باز کرد. راه بهتر «روی ورودی HDMI» است: یک بار اجازه می‌خواهد و تصویر همان تصویر همیشگی PS5 است. اگر اجازه هم نداد، «ریموت پلی» را انتخاب کنید."), lp(12))
+            c.addView(k.button("روی ورودی HDMI", primary = true) { Way.choose(this, Way.HDMI); if (Settings.canDrawOverlays(this)) draw() else go(ALLOW) }.apply { tag = "taken"; layoutParams = lp(8) })
+            c.addView(k.button("با ریموت پلی") { Way.choose(this, Way.STREAM); draw() }.apply { tag = "taken2"; layoutParams = lp(8) })
+        }
         WrongGame.shown(GamePick.now(cfg))?.takeIf { w -> GamePick.list(cfg).any { it.first == w.game } }?.let { w ->
             c.addView(k.warnBox(w.text), lp(12))
             c.addView(k.button("انتخاب " + w.name, primary = true) { playGame(w.game) }.apply { tag = "wrong"; layoutParams = lp(8) })
@@ -306,6 +316,9 @@ class TvActivity : Activity(), Host, Live.Watcher {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = k.dp(8); marginEnd = k.dp(4); marginStart = k.dp(10) }
         }
 
+    /** the chosen game's own menu */
+    private fun tellOwn(game: String) = tell(GameOwn.rows(game).joinToString("\n\n") { it.first + ":\n" + it.second })
+
     private fun rows(): View {
         val games = GamePick.list(cfg)
         val game = GamePick.now(cfg)
@@ -316,6 +329,8 @@ class TvActivity : Activity(), Host, Live.Watcher {
         col.addView(line("game", R.drawable.ic_play, "بازی شما", games.firstOrNull { it.first == game }?.second ?: game) {
             k.pick("بازی شما", games, game, note = GamePick.NOTE, unit = "بازی") { playGame(it) }
         })
+        // 0.6.59 (owner 2026-12-25: "each game its own menu, opened when it is chosen"): what this game has
+        col.addView(line("own", R.drawable.ic_info, "تنظیمات این بازی", "دیدن") { tellOwn(game) })
         col.addView(line("link", R.drawable.ic_source, "اتصال به PS5", console?.let { "✓ " + it.nickname.ifEmpty { "PS5" } } ?: "هنوز انجام نشده", if (console != null) k.ok else k.warn) { go(LINK) })
         col.addView(line("way", R.drawable.ic_show, "بازی را کجا می‌بینید؟", when (way) {
             Way.HDMI -> "روی HDMI" + (Way.input(this)?.let { " (" + it.label + ")" } ?: "")
@@ -325,7 +340,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
         val shows = listOf("sub" to "فقط زیرنویس", "both" to "زیرنویس و دوبله", "dub" to "فقط دوبله")
         val show = showMode(this)
         col.addView(line("show", R.drawable.ic_subtitle, "نمایش", shows.firstOrNull { it.first == show }?.second ?: shows[0].second) {
-            k.pick("نمایش", shows, show, note = "دوبله از بلندگوی همین تلویزیون پخش می‌شود. برای دوبله، «Speaker Names» در تنظیمات زیرنویس بازی باید روشن باشد.") {
+            k.pick("نمایش", shows, show, note = "دوبله از بلندگوی همین تلویزیون پخش می‌شود. در این بازی: " + GameOwn.voice(game)) {
                 prefs().edit().putString("show_mode", it).apply()
                 draw()
             }
@@ -352,7 +367,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
         if (TvUpdate.found == null && !BuildConfig.TEST_APP) col.addView(updateLine())
         if (!BuildConfig.TEST_APP) col.addView(line("beta", R.drawable.ic_refresh, "نسخهٔ آزمایشی (بتا)", if (TvUpdate.beta(this)) "روشن" else "خاموش") {
             k.pick("نسخهٔ آزمایشی (بتا)", listOf("0" to "خاموش", "1" to "روشن: کارهای تازه زودتر از بقیه"), if (TvUpdate.beta(this)) "1" else "0",
-                note = "نسخهٔ آزمایشی شاید هنوز ایراد داشته باشد. اگر چیزی درست نبود، از «پشتیبانی» بنویسید. هر وقت خاموشش کنید، از به‌روزرسانی بعدی نسخهٔ همه را می‌گیرید.") {
+                note = "نسخهٔ آزمایشی شاید هنوز ایراد داشته باشد. اگر چیزی درست نبود، از «پشتیبانی» بنویسید. هر وقت خاموشش کنید، آخرین نسخهٔ اصلی (همان که همه دارند) می‌آید و با «نصب» به آن برمی‌گردید؛ حساب و تنظیمات می‌ماند.") {
                 TvUpdate.setBeta(this, it == "1")
                 draw()
                 TvUpdate.look(this, asked = true) { ui { updated() } }
@@ -377,7 +392,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
             TvUpdate.State.BROKEN -> "دریافت نشد؛ دوباره بزنید"
             TvUpdate.State.NO_ANSWER -> "بررسی نشد؛ دوباره بزنید"
             TvUpdate.State.LATEST -> "آخرین نسخه را دارید ✓"
-            else -> if (n != null) "نسخهٔ " + n.version + "؛ نصب" else "بررسی نسخهٔ تازه"
+            else -> if (n != null) (if (app.vitranslator.phone.Updater.newer(BuildConfig.VERSION_NAME, n.version)) "برگشت به نسخهٔ اصلی " else "نسخهٔ ") + n.version + "؛ نصب" else "بررسی نسخهٔ تازه"
         }
         return line("update", R.drawable.ic_refresh, "به‌روزرسانی", say, if (TvUpdate.state in listOf(TvUpdate.State.BROKEN, TvUpdate.State.NO_ANSWER)) k.err else k.accentUi) {
             if (n != null) TvUpdate.install(this) { ui { updated() } } else TvUpdate.look(this, asked = true) { ui { updated() } }
@@ -385,7 +400,47 @@ class TvActivity : Activity(), Host, Live.Watcher {
     }
 
     private fun updated() {
-        if (loaded && screen == HOME) draw()
+        if (loaded && (screen == HOME || locked())) draw()
+    }
+
+    /** a version too old to be used (never in the middle of a game: at the next opening, or when it is stopped) */
+    private fun locked() = !running && TvUpdate.locked(this)
+
+    /** 0.6.64: nothing but the update, as on the phone; Back leaves the app */
+    private fun lockScreen(): View {
+        val loading = TvUpdate.state == TvUpdate.State.LOADING
+        val say = when (TvUpdate.state) {
+            TvUpdate.State.LOOKING -> "در حال بررسی…"
+            TvUpdate.State.LOADING -> "در حال دریافت… ٪" + TvUpdate.percent
+            TvUpdate.State.READY -> "دریافت شد. «نصب» را در پنجرهٔ اندروید بزنید؛ اگر پنجره بسته شد، دوباره «به‌روزرسانی» را بزنید."
+            TvUpdate.State.BROKEN -> "دریافت نشد؛ اینترنت تلویزیون را بررسی کنید و دوباره بزنید."
+            TvUpdate.State.NO_ANSWER -> "به اینترنت وصل نشد؛ اینترنت تلویزیون را بررسی کنید و دوباره بزنید."
+            else -> "نسخهٔ شما " + BuildConfig.VERSION_NAME + (TvUpdate.found?.let { "، نسخهٔ تازه " + it.version } ?: "")
+        }
+        fun mid(v: android.widget.TextView, top: Int) = v.apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.35f); layoutParams = lp(top) }
+        val col = k.column(
+            mid(k.text("به‌روزرسانی لازم است", k.base + 8f, k.text, k.heavy), 0),
+            mid(k.text(TvUpdate.lockedWhy(this), k.base + 1f, k.text), 14),
+            k.button("به‌روزرسانی", primary = true, icon = R.drawable.ic_refresh) { updateNow() }.apply {
+                tag = FIRST
+                textSize = k.base + 3f
+                minHeight = k.dp(60)
+                alpha = if (loading) 0.6f else 1f
+                layoutParams = lp(24)
+            },
+            mid(k.text(say, k.base, if (TvUpdate.state in listOf(TvUpdate.State.BROKEN, TvUpdate.State.NO_ANSWER)) k.err else k.muted), 14),
+        )
+        return safe(FrameLayout(this).apply { addView(k.scroll(col), FrameLayout.LayoutParams(k.dp(560), -2, Gravity.CENTER)) })
+    }
+
+    private fun updateNow() {
+        if (TvUpdate.found != null) return TvUpdate.install(this) { ui { updated() } }
+        TvUpdate.look(this, asked = true) {
+            ui {
+                updated()
+                if (TvUpdate.state == TvUpdate.State.FOUND) TvUpdate.install(this) { ui { updated() } }
+            }
+        }
     }
 
     private fun prefs() = getSharedPreferences("gamefa", 0)
@@ -396,6 +451,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
         TvLook.apply(this, cfg)
         cfg.flush()
         draw()
+        tellOwn(id)
     }
 
     private fun pickWay() {
@@ -514,7 +570,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
         val box = k.input("", "چه کردید و چه پیامی آمد؟") {}.apply { tag = FIRST }
         var sending = false
         val col = k.column(
-            k.muted("مشکل یا پیشنهادتان را بنویسید. گزارش کامل برنامه و این تلویزیون هم همراهش فرستاده می‌شود؛ جواب همین پایین می‌آید.", small = true),
+            k.muted("مشکل یا پیشنهادتان را بنویسید. گزارش کامل برنامه و این تلویزیون هم همراهش فرستاده می‌شود؛ جواب‌ها را در «تاریخچهٔ جواب‌های پشتیبانی» (همین پایین) می‌توانید ببینید.", small = true),
             box.apply { layoutParams = lp(10) },
             k.button("ارسال به پشتیبانی", primary = true) {
                 val m = box.text.toString().trim()
@@ -535,6 +591,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
             }.apply { tag = "send"; layoutParams = lp(12) },
             said.apply { setPadding(0, k.dp(8), 0, k.dp(8)) },
         )
+        col.addView(k.h3("تاریخچهٔ جواب‌های پشتیبانی"))
         val wait = k.muted("در حال گرفتن جواب‌ها…", small = true)
         col.addView(wait)
         Api.get(app.vitranslator.phone.Gtr.url + "/replies?all=1&key=" + Gamefa.token(this)) { j ->
@@ -646,6 +703,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
         const val HELP = "help"
         const val SUPPORT = "support"
         const val ALLOW = "allow"
+        const val LOCK = "lock"
         /** where the remote is when a screen opens */
         const val FIRST = "first"
         const val BACK = "back"

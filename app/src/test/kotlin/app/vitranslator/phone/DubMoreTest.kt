@@ -43,15 +43,6 @@ class DubMoreTest {
         assertEquals(3, DubMore.KEYS.values.toSet().size)
     }
 
-    /** a line whose name was read late is not said twice */
-    @Test
-    fun nameReadLate() {
-        val same = { a: String, b: String -> a == b }
-        assertTrue(DubMore.same("Get in the car right now.", "Jason: Get in the car right now.", same))
-        assertFalse(DubMore.same("Okay.", "Jason: Okay.", same))
-        assertFalse(DubMore.same("Get in the car right now.", "Get in the car right now.", same))
-    }
-
     /** the story's line never waits for the others, and is never left out for them */
     @Test
     fun theStoryFirst() {
@@ -62,6 +53,6 @@ class DubMoreTest {
         assertTrue(DubMore.joins(DubMore.TEXTS, emptyList()))
         assertTrue(DubMore.late(DubMore.STREET) < DubMore.late(DubMore.STORY))
         // a goal is on the screen for minutes: read once
-        assertTrue(DubMore.again(DubMore.TEXTS) >= 10 * 60_000L)
+        assertTrue(DubMore.AGAIN_TEXTS >= 10 * 60_000L)
     }
 }
