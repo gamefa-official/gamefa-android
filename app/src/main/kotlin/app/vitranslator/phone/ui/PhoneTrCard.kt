@@ -197,7 +197,8 @@ internal class PhoneTrCard(private val h: Host) {
                 val end = System.currentTimeMillis() + 40_000
                 while (strong && !Gemma.loaded && Gemma.loading && System.currentTimeMillis() < end) Thread.sleep(200)
                 val t0 = System.currentTimeMillis()
-                val fa = PhoneTr.line(act, TRY, game)
+                PhoneTr.forget()
+                val fa = PhoneTr.line(act, TRY, game, patient = true)
                 val ms = System.currentTimeMillis() - t0
                 h.ui {
                     b.isEnabled = true

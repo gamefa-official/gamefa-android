@@ -48,12 +48,77 @@ object Ps5 {
     private const val TAG = "Ps5"
     private const val DISCOVERY_PORT = 987
 
+    /**
+     * 0.6.71 (F253, owner 2026-12-26: "the PS4 connection in the app"): the player's PlayStation is a PS4. The same Remote Play
+     * (chiaki-ng does both); each console keeps its own link, address and name, so going back and forth loses nothing.
+     */
+    @Volatile
+    var ps4 = false
+        private set
+
+    /** the word for the player's console on the screens */
+    val word get() = if (ps4) "PS4" else "PS5"
+
+    /** a setting of the "ps5" file that each console has its own of */
+    fun own(name: String, four: Boolean = ps4) = if (four) name + "_ps4" else name
+
+    fun load(ctx: Context) {
+        ps4 = ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).getString("kind", "ps5") == "ps4"
+    }
+
+    fun choose(ctx: Context, four: Boolean) {
+        ps4 = four
+        ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).edit().putString("kind", if (four) "ps4" else "ps5").apply()
+    }
+
+    /** The app's words are written for the PS5: with a PS4 its name and its own menus in them. */
+    fun say(s: String): String = if (ps4) onPs4(s) else s
+
+    /** (pure, for tests) */
+    fun onPs4(s: String): String {
+        if ("PS5" !in s && "Pair" !in s && "Settings" !in s && "PlayStation 5" !in s && "Switch User" !in s) return s
+        var t = s
+        for ((a, b) in PS4_WORDS) t = t.replace(a, b)
+        return t
+    }
+
+    /** (the longer ones first) */
+    private val PS4_WORDS = listOf(
+        "Settings › System › Remote Play › Pair Device" to "Settings › Remote Play Connection Settings › Add Device",
+        "Settings › System › Remote Play" to "Settings › Remote Play Connection Settings",
+        "Settings › System › Power Saving › Features Available in Rest Mode" to "Settings › Power Save Settings › Set Features Available in Rest Mode",
+        "Enable Turning on PS5 from Network" to "Enable Turning On PS4 from Network",
+        "Settings › System › System Software › System Software Update" to "Settings › System Software Update",
+        "Settings › System › System Software" to "Settings › System Software Update",
+        "Settings › Network › Connection Status › View Connection Status" to "Settings › Network › View Connection Status",
+        "Settings › Users and Accounts › Login Settings › Set PS5 Login Passcode" to "Settings › Login Settings › Passcode Management",
+        "عکس پروفایل › Switch User" to "دکمهٔ PS دسته را نگه دارید › Switch User",
+        "Add User" to "New User",
+        "Pair Device" to "Add Device",
+        "PlayStation 5" to "PlayStation 4",
+        "PS5" to "PS4",
+    )
+
+    /** The height of the picture asked for: a PS4 sends H.264 only, and 1080p only a PS4 Pro */
+    fun resolution(ctx: Context, ps5: Int): Int =
+        if (ps4) ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).getInt("resolution_ps4", 720) else ps5
+
+    /**
+     * How a console is registered with, by the software it says it runs ("11508001"): a PS4 from 8.0, from 7.0, or older; not
+     * found on the network (its address typed): 8.0 or later, as nearly every PS4 now is.
+     */
+    fun target(four: Boolean, version: String?): Target {
+        if (!four) return Target.PS5_1
+        val v = version?.trim()?.toIntOrNull() ?: return Target.PS4_10
+        return if (v >= 8_000_000) Target.PS4_10 else if (v >= 7_000_000) Target.PS4_9 else Target.PS4_8
+    }
+
     fun saved(ctx: Context): PsConsole? =
-        ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).getString("console", null)?.let { PsConsole.fromJson(it) }
+        ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).getString(own("console"), null)?.let { PsConsole.fromJson(it) }
 
     fun save(ctx: Context, c: PsConsole?) {
         ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).edit().apply {
-            if (c == null) remove("console") else putString("console", c.toJson())
+            if (c == null) remove(own("console")) else putString(own("console"), c.toJson())
         }.apply()
     }
 
@@ -94,7 +159,7 @@ object Ps5 {
         return targets.mapNotNull { a ->
             try {
                 DiscoveryService(DiscoveryServiceOptions(4U, 3U, 500U, InetSocketAddress(a, DISCOVERY_PORT))) { hosts ->
-                    seen[a.hostAddress ?: ""] = hosts.filter { it.isPS5 }
+                    seen[a.hostAddress ?: ""] = hosts.filter { it.isPS5 != ps4 }
                     found(seen.values.flatten().distinctBy { it.hostAddr ?: it.hostId ?: "" })
                 }
             } catch (e: CreateError) {
@@ -167,7 +232,7 @@ object Ps5 {
     /** Wake a PS5 in rest mode. */
     fun wakeup(c: PsConsole) {
         val cred = c.credential ?: return
-        DiscoveryService.wakeup(null, c.host, cred, true)
+        DiscoveryService.wakeup(null, c.host, cred, !ps4)
     }
 
     /** How linking ended. */
@@ -199,7 +264,7 @@ object Ps5 {
     private fun note(r: LinkResult, log: List<String>) {
         val at = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
         val found = log.any { "received search response" in it }
-        linkLog.add("$at $r ${reasonOf(log)} ps5 ${if (found) "answered" else "no answer"}".replace("  ", " "))
+        linkLog.add("$at $r ${reasonOf(log)} ${word.lowercase()} ${if (found) "answered" else "no answer"}".replace("  ", " "))
         while (linkLog.size > 8) linkLog.removeAt(0)
     }
 
@@ -222,7 +287,7 @@ object Ps5 {
      * goes to the UI thread itself. Stop the Regist with stop() then dispose() (not on the UI thread:
      * dispose waits for chiaki's thread).
      */
-    fun register(host: String, accountIdB64: String, pin: Int, log: (String) -> Unit, done: (LinkResult, PsConsole?) -> Unit): Regist? {
+    fun register(host: String, accountIdB64: String, pin: Int, version: String? = null, log: (String) -> Unit, done: (LinkResult, PsConsole?) -> Unit): Regist? {
         val id = try {
             Base64.getDecoder().decode(accountIdB64.trim())
         } catch (e: IllegalArgumentException) {
@@ -233,7 +298,7 @@ object Ps5 {
             done(LinkResult.FAILED, null)
             return null
         }
-        val info = RegistInfo(Target.PS5_1, host, false, null, id, pin)
+        val info = RegistInfo(target(ps4, version), host, false, null, id, pin)
         val lines = java.util.concurrent.CopyOnWriteArrayList<String>()
         val chiakiLog = ChiakiLog(ChiakiLog.Level.ALL.value and ChiakiLog.Level.VERBOSE.value.inv()) { level, text ->
             val line = ChiakiLog.formatLog(level, text)

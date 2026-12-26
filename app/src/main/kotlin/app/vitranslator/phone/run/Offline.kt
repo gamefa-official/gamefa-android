@@ -1525,7 +1525,8 @@ object Offline {
         var left: List<Int> = miss
         if (g != OTHER) {
             val asked = askers.submit(java.util.concurrent.Callable { heard(ctx, req, texts, miss, g) })
-            val wait = PhoneTr.patience()
+            // (F255: the phone's own words are up for it already: they stay, and the server's come with the next reading)
+            val wait = if (PhoneTr.isUp(texts[miss[0]], g)) 0L else PhoneTr.patience()
             // (nothing of this kind on the phone: the server's word is waited for as before)
             val said = try {
                 asked.get(wait, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -1567,7 +1568,7 @@ object Offline {
         for ((n, i) in left.withIndex()) {
             // (the coloured words of a line are asked beside it: only the line itself here)
             val part = i > 0 && !doc && texts[0].contains(texts[i].removePrefix("the ").trimEnd('.'), true)
-            val fa = if (part || System.currentTimeMillis() > end || !PhoneTr.ready(ctx)) null else PhoneTr.line(ctx, texts[i], g, quick = n > 0)
+            val fa = if (part || System.currentTimeMillis() > end || !PhoneTr.ready(ctx)) null else PhoneTr.line(ctx, texts[i], g, quick = n > 0, patient = doc)
             if (fa != null) {
                 rough = true
                 PhoneTr.remember(fa)

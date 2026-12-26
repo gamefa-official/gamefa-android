@@ -211,6 +211,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
             ALLOW -> page("اجازهٔ نمایش روی HDMI", allow())
             else -> home()
         }
+        Ps5Link.named(v)
         root.addView(v, FrameLayout.LayoutParams(-1, -1))
         root.post {
             // (linking: always to what the open step asks for)

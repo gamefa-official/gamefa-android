@@ -225,13 +225,15 @@ fn tv_voice(live: &Live, mut s: TcpStream, token: &str, seen: u64) {
     while start.elapsed() < crate::tv_voice::ANSWER_WITHIN {
         if live.tvs.showing(token) {
             live.tvs.voice.ask();
-            if let Some((n, speed, sound)) = live.tvs.voice.after(seen) {
+            if let Some((n, speed, sound)) = live.tvs.voice.after(token, seen) {
                 let head = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nX-Voice: {n}\r\nX-Speed: {speed:.2}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                     sound.len()
                 );
                 let _ = s.set_nodelay(true);
-                let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&sound));
+                if s.write_all(head.as_bytes()).and_then(|_| s.write_all(&sound)).is_err() {
+                    live.tvs.voice.lost(token, n);
+                }
                 return;
             }
         }

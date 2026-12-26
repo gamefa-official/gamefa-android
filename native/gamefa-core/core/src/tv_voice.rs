@@ -25,6 +25,8 @@ struct Said {
     speed: f32,
     at: Instant,
     taken: bool,
+    /// the TVs it was given to: each once (F261)
+    given: Vec<String>,
 }
 
 impl TvVoice {
@@ -47,16 +49,26 @@ impl TvVoice {
         let clock = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(1);
         let mut now = self.now.lock().unwrap();
         let n = clock.max(now.as_ref().map_or(0, |s| s.n) + 1);
-        *now = Some(Said { n, sound, speed: speed.clamp(0.5, 2.0), at: Instant::now(), taken: false });
+        *now = Some(Said { n, sound, speed: speed.clamp(0.5, 2.0), at: Instant::now(), taken: false, given: Vec::new() });
         n
     }
 
     /// The voice said after number `seen`, for a TV that asks: from now on it is that TV's to say.
-    pub fn after(&self, seen: u64) -> Option<(u64, f32, Vec<u8>)> {
+    /// (F261, support #1748, "one line, three times, on the TV": the TV app before 1.0.22 could ask twice or three times at
+    /// once, each question on its own, and said each answer: a TV, by its token, gets a voice once whatever it says it has)
+    pub fn after(&self, tv: &str, seen: u64) -> Option<(u64, f32, Vec<u8>)> {
         let mut now = self.now.lock().unwrap();
-        let s = now.as_mut().filter(|s| s.n > seen && s.at.elapsed() < FRESH)?;
+        let s = now.as_mut().filter(|s| s.n > seen && s.at.elapsed() < FRESH && !s.given.iter().any(|t| t == tv))?;
         s.taken = true;
+        s.given.push(tv.to_string());
         Some((s.n, s.speed, s.sound.clone()))
+    }
+
+    /// The answer with voice `n` did not reach this TV: it may ask for it again.
+    pub fn lost(&self, tv: &str, n: u64) {
+        if let Some(s) = self.now.lock().unwrap().as_mut().filter(|s| s.n == n) {
+            s.given.retain(|t| t != tv);
+        }
     }
 
     /// Did a TV take voice `n`? If not, it is called off here: the phone says it, and never both.
@@ -86,12 +98,28 @@ mod tests {
         assert!(v.ready());
         assert_eq!(v.say(vec![], 1.0), 0, "nothing to say");
         let a = v.say(vec![1, 2], 1.3);
-        assert_eq!(v.after(0), Some((a, 1.3, vec![1, 2])));
-        assert_eq!(v.after(a), None, "once");
+        assert_eq!(v.after("tv", 0), Some((a, 1.3, vec![1, 2])));
+        assert_eq!(v.after("tv", a), None, "once");
         assert!(v.taken(a));
         let b = v.say(vec![3], 9.0);
         assert!(b > a, "numbers grow, also within one millisecond");
         assert!(!v.taken(b), "nobody took it: the phone speaks");
-        assert_eq!(v.after(a), None, "and the TV does not any more");
+        assert_eq!(v.after("tv", a), None, "and the TV does not any more");
+    }
+
+    #[test]
+    fn f261_a_tv_that_asks_three_times_at_once_gets_a_voice_once() {
+        let v = TvVoice::default();
+        v.ask();
+        let a = v.say(vec![1], 1.0);
+        assert!(v.after("tv", 0).is_some());
+        assert_eq!(v.after("tv", 0), None, "its second question");
+        assert_eq!(v.after("tv", a - 1), None, "and its third");
+        assert!(v.after("another tv", 0).is_some(), "another TV says it too");
+        v.lost("tv", a);
+        assert!(v.after("tv", 0).is_some(), "the answer was lost on the way: again");
+        assert!(v.taken(a));
+        let b = v.say(vec![2], 1.0);
+        assert_eq!(v.after("tv", a).map(|x| x.0), Some(b), "the next voice comes as always");
     }
 }

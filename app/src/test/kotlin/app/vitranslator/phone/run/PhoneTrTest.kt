@@ -46,6 +46,37 @@ class PhoneTrTest {
     }
 
     @Test
+    fun `a line that stands still keeps its words`() { // F255 (#1740)
+        var t = 1_000_000L
+        val s = PhoneTr.Shown { t }
+        assertEquals("الف", s.put("other", "I always wanted to meet a witcher!", "الف"))
+        t += 400
+        assertEquals("read with its spaces lost", "الف", s.of("other", "lalways wanted to meeta witcher!"))
+        assertEquals("the light model's words don't take the strong one's place", "الف", s.put("other", "I always wanted to meet a witcher!", "ب"))
+        assertEquals("a letter read otherwise", "الف", s.of("other", "I always wantod to meet a witcher!"))
+        assertNull("another game", s.of("rdr2", "I always wanted to meet a witcher!"))
+        s.put("other", "He can do it tomorrow", "ج")
+        for (en in listOf("She can do it tomorrow", "He can't do it tomorrow", "He can do it tomorrow?", "He can do it")) assertNull(en, s.of("other", en))
+        s.put("other", "Give me 20 dollars now", "د")
+        assertNull(s.of("other", "Give me 50 dollars now"))
+        assertNull(s.of("other", "Give me 20 dollars not"))
+        t += PhoneTr.Shown.UP_MS
+        assertNull("no longer up: only the same line itself", s.of("other", "I always wantod to meet a witcher!"))
+        assertEquals("الف", s.of("other", "I always wanted to meet a witcher!"))
+        t += PhoneTr.Shown.KEEP_MS
+        assertNull("some minutes later it is made again", s.of("other", "I always wanted to meet a witcher!"))
+    }
+
+    @Test
+    fun `a quick talk does not wait for the strong model`() { // F255 (#1740)
+        assertTrue("its first line", PhoneTr.strongNow(busy = false, avg = 0, turn = 1))
+        assertTrue(PhoneTr.strongNow(false, 817, 2))
+        assertFalse("still at the line before", PhoneTr.strongNow(true, 817, 10))
+        assertFalse("slower than the lines go", PhoneTr.strongNow(false, 2600, 3))
+        assertTrue("tried again now and then", PhoneTr.strongNow(false, 2600, 20))
+    }
+
+    @Test
     fun `sentence by sentence`() {
         assertEquals(listOf("One pair.", "Go to the penthouse"), PhoneWords.sentences("One pair. Go to the penthouse"))
         assertEquals(listOf("Mr. Smith is here."), PhoneWords.sentences("Mr. Smith is here."))

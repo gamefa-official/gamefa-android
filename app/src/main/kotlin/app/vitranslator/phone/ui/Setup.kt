@@ -19,7 +19,7 @@ import app.vitranslator.phone.ps.Ps5
  * each, and every Remote Play failure turned into a plain Persian cause and fix.
  */
 object Setup {
-    class Check(val ok: Boolean, val blocking: Boolean, val title: String, val fix: String, val action: String?, val open: ((Activity) -> Unit)?)
+    data class Check(val ok: Boolean, val blocking: Boolean, val title: String, val fix: String, val action: String?, val open: ((Activity) -> Unit)?)
 
     private fun caps(ctx: Context): List<NetworkCapabilities> {
         val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
@@ -78,7 +78,7 @@ object Setup {
             null, null,
         ),
         // (a TV is always plugged in, and has no such page)
-    ).filterNot { Remote.TV && "باتری" in it.title }
+    ).filterNot { Remote.TV && "باتری" in it.title }.map { it.copy(title = Ps5.say(it.title), fix = Ps5.say(it.fix)) }
 
     /** The first check that stops translating, or null when all are fine. */
     fun blocker(ctx: Context): Check? = checks(ctx).firstOrNull { it.blocking && !it.ok }
@@ -110,7 +110,7 @@ object Setup {
      * a Remote Play failure, in order, for the «راهنمای رفع خطا» button under «شروع ترجمه».
      */
     fun fixSteps(detail: String?, console: String): String {
-        return Remote.say(steps(detail, console))
+        return Remote.say(Ps5.say(steps(detail, console)))
     }
 
     private fun steps(detail: String?, console: String): String {
@@ -180,7 +180,7 @@ object Setup {
     }
 
     /** A Remote Play failure (chiaki's words) in plain Persian, with what to do. */
-    fun explain(detail: String?): String = Remote.say(plain(detail))
+    fun explain(detail: String?): String = Remote.say(Ps5.say(plain(detail)))
 
     private fun plain(detail: String?): String {
         // the app's own message, already in Persian (not linked to a PS5...)

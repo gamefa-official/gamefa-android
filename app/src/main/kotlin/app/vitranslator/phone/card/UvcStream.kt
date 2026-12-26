@@ -132,11 +132,27 @@ class UvcStream(
             val has = formats.joinToString { it.name }.ifEmpty { "-" }
             return fail(T("the capture card sends no picture the app can read (MJPEG, YUY2 or NV12; it has: {formats})", "formats" to has))
         }
-        val h = UvcNative.open(c.fileDescriptor)
+        var h = UvcNative.open(c.fileDescriptor)
+        // (F258, #1743 "Busy": another app, or this one's run before, still holds the card: taken from it, and once more)
+        if (h == BUSY) {
+            Log.w(TAG, "busy: ${takeBack(c, d)} of ${d.interfaceCount} interfaces taken back")
+            h = UvcNative.open(c.fileDescriptor)
+        }
         Log.i(TAG, "open: ${if (uvcOpenFailed(h)) UvcNative.errorName(h.toInt()) else "ok"}; modes to try: ${modes.joinToString()}")
+        if (h == BUSY) return fail("کارت کپچر دست برنامهٔ دیگری است (Busy). برنامه‌های دیگر دوربین یا کارت کپچر را کامل ببندید، کارت را جدا و دوباره وصل کنید و وقتی گوشی پرسید، گیمفا را انتخاب کنید. اگر باز هم نشد، گوشی را خاموش و روشن کنید.")
         if (uvcOpenFailed(h)) return fail(T("the capture card could not be opened over USB: {error}", "error" to UvcNative.errorName(h.toInt())))
         handle = h
         tryNext()
+    }
+
+    /** The card's interfaces from whoever holds them, the way Android itself does it (libusb leaves another app's alone). */
+    private fun takeBack(c: android.hardware.usb.UsbDeviceConnection, d: UsbDevice): Int = (0 until d.interfaceCount).count { n ->
+        try {
+            val i = d.getInterface(n)
+            c.claimInterface(i, true) && c.releaseInterface(i)
+        } catch (e: RuntimeException) {
+            false
+        }
     }
 
     /** Starts the next mode on the list (the first, at the start). */
@@ -303,6 +319,9 @@ class UvcStream(
 
     companion object {
         private const val TAG = "UvcStream"
+
+        /** libusb: somebody else holds it (UVC_ERROR_BUSY) */
+        private const val BUSY = -6L
 
         /** how long a mode may take to send its first frame before the next is tried */
         private const val FIRST_FRAME_MS = 5000L

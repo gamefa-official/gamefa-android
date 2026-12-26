@@ -162,7 +162,7 @@ data class Word(val text: String, val left: Int, val top: Int, val right: Int, v
 /** A line read on the game and its translation ([translated] empty when there is none). */
 data class Line(val id: Long, val areaId: String, val original: String, val translated: String, val timeMs: Long) {
     /** a spoken line (subtitles), not the game's information (tips, the phone's messages, cards): only these are dubbed */
-    val dialogue: Boolean get() = areaId !in GameAreas.INFO && areaId !in GameAreas.GAME
+    val dialogue: Boolean get() = areaId !in GameAreas.INFO && areaId !in GameAreas.GAME && !GameAreas.own(areaId)
 }
 
 /**
@@ -176,6 +176,9 @@ object GameAreas {
     val INFO = listOf("help", "instructions")
     /** the Gamefa core's areas (each under its own switch in the game profile) */
     val GAME = listOf("mission_card", "notices", "car_card", "phone")
+
+    /** F259: a read area the player added («＋ افزودن ناحیه») */
+    fun own(id: String) = id.startsWith("area_")
 }
 
 /** [id]: the TV app's own id; [address]: "ip:port" (empty when not known); [online]: it asked for the page lately (null: unknown). */

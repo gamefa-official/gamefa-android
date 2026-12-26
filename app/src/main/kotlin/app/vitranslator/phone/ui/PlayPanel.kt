@@ -237,6 +237,8 @@ class PlayPanel(h: Host) : Panel(h) {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
         }
         add(k.card(14, games, start, startNote, fixBtn))
+        // 0.6.71 (F254): «کجا بودم؟», «گیر کردم» and the words
+        if (!Remote.TV) add(GameHelp.buttons(h).apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) } })
         add(own)
 
         // ---- gamefa: what the phone does while translating (owner 2026-11-21)
@@ -405,8 +407,8 @@ class PlayPanel(h: Host) : Panel(h) {
             soundRow.removeAllViews()
             val on = gameAudioOn(h.act)
             soundRow.addView(k.column(
-                k.row(k.grow(k.text("صدای بازی روی گوشی (PS5)", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
-                k.muted("وقتی برنامه به PS5 وصل است، خود PS5 صدای تلویزیون را قطع می‌کند و صدا را برای برنامه می‌فرستد. با این گزینه صدای بازی از گوشی پخش می‌شود؛ هدفون یا اسپیکر بلوتوثی را به گوشی وصل کنید. خاموش: بی‌صدا.", small = true),
+                k.row(k.grow(k.text("صدای بازی روی گوشی (${Ps5.word})", k.base, k.text, k.bold)), k.badge(if (on) "روشن" else "خاموش", on)),
+                k.muted(if (Ps5.ps4) "صدای بازی از گوشی هم پخش می‌شود. اگر تلویزیون خودش صدا دارد، این را خاموش کنید." else "وقتی برنامه به PS5 وصل است، خود PS5 صدای تلویزیون را قطع می‌کند و صدا را برای برنامه می‌فرستد. با این گزینه صدای بازی از گوشی پخش می‌شود؛ هدفون یا اسپیکر بلوتوثی را به گوشی وصل کنید. خاموش: بی‌صدا.", small = true),
             ).apply {
                 background = k.round(if (on) k.accentSoft else k.panel, 12, if (on) k.accentUi else k.line, if (on) 1.5 else 1)
                 setPadding(k.dp(14), k.dp(10), k.dp(14), k.dp(10))
@@ -616,14 +618,14 @@ class PlayPanel(h: Host) : Panel(h) {
             Live.state == Live.State.ENDED && Live.detail != null -> "متوقف شد: " + Setup.explain(Live.detail)
             // (owner 2026-11-23: the Xbox's own words, not the PS5's)
             Live.state == Live.State.CONNECTING && console == "xbox" -> "در حال وصل شدن به ایکس‌باکس… (اگر وصل نشد: ایکس‌باکس روشن یا در حالت Sleep باشد و Remote features روشن باشد؛ راهنما › «ایکس‌باکس»)"
-            Live.state == Live.State.CONNECTING -> "در حال وصل شدن به PS5… (اگر بیش از یک دقیقه طول کشید: PS5 روشن باشد، روی همان مودم باشد و VPN خاموش باشد)"
+            Live.state == Live.State.CONNECTING -> Ps5.say("در حال وصل شدن به PS5… (اگر بیش از یک دقیقه طول کشید: PS5 روشن باشد، روی همان مودم باشد و VPN خاموش باشد)")
             // 0.6.5: the dub is on but the game's lines have no speakers' names
             Live.state == Live.State.READING && app.vitranslator.phone.run.Dub.on && app.vitranslator.phone.run.Dub.noNames ->
                 "وصل است ✓ ولی دوبله صدا ندارد، چون زیرنویس بازی نام گوینده ندارد. در بازی: Settings › Subtitles › «Speaker Names» را روشن کنید."
             Live.state == Live.State.READING && console == "xbox" -> "وصل است ✓ " + (if (phoneOnly(h.act) || GameOwn.nameless(GamePick.now(cfg))) "زیرنویس بازی" else "زیرنویس و Speaker Names بازی") + " را روشن کنید و وارد یک گفتگو در بازی شوید. صفحهٔ گوشی روشن بماند."
-            Live.state == Live.State.READING -> "وصل است ✓ زیرنویس بازی را روشن کنید و وارد یک گفتگو در بازی شوید. (اگر دستهٔ PS5 قطع شد، یعنی برنامه با حساب بازی‌تان وصل شده: راهنما › «حساب PSN دوم»)"
+            Live.state == Live.State.READING -> Ps5.say("وصل است ✓ زیرنویس بازی را روشن کنید و وارد یک گفتگو در بازی شوید. (اگر دستهٔ PS5 قطع شد، یعنی برنامه با حساب بازی‌تان وصل شده: راهنما › «حساب PSN دوم»)")
             console == "xbox" -> T("Xbox: Microsoft's Remote Play player opens; keep the phone's screen on while playing.")
-            console == "ps5" -> T("Keep VI Translator open while playing (with a PS5 the screen can be off).")
+            console == "ps5" -> Ps5.say(T("Keep VI Translator open while playing (with a PS5 the screen can be off)."))
             else -> T("Choose your console in Source first.")
         }
         askTv()
@@ -776,7 +778,7 @@ class PlayPanel(h: Host) : Panel(h) {
         val console = Prefs(h.act).console
         val ps = Ps5.saved(h.act)
         val source = when (console) {
-            "ps5" -> if (ps != null) "PS5 · ${ps.nickname.ifEmpty { ps.host }}" else T("PlayStation 5 (not linked yet)")
+            "ps5" -> if (ps != null) "${Ps5.word} · ${ps.nickname.ifEmpty { ps.host }}" else Ps5.say(T("PlayStation 5 (not linked yet)"))
             "xbox" -> "Xbox"
             else -> T("Not chosen yet")
         }
@@ -1097,8 +1099,8 @@ class PlayPanel(h: Host) : Panel(h) {
                 for (i in history.indices.toList().takeLast(30)) {
                     col.addView(line(18f, Color.WHITE).apply { text = history[i]; gravity = Gravity.RIGHT; setPadding(0, k.dp(10), 0, 0) })
                     col.addView(line(12f, Color.argb(110, 255, 255, 255)).apply {
-                        text = historyEn.getOrNull(i) ?: ""
-                        textDirection = View.TEXT_DIRECTION_LTR
+                        // (F254: a word tapped tells its meaning)
+                        GameHelp.tappable(h, this, historyEn.getOrNull(i) ?: "", history[i].toString())
                         gravity = Gravity.LEFT
                         setPadding(0, 0, 0, k.dp(4))
                     })
@@ -1141,6 +1143,9 @@ class PlayPanel(h: Host) : Panel(h) {
                 }
                 sc.post { sc.fullScroll(View.FOCUS_DOWN) }
             }.apply { tag = "top" }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+            // F254: stuck in the game, or what was going on: beside ☰, without leaving the subtitles
+            addView(icon("؟") { GameHelp(h, GameHelp.STUCK).open() }.apply { tag = "top"; contentDescription = "کمک بازی" },
+                FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { leftMargin = k.dp(56) })
             // ‹ on the left goes back (older), › on the right forward: in Persian reading, as a book
             // (owner 2026-11-21: pointing outwards; in a Persian (right-to-left) text ‹ › are drawn mirrored)
             addView(icon("›") { newer() }.apply { textSize = 34f; textDirection = View.TEXT_DIRECTION_LTR; tag = "arrow" }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.RIGHT))
@@ -1467,7 +1472,10 @@ class PlayPanel(h: Host) : Panel(h) {
                                 PhoneMessages.Msg(if (mine) "me" else "msg", if (!first) "" else if (mine) "شما" else "", Color.rgb(120, 190, 255), m.trim('\u2063').trim())
                             }, page == null && !phoneOn, SubStyle.size(h.act) * 0.7f, SubStyle.face(h.act))
                         }
-                        val boxAreas = BOX_AREAS.filter { a -> if (a in INFO_AREAS) tips else !(inPlace && rects.containsKey(a)) && a != "phone" }
+                        val boxAreas = BOX_AREAS.filter { a -> if (a in INFO_AREAS) tips else !(inPlace && rects.containsKey(a)) && a != "phone" } +
+                            // F259: the read areas the player added, in the same box: never in the subtitles' place, never dubbed
+                            (0 until cfg.areas().length()).mapNotNull { i -> cfg.areas().optJSONObject(i)?.takeIf { it.optBoolean("enabled", true) }?.optString("id") }
+                                .filter { app.vitranslator.phone.core.GameAreas.own(it) && !(inPlace && rects.containsKey(it)) }
                         for (a in boxAreas) {
                             val la = all.lastOrNull { it.areaId == a && it.translated.isNotBlank() } ?: continue
                             val on = shownAreas?.contains(a) ?: (System.currentTimeMillis() - la.timeMs < 15000)
@@ -1521,14 +1529,14 @@ class PlayPanel(h: Host) : Panel(h) {
                         val msg: Triple<String, String, Boolean>? = when (Live.state) {
                             Live.State.IDLE -> Triple("ترجمه هنوز شروع نشده", "دکمهٔ «شروع ترجمه» را بزنید. زیرنویس فارسی بازی همین‌جا، وسط صفحه، می‌آید.", true)
                             Live.State.STARTING -> Triple("در حال شروع ترجمه…", "چند لحظه صبر کنید.", false)
-                            Live.State.CONNECTING -> Triple("در حال وصل شدن به PS5…", "PS5 روشن باشد و گوشی و PS5 به یک مودم وصل باشند. ممکن است تا یک دقیقه طول بکشد.", false)
+                            Live.State.CONNECTING -> Triple(Ps5.say("در حال وصل شدن به PS5…"), Ps5.say("PS5 روشن باشد و گوشی و PS5 به یک مودم وصل باشند. ممکن است تا یک دقیقه طول بکشد."), false)
                             Live.State.READING -> if (history.isEmpty()) Triple(
                                 "وصل شد ✓",
                                 "بازی را روی تلویزیون ادامه دهید. هر وقت شخصیت‌ها حرف بزنند، زیرنویس فارسی همین‌جا می‌آید. زیرنویس (Subtitles) بازی باید روشن باشد.",
                                 false,
                             ) else null
                             Live.State.ENDED -> Triple("ترجمه متوقف شد", Live.detail?.let { Setup.explain(it) } ?: "برای ادامه، «شروع ترجمه» را بزنید.", true)
-                            Live.State.FAILED -> Triple("وصل نشد", (if (tvShowing) "تلویزیون وصل است؛ ولی گوشی به PS5 وصل نشد.\n" else "") + Setup.explain(Live.detail), true)
+                            Live.State.FAILED -> Triple("وصل نشد", (if (tvShowing) Ps5.say("تلویزیون وصل است؛ ولی گوشی به PS5 وصل نشد.\n") else "") + Setup.explain(Live.detail), true)
                         }
                         if (msg != null) {
                             noticeTitle.text = msg.first
@@ -1591,7 +1599,7 @@ class PlayPanel(h: Host) : Panel(h) {
                         diag.text = when (Live.state) {
                             Live.State.IDLE -> "ترجمه روشن نیست"
                             Live.State.STARTING -> "در حال شروع…"
-                            Live.State.CONNECTING -> "در حال وصل شدن به PS5…"
+                            Live.State.CONNECTING -> Ps5.say("در حال وصل شدن به PS5…")
                             Live.State.READING -> if (app.vitranslator.phone.run.Dub.on && app.vitranslator.phone.run.Dub.noNames)
                                 "دوبله صدا ندارد: در تنظیمات زیرنویس بازی «Speaker Names» را روشن کنید"
                             else "وصل است · در حال خواندن" +

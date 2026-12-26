@@ -20,6 +20,9 @@ object PhoneTr {
     /** once it did not answer: for so long the phone translates at once, and the server is asked beside it */
     const val DOWN_MS = 20_000L
     private const val STRONG_MS = 5000L
+    /** F255 (#1740 "30 to 40% of the lines, the quick ones missed"): a line that is said is gone in a second or two: for so long the
+     *  strong model is waited for, then the light one's words go up */
+    const val SAID_MS = 1300L
     const val FETCH_AGAIN_MS = 600_000L
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences("gamefa", 0)
@@ -31,7 +34,7 @@ object PhoneTr {
 
     /** the player wants the strong model where it can be had */
     fun strong(ctx: Context) = sp(ctx).getBoolean("phone_tr_strong", false)
-    fun setStrong(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("phone_tr_strong", on).apply()
+    fun setStrong(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("phone_tr_strong", on).apply().also { forget() }
 
     /**
      * Open exactly while the app itself is (owner 2026-12-26: "in the free hours they have all of the app; when it is over nothing
@@ -85,17 +88,33 @@ object PhoneTr {
     fun named(en: String, names: Map<String, String>): String = names.entries.filter { it.key.first().isUpperCase() }.sortedByDescending { it.key.length }
         .fold(en) { s, (a, b) -> if (a in s) Regex("(?<![\\w])" + Regex.escape(a) + "(?![\\w])").replace(s, Regex.escapeReplacement(b)) else s }
 
-    /** [en] in Persian by the phone itself, or null when it has nothing fit to show. Blocking. */
-    fun line(ctx: Context, en: String, game: String, quick: Boolean = false): String? {
+    /**
+     * F255: may this line wait for the strong model? Not while it is still at the line before, nor on a phone where its lines take
+     * longer than they stay up ([avg] ms; every tenth one tries it again, for a phone that was only busy).
+     */
+    fun strongNow(busy: Boolean, avg: Long, turn: Int) = !busy && (avg <= SAID_MS || turn % 10 == 0)
+    private val turn = AtomicInteger()
+
+    /**
+     * [en] in Persian by the phone itself, or null when it has nothing fit to show. Blocking.
+     * [quick]: the light model; [patient]: a page to read, or the settings' own try: the strong one has its time.
+     */
+    fun line(ctx: Context, en: String, game: String, quick: Boolean = false, patient: Boolean = false): String? {
         // (only marks, numbers or a scrap: nothing to translate)
         if (en.count { it.isLetter() } < 2) return null
+        return shown.of(game, en) ?: make(ctx, en, game, quick, patient)?.let { shown.put(game, en, it) }
+    }
+
+    private fun make(ctx: Context, en: String, game: String, quick: Boolean, patient: Boolean): String? {
         val list = namesOf(ctx, game)
         val of = { w: String -> list[w] }
         // (what a button or an address stands for is put back by the core: "[1]")
         val kept = Regex("\\[\\d+]").findAll(en).map { it.value }.toList()
         fun whole(fa: String?) = fa?.takeIf { f -> kept.all { it in f } }
-        if (!quick && strongReady(ctx)) {
-            val got = Gemma.translate(ctx, named(en, list), STRONG_MS)?.let { whole(PhoneWords.answer(en, it, of)) }
+        // (no light one on the phone: there is nothing else to wait less for)
+        val long = patient || !lightReady()
+        if (!quick && strongReady(ctx) && (long || strongNow(Gemma.busy, Gemma.ms, turn.incrementAndGet()))) {
+            val got = Gemma.translate(ctx, named(en, list), if (long) STRONG_MS else SAID_MS)?.let { whole(PhoneWords.answer(en, it, of)) }
             if (got != null) return got.also { note("strong") }
         }
         if (!lightReady()) return null
@@ -110,6 +129,68 @@ object PhoneTr {
         val joined = fa.mapIndexed { i, s -> if (i < fa.size - 1 && s.last().let { it.isLetter() }) "$s." else s }.joinToString(" ")
         return whole(PhoneWords.shown(en, joined, of))?.also { note("light") }
     }
+
+    // ---------------------------------------------------------------- what is up
+
+    /**
+     * F255 (#1740 "a line that stands still blinks"): what the phone made a moment ago, for the same line read again, a letter off
+     * perhaps: the same words at once, and not another model's. In the memory only, for some minutes: gamefa's own translation is
+     * still asked for first, and is never kept from coming.
+     */
+    class Shown(private val now: () -> Long = System::currentTimeMillis) {
+        private class One(val game: String, val key: String, val words: List<String>, val fa: String, val at: Long, var seen: Long)
+        private val last = ArrayDeque<One>()
+
+        fun of(game: String, en: String): String? = synchronized(last) {
+            val t = now()
+            while (last.isNotEmpty() && t - last.first().at > KEEP_MS) last.removeFirst()
+            val ws = words(en)
+            val k = ws.joinToString("") + "?".repeat(en.count { it == '?' })
+            // (a letter read otherwise: only of the line that is up now)
+            val one = last.lastOrNull { it.game == game && it.key == k } ?: last.lastOrNull { it.game == game && t - it.seen < UP_MS && near(it.words, ws) && it.key.count { c -> c == '?' } == k.count { c -> c == '?' } }
+            one?.let {
+                it.seen = t
+                it.fa
+            }
+        }
+
+        /** what is up for [en] from now on: the first one made stays */
+        fun put(game: String, en: String, fa: String): String = synchronized(last) {
+            of(game, en) ?: fa.also {
+                val ws = words(en)
+                last.addLast(One(game, ws.joinToString("") + "?".repeat(en.count { it == '?' }), ws, fa, now(), now()))
+                if (last.size > 60) last.removeFirst()
+            }
+        }
+
+        fun clear() = synchronized(last) { last.clear() }
+
+        companion object {
+            const val KEEP_MS = 180_000L
+            const val UP_MS = 6_000L
+
+            /** a line's words, the letters one is read for another written one way ("lalways" is "I always", "rn" is "m") */
+            fun words(en: String): List<String> = en.split(Regex("\\s+")).map { w ->
+                val s = w.lowercase().filter { it.isLetterOrDigit() || it == '|' }
+                if (s.any { it in '2'..'9' }) s else s.replace(Regex("[i1|j]"), "l").replace('0', 'o').replace("rn", "m").replace("vv", "w")
+            }.filter { it.isNotEmpty() }
+
+            /** the same words, one letter of a longer one read otherwise ("now" and "not", "he" and "she" are other words) */
+            fun near(a: List<String>, b: List<String>): Boolean {
+                if (a.size != b.size || a.size < 3) return false
+                val other = a.indices.filter { a[it] != b[it] }
+                return other.size == 1 && other[0].let { i -> a[i].length >= 5 && a[i].length == b[i].length && a[i].none { it.isDigit() } && a[i].indices.count { a[i][it] != b[i][it] } == 1 }
+            }
+        }
+    }
+
+    private val shown = Shown()
+
+    /** is this line's Persian of a moment ago up already? (then nothing is waited for) */
+    fun isUp(en: String, game: String) = shown.of(game, en) != null
+
+    /** another model chosen, or tried: made anew */
+    fun forget() = shown.clear()
 
     // ---------------------------------------------------------------- what it made
 

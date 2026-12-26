@@ -88,7 +88,7 @@ class PsStream(
         private set
 
     fun start(resolution: VideoResolutionPreset = VideoResolutionPreset.RES_1080P, options: StreamOptions = StreamOptions()) {
-        val profile = profile(resolution, options)
+        val profile = profile(resolution, options, Ps5.ps4)
         // (through the GPU: the decoder's own buffers can't be read by the CPU on every phone, see GlFrames)
         val glFrames = GlFrames(profile.width, profile.height, options.threaded, Levels.ps5()) { frame ->
             this.frames++
@@ -110,7 +110,7 @@ class PsStream(
         // 0.5.3: the game's sound on the phone, as «صدای بازی روی گوشی» says (the PS5 mutes the TV meanwhile)
         app.vitranslator.phone.ps.chiaki.Chiaki.gameAudio(app.vitranslator.phone.ps.chiaki.Chiaki.soundOn)
         val info = ConnectInfo(
-            true, console.host, console.registKey, console.rpKey, profile,
+            !Ps5.ps4, console.host, console.registKey, console.rpKey, profile,
             decoder = if (options.software) 1 else 0, lowLatency = options.lowLatency, fastRecovery = options.fastRecovery,
         )
         val s = try {
@@ -279,9 +279,10 @@ class PsStream(
          * The video profile chiaki asks the PS5 for: the resolution's preset, at the options' frame rate,
          * in H.264 or H.265, at the options' bitrate (else the preset's).
          */
-        fun profile(resolution: VideoResolutionPreset, options: StreamOptions): ConnectVideoProfile {
+        fun profile(resolution: VideoResolutionPreset, options: StreamOptions, ps4: Boolean = false): ConnectVideoProfile {
+            // (a PS4 sends H.264 only)
             val fps = if (options.fps == 60) VideoFPSPreset.FPS_60 else VideoFPSPreset.FPS_30
-            val p = ConnectVideoProfile.preset(resolution, fps, if (options.h265) Codec.CODEC_H265 else Codec.CODEC_H264)
+            val p = ConnectVideoProfile.preset(resolution, fps, if (options.h265 && !ps4) Codec.CODEC_H265 else Codec.CODEC_H264)
             return if (options.bitrateKbps > 0) p.copy(bitrate = options.bitrateKbps) else p
         }
     }

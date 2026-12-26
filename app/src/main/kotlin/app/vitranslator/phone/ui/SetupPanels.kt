@@ -39,12 +39,12 @@ class SourcePanel(h: Host) : Panel(h) {
         add(LinearLayout(h.act).apply {
             orientation = LinearLayout.HORIZONTAL
             isBaselineAligned = false
-            addView(consoleTile("ps5", R.drawable.ic_profile, "PS5", prefs.console == "ps5"), LinearLayout.LayoutParams(0, -1, 1f))
+            addView(consoleTile("ps5", R.drawable.ic_profile, "PS5 / PS4", prefs.console == "ps5"), LinearLayout.LayoutParams(0, -1, 1f))
             addView(consoleTile("xbox", R.drawable.ic_source, "Xbox", prefs.console == "xbox"), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = k.dp(10) })
             addView(consoleTile("card", R.drawable.ic_camera, T("Capture card"), prefs.console == "card"), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = k.dp(10) })
         })
         val about = when (prefs.console) {
-            "ps5" -> T("PS Remote Play: the phone streams the PS5's picture to read it (no sound). Works with the phone's screen off.")
+            "ps5" -> app.vitranslator.phone.ps.Ps5.say(T("PS Remote Play: the phone streams the PS5's picture to read it (no sound). Works with the phone's screen off."))
             "xbox" -> if (prefs.xboxWebPlayer) T("Microsoft's Remote Play player, in the app. Keep the phone's screen on while playing.") else T("Xbox Remote Play: the phone streams the Xbox's picture to read it (no sound). Works with the phone's screen off.")
             "card" -> T("Any console: its HDMI goes into a USB capture card plugged into the phone. Works with the phone's screen off.")
             else -> T("The phone reads the game from your console over the home network; the TV keeps showing the console as usual. Only the translations go to the TV.")

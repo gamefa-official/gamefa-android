@@ -219,10 +219,9 @@ class AreasPanel(h: Host) : Panel(h) {
         add(list)
         drawList()
         add(k.button(T("＋ Add read area"), primary = true) { addArea() }.apply {
-            isEnabled = !cfg.locked()
-            alpha = if (cfg.locked()) 0.45f else 1f
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(14) }
         })
+        if (cfg.locked()) add(k.muted("با زدن این دکمه یک نسخهٔ خودتان از این بازی ساخته می‌شود و ناحیهٔ تازه در آن است. برای برگشت، در «بازی» همان بازی آماده را انتخاب کنید.", small = true).apply { setPadding(0, k.dp(6), 0, 0) })
     }
 
     private fun drawList() {
@@ -460,8 +459,10 @@ class AreasPanel(h: Host) : Panel(h) {
     }
 
     private fun addArea() {
-        if (cfg.locked()) return
-        val id = "area_${java.lang.Long.toString(System.currentTimeMillis(), 36)}"
+        // F259 (owner 2026-12-26): also with a ready-made game: its own copy is made and put in use first
+        val copied = cfg.locked()
+        if (copied) cfg.copyProfile(cfg.activeProfile() ?: return)
+        val id = "area_${java.lang.Long.toString(System.currentTimeMillis(), 36)}_${cfg.areas().length()}"
         cfg.areas().put(
             JSONObject().put("id", id).put("name", T("Area {n}", "n" to cfg.areas().length() + 1)).put("enabled", true)
                 .put("x", 0.35).put("y", 0.4).put("w", 0.3).put("h", 0.12).put("placement", "above").put("font_scale", 1).put("font_family", "")
@@ -469,6 +470,10 @@ class AreasPanel(h: Host) : Panel(h) {
         )
         selected = id
         cfg.touched("areas")
+        if (copied) {
+            h.rerender()
+            return
+        }
         drawList()
         preview.invalidate()
     }

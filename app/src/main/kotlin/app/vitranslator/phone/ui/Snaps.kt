@@ -54,6 +54,12 @@ object Snaps {
         }
     }
 
+    /**
+     * The picture a service drew itself, "" when the blocks are drawn here. F252 (support #1730: "the Snapshot does not work", a
+     * black screen): the core says null for none, and Android's optString makes the word "null" of it.
+     */
+    internal fun whole(snap: JSONObject): String = if (snap.isNull("translated_image")) "" else snap.optString("translated_image")
+
     private fun picture(dataUrl: String): Bitmap? = try {
         val b = Base64.decode(dataUrl.substringAfter("base64,"), Base64.DEFAULT)
         BitmapFactory.decodeByteArray(b, 0, b.size)?.copy(Bitmap.Config.ARGB_8888, true)
@@ -63,7 +69,7 @@ object Snaps {
 
     /** The snapshot drawn: translated (or the original picture), with [style] "blur" or "solid" behind the text. */
     fun draw(k: Kit, snap: JSONObject, translated: Boolean, style: String): Bitmap? {
-        val ti = snap.optString("translated_image")
+        val ti = whole(snap)
         val src = if (translated && ti.isNotEmpty()) ti else snap.optString("image")
         val img = picture(src) ?: return null
         if (!translated || ti.isNotEmpty()) return img
@@ -251,14 +257,14 @@ object Snaps {
     fun got(h: Host, snap: JSONObject, open: Boolean = true): String {
         val blocks = snap.optJSONArray("blocks")?.length() ?: 0
         val s = snap.optDouble("ms") / 1000
-        val service = Schema.engineName(snap.optString("service"))
+        val service = "گیمفا"
         val info = when {
-            snap.optString("translated_image").isNotEmpty() -> T("Translated by {service} in {s} s", "service" to service, "s" to String.format(java.util.Locale.ROOT, "%.1f", s))
+            whole(snap).isNotEmpty() -> T("Translated by {service} in {s} s", "service" to service, "s" to String.format(java.util.Locale.ROOT, "%.1f", s))
             blocks > 0 -> T("{n} text block(s) translated by {service} in {s} s", "n" to blocks, "service" to service, "s" to String.format(java.util.Locale.ROOT, "%.1f", s))
             else -> T("No text found on the picture.")
         }
         if (open) show(h, snap, info)
-        if (h.cfg.bool("snap_save", true) && snap.optString("translated_image").isEmpty() && blocks > 0) {
+        if (h.cfg.bool("snap_save", true) && whole(snap).isEmpty() && blocks > 0) {
             h.io { draw(h.k, snap, true, h.cfg.str("snap_style", "blur"))?.let { save(h, it, snap.optString("id"), snap.optString("lang")) } }
         }
         return info

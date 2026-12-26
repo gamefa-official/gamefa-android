@@ -246,7 +246,7 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
             stopSelf()
             return
         }
-        val res = if (streamOptions.psResolution == 720) VideoResolutionPreset.RES_720P else VideoResolutionPreset.RES_1080P
+        val res = if (Ps5.resolution(this, streamOptions.psResolution) == 720) VideoResolutionPreset.RES_720P else VideoResolutionPreset.RES_1080P
         val st = PsStream(console, reader, this, File(cacheDir, "chiaki.log").path)
         stream = st
         st.start(res, streamOptions)

@@ -130,6 +130,7 @@ class Dub(private val ctx: Context) {
         if (Live.state != Live.State.READING) {
             if (seq.size >= 2) Offline.sendSeq(ctx, ArrayList(seq))
             seq.clear()
+            Story.save(ctx)
             // (0.4.39: the lines already queued are still spoken - the dub finishes the story even when the
             // reading stops or the stream drops for a moment; «توقف» or the dub's switch empties it)
             if (!app.vitranslator.phone.ui.dubOn(ctx)) {
@@ -141,6 +142,7 @@ class Dub(private val ctx: Context) {
         }
         // (0.4.39: 30, not 8: many short lines between two looks are all caught)
         val recent = App.core.lines(30)
+        Story.add(ctx, Offline.game, recent)
         for (x in recent) {
             if (x.id <= seqId || x.translated.isBlank() || x.original.isBlank()) continue
             seqId = x.id
@@ -378,6 +380,7 @@ class Dub(private val ctx: Context) {
                 else -> {
                     queue.removeFirst()
                     curKind = p.kind
+                    heard(p.k, p.en)
                     if (BuildConfig.TV_APP) sayHere(p.k, p.at) else play(p.k, 0, p.at)
                 }
             }
@@ -544,6 +547,14 @@ class Dub(private val ctx: Context) {
         @Volatile var extra = 0
         /** 0.6.51: the lines a TV said from its own speakers, and those it did not take (the phone said them) */
         @Volatile var onTv = 0
+
+        /** the last voices given to be played, for a support report (#1748: "one line, three times"): which, when, by which file */
+        private val voices = java.util.ArrayDeque<String>()
+        private fun heard(k: String, en: String) = synchronized(voices) {
+            voices.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " " + k.takeLast(6) + " " + en.replace('\n', ' ').take(36))
+            while (voices.size > 14) voices.removeFirst()
+        }
+        fun lastVoices(): String = synchronized(voices) { voices.joinToString(" | ").ifEmpty { "none since the start" } }
         @Volatile var tvMissed = 0
         /** the TV asks all the time and fetches from the phone at once; past this it is not there */
         private const val TV_TAKES_MS = 600L

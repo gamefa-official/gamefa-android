@@ -36,13 +36,13 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
 
     /** the address chosen (a console found, or typed) */
     private var address: String
-        get() = h.act.getSharedPreferences("ps5", Activity.MODE_PRIVATE).getString("address", "") ?: ""
-        set(v) = h.act.getSharedPreferences("ps5", Activity.MODE_PRIVATE).edit().putString("address", v.trim()).apply()
+        get() = h.act.getSharedPreferences("ps5", Activity.MODE_PRIVATE).getString(Ps5.own("address"), "") ?: ""
+        set(v) = h.act.getSharedPreferences("ps5", Activity.MODE_PRIVATE).edit().putString(Ps5.own("address"), v.trim()).apply()
 
     /** the console's name, when it was found */
     private var name: String
-        get() = h.act.getSharedPreferences("ps5", Activity.MODE_PRIVATE).getString("name", "") ?: ""
-        set(v) = h.act.getSharedPreferences("ps5", Activity.MODE_PRIVATE).edit().putString("name", v).apply()
+        get() = h.act.getSharedPreferences("ps5", Activity.MODE_PRIVATE).getString(Ps5.own("name"), "") ?: ""
+        set(v) = h.act.getSharedPreferences("ps5", Activity.MODE_PRIVATE).edit().putString(Ps5.own("name"), v).apply()
 
     private var editingAddress = false
     private var editingAccount = false
@@ -63,6 +63,33 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
             into.addView(k.callout(T("PS Remote Play isn't in this build of the app."), k.err).apply { layoutParams = lp(12) })
             return
         }
+        into.addView(k.segmented(listOf("ps5" to "PS5", "ps4" to "PS4"), if (Ps5.ps4) "ps4" else "ps5") { kind(it == "ps4") }.apply { layoutParams = lp(12); tag = KINDS })
+        val from = into.childCount
+        steps(into)
+        // (the words are written for the PS5: on a PS4 its name and its own menus)
+        if (Ps5.ps4) for (i in from until into.childCount) named(into.getChildAt(i))
+    }
+
+    /** PS5 or PS4: each with its own link; the search starts again for the one chosen */
+    private fun kind(four: Boolean) {
+        // (a stream that drops connects again to the console kept: not another one under it)
+        if (app.vitranslator.phone.run.Live.state in listOf(app.vitranslator.phone.run.Live.State.STARTING, app.vitranslator.phone.run.Live.State.CONNECTING, app.vitranslator.phone.run.Live.State.READING)) {
+            android.widget.Toast.makeText(h.act, "اول ترجمه را متوقف کنید، بعد کنسول را عوض کنید.", android.widget.Toast.LENGTH_LONG).show()
+            return redraw()
+        }
+        Ps5.choose(h.act, four)
+        stop()
+        searched = false
+        searching = false
+        hosts = emptyList()
+        editingAddress = false
+        linking = false
+        regist?.let { r -> h.io { r.dispose() } }
+        regist = null
+        redraw()
+    }
+
+    private fun steps(into: LinearLayout) {
         val saved = Ps5.saved(h.act)
         if (saved != null && !showSteps) {
             linked(into, saved)
@@ -139,7 +166,8 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
                 )),
                 k.button(T("Choose"), primary = true) {
                     address = addr
-                    name = x.hostName ?: "PS5"
+                    version = x.systemVersion
+                    name = x.hostName ?: Ps5.word
                     editingAddress = false
                     redraw()
                 }.also { if (first == null) first = it },
@@ -196,6 +224,9 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         }
         redraw()
     }
+
+    /** the software of the console chosen in the list ("11508001"), which says how a PS4 is linked to */
+    private var version: String? = null
 
     private var closed = false
 
@@ -304,7 +335,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
      * 0.5.8 (F124/F125, a player on a phone hotspot: "PS5 refused" here, CE-110032-7 on the TV): the two real
      * causes in order, the account's name included; the network is fine (the PS5 was found).
      */
-    private fun refusedText(r: Ps5.LinkResult = Ps5.LinkResult.FAILED): String = Remote.say(refused(r))
+    private fun refusedText(r: Ps5.LinkResult = Ps5.LinkResult.FAILED): String = Remote.say(Ps5.say(refused(r)))
 
     private fun refused(r: Ps5.LinkResult): String {
         // 0.6.5 (support 2026-12-08..11: 31 pairings failed with "Regist search failed": the PS5 had not answered, and
@@ -355,10 +386,10 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
     /** [again]: a PS5 that didn't answer is looked for once, and linked to at its new address with the same code */
     private fun register(pin: Int, msg: TextView, again: Boolean) {
         regist?.dispose()
-        regist = Ps5.register(address, Ps5.accountId(h.act), pin, { line -> android.util.Log.i("Regist", line) }) { result, console ->
+        regist = Ps5.register(address, Ps5.accountId(h.act), pin, hosts.firstOrNull { it.hostAddr == address }?.systemVersion ?: version, { line -> android.util.Log.i("Regist", line) }) { result, console ->
             h.ui {
                 if (console == null && again && (result == Ps5.LinkResult.NOT_FOUND || result == Ps5.LinkResult.SCREEN_CLOSED)) {
-                    msg.text = "PS5 در آدرس قبلی جواب نداد؛ دارم دوباره دنبالش می‌گردم…"
+                    msg.text = Ps5.say("PS5 در آدرس قبلی جواب نداد؛ دارم دوباره دنبالش می‌گردم…")
                     return@ui lookAgain(pin, msg, result)
                 }
                 linking = false
@@ -400,13 +431,13 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
                 if (to != null) {
                     address = to
                     found.firstOrNull { it.hostAddr == to }?.hostName?.let { name = it }
-                    msg.text = "PS5 با آدرس تازه‌اش پیدا شد؛ در حال وصل شدن…"
+                    msg.text = Ps5.say("PS5 با آدرس تازه‌اش پیدا شد؛ در حال وصل شدن…")
                     return@ui register(pin, msg, false)
                 }
                 linking = false
-                msg.text = if (found.isEmpty()) refusedText(was) else if (found.any { it.hostAddr == kept })
+                msg.text = Ps5.say(if (found.isEmpty()) refusedText(was) else if (found.any { it.hostAddr == kept })
                     "PS5 روشن است و پیدا شد، ولی صفحهٔ کد جواب نداد. در PS5 دوباره Pair Device را بزنید، صفحه را باز نگه دارید و عدد تازه را بنویسید (هر عدد حدود ۵ دقیقه کار می‌کند)."
-                else "آدرس PS5 عوض شده و چند PS5 در شبکه هست. در «پیدا کردن PS5» کنار آدرس «تغییر» و بعد «جستجوی دوباره» را بزنید و PS5 خودتان را انتخاب کنید."
+                else "آدرس PS5 عوض شده و چند PS5 در شبکه هست. در «پیدا کردن PS5» کنار آدرس «تغییر» و بعد «جستجوی دوباره» را بزنید و PS5 خودتان را انتخاب کنید.")
                 msg.setTextColor(k.err)
             }
         }
@@ -443,6 +474,12 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         )
         card.layoutParams = lp(12)
         into.addView(card)
+        if (Ps5.ps4) {
+            into.addView(k.field(T("Stream quality"), k.select(listOf("720" to "720p", "1080" to "1080p (فقط PS4 Pro)"), Ps5.resolution(h.act, 720).toString()) {
+                h.act.getSharedPreferences("ps5", Activity.MODE_PRIVATE).edit().putInt("resolution_ps4", it.toInt()).apply()
+            }, "PS4 معمولی و Slim فقط 720p می‌فرستند. 1080p برای PS4 Pro است و نوشته‌های ریز را بهتر می‌خواند."))
+            return
+        }
         into.addView(k.field(T("Stream quality"), k.select(listOf("1080" to "1080p", "720" to "720p"), if (h.cfg.num("ps5_resolution").toInt() == 720) "720" else "1080") { h.cfg.put("ps5_resolution", it.toInt()) },
             T("1080p reads small text best; 720p for a slower home network.")))
     }
@@ -462,6 +499,16 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         /** debug builds: the linking steps shown even with a PS5 linked (to look at them) */
         @Volatile
         var showSteps = false
+
+        /** the choice of the two itself, its words left as they are */
+        private const val KINDS = "kinds"
+
+        /** A page's words, written for the PS5, for the console chosen; what is typed stays */
+        fun named(v: View) {
+            if (!Ps5.ps4 || v.tag == KINDS) return
+            if (v is TextView && v !is EditText && v.text is String) Ps5.say(v.text.toString()).let { if (it != v.text.toString()) v.text = it }
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) named(v.getChildAt(i))
+        }
 
         fun validAddress(a: String) = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matchEntire(a.trim())?.groupValues?.drop(1)?.all { it.toInt() <= 255 } == true
 

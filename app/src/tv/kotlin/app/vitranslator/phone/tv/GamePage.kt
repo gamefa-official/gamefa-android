@@ -203,7 +203,7 @@ class GamePage(ctx: Context, k: Kit) : FrameLayout(ctx), Live.Watcher {
     }
 
     private fun say(s: String, ms: Long) {
-        note.text = s
+        note.text = app.vitranslator.phone.ps.Ps5.say(s)
         note.visibility = View.VISIBLE
         noteUntil = SystemClock.elapsedRealtime() + ms
     }

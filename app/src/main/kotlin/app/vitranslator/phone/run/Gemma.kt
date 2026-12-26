@@ -203,6 +203,9 @@ object Gemma {
         private set
     @Volatile var problem = ""
         private set
+    /** a line is being translated now (F255: the next one is not kept waiting behind it) */
+    @Volatile var busy = false
+        private set
     @Volatile private var retryAt = 0L
 
     /** A last run that ended while the model was being loaded or used: the app was closed by it. Called once, at the app's start. */
@@ -306,10 +309,12 @@ object Gemma {
             val t0 = System.currentTimeMillis()
             // (a crash inside the model takes the app with it: seen at the next start)
             val first = ms == 0L
+            busy = true
             if (first) sp(app).edit().putBoolean("gemma_try", true).commit()
             try {
                 say(en)
             } finally {
+                busy = false
                 if (first) sp(app).edit().remove("gemma_try").commit()
                 lastUse = System.currentTimeMillis()
                 val took = lastUse - t0
