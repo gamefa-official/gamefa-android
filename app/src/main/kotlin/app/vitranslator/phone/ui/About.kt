@@ -167,7 +167,7 @@ class About(private val act: Activity, private val k: Kit) {
     /** «نسخهٔ 0.6.59 (بتا)»; the server may name everyone's version after the page was first drawn */
     private val versionLine = k.text("", k.base - 1f, k.muted).apply { gravity = Gravity.CENTER }
     private fun versionText() = "نسخهٔ " + BuildConfig.VERSION_NAME +
-        (if (TEST) " (آزمایشی، ساخت " + BuildConfig.TEST_BUILD + ")" else app.vitranslator.phone.Updater.betaWord(act))
+        app.vitranslator.phone.Updater.betaWord(act)
 
     fun draw() {
         app.vitranslator.phone.Updater.versionLine(versionLine, ::versionText)
@@ -199,10 +199,8 @@ class About(private val act: Activity, private val k: Kit) {
         body.addView(again, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
         body.addView(autoRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) })
         drawAuto()
-        if (!TEST) {
-            body.addView(betaRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
-            drawBeta()
-        }
+        body.addView(betaRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) })
+        drawBeta()
         body.addView(k.muted("نصب را خود اندروید انجام می‌دهد؛ اگر اولین بار اجازهٔ «نصب برنامه‌های ناشناس» را برای برنامهٔ فایل‌ها یا دانلودها خواست، اجازه دهید. اطلاعات و ورود شما بعد از به‌روزرسانی می‌ماند.", small = true).apply {
             gravity = Gravity.CENTER
             setPadding(0, k.dp(10), 0, 0)
@@ -297,23 +295,6 @@ class About(private val act: Activity, private val k: Kit) {
         })
 
 
-        // G3 (testgamefa only): its talk with the test server (gtr-test) instead of app.gamefa.com
-        if (BuildConfig.TEST_APP && BuildConfig.TEST_GTR.isNotEmpty()) moreCol.addView(TextView(act).apply {
-            fun label() = "سرور تست: " + (if (app.vitranslator.phone.Gtr.test != null) "روشن" else "خاموش") + " (فقط نسخهٔ آزمایشی)"
-            text = label()
-            textSize = 14f
-            setTextColor(k.text)
-            gravity = Gravity.CENTER
-            background = k.round(k.panel, 14, k.line, 1)
-            setPadding(k.dp(16), k.dp(10), k.dp(16), k.dp(10))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
-            setOnClickListener {
-                val on = app.vitranslator.phone.Gtr.test == null
-                act.getSharedPreferences("gamefa", 0).edit().putBoolean("test_server", on).apply()
-                app.vitranslator.phone.Gtr.useTest(on)
-                text = label()
-            }
-        })
         // 0.6.37 (owner 2026-12-22): «سرور»: by itself, Iran or Turkey (0.6.42: in the main app too)
         moreCol.addView(TextView(act).apply {
             val g = app.vitranslator.phone.Gtr
@@ -545,7 +526,7 @@ class About(private val act: Activity, private val k: Kit) {
     /** What is downloading, or waiting for «نصب», is no longer offered (a beta taken back, or betas switched off): it goes. */
     private fun dropWithdrawn(j: org.json.JSONObject?): Boolean {
         val has = if (downloading) Dl.version else readyVersion()
-        if (TEST || j == null || !withdrawn(has, version(j), BuildConfig.VERSION_NAME)) return false
+        if (j == null || !withdrawn(has, version(j), BuildConfig.VERSION_NAME)) return false
         if (downloading) {
             dlRun++
             kick()
@@ -865,7 +846,7 @@ class About(private val act: Activity, private val k: Kit) {
         if (downloading) return
         again.visibility = View.GONE
         readyName = ""
-        act.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.listFiles()?.forEach { if (it.name.startsWith("Gamefa-") || it.name.startsWith("testgamefa-")) it.delete() }
+        act.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.listFiles()?.forEach { if (it.name.startsWith("Gamefa-")) it.delete() }
         dlArgs?.let { (u, v, sp) -> download(u, v, sp.first, sp.second) } ?: check(auto = true)
     }
 
@@ -958,20 +939,12 @@ class About(private val act: Activity, private val k: Kit) {
     }
 
     companion object {
-        val TEST = app.vitranslator.phone.BuildConfig.TEST_APP
-        /** the downloaded update's name on the phone: Gamefa-0.4.94.apk, or for the test app testgamefa-0.4.94-b155.apk
-         *  (owner 2026-11-28: "the test app's name testgamefa, so the two never get mixed up") */
-        val FILE = if (TEST) "testgamefa-" else "Gamefa-"
-        fun updateFile() = if (TEST) "/dl/test/test.json" else "/dl/app.json"
-        /** "0.4.91", or for a test build "0.4.91-b12" (its name on the phone and in the messages) */
-        fun version(j: org.json.JSONObject): String {
-            val v = j.optString("version")
-            return if (TEST && v.isNotEmpty()) v + "-b" + j.optInt("build") else v
-        }
+        /** the downloaded update's name on the phone: Gamefa-0.4.94.apk */
+        const val FILE = "Gamefa-"
+        fun version(j: org.json.JSONObject): String = j.optString("version")
         fun isNewer(j: org.json.JSONObject?): Boolean {
             if (j == null) return false
-            return if (TEST) j.optInt("build") > app.vitranslator.phone.BuildConfig.TEST_BUILD
-            else !j.optBoolean("none") && (j.optBoolean("back") || Shell.newer(j.optString("version"), BuildConfig.VERSION_NAME))
+            return !j.optBoolean("none") && (j.optBoolean("back") || Shell.newer(j.optString("version"), BuildConfig.VERSION_NAME))
         }
 
         /** the update being downloaded (its .part) or downloaded and waiting for «نصب»: never cleaned away */
@@ -981,8 +954,8 @@ class About(private val act: Activity, private val k: Kit) {
             return file == "$FILE$v.apk" || file == "$FILE$v.apk.part"
         }
 
-        /** «نسخهٔ آزمایشی (بتا)»: the player's own switch, off from the start; the test app has its own updates */
-        fun betaOn(ctx: android.content.Context) = !TEST && ctx.getSharedPreferences("gamefa", 0).getBoolean("beta_updates", false)
+        /** «نسخهٔ آزمایشی (بتا)»: the player's own switch, off from the start */
+        fun betaOn(ctx: android.content.Context) = ctx.getSharedPreferences("gamefa", 0).getBoolean("beta_updates", false)
 
         /** is the beta file's version the one to offer? only when newer than everyone's (a finished beta is the same version) */
         fun takeBeta(all: String, beta: String) = beta.isNotEmpty() && Shell.newer(beta, all)
@@ -993,15 +966,15 @@ class About(private val act: Activity, private val k: Kit) {
             has.isNotEmpty() && offered.isNotEmpty() && (Shell.newer(has, offered) || (has != offered && !Shell.newer(has, installed)))
 
         /** [v], waiting for «نصب», is everyone's version for a player leaving a beta */
-        fun goingBack(v: String) = !TEST && Shell.newer(BuildConfig.VERSION_NAME, v)
+        fun goingBack(v: String) = Shell.newer(BuildConfig.VERSION_NAME, v)
 
         /** The version offered to this phone: everyone's, or with the switch on the beta when that is newer; null: no answer.
          *  "back": everyone's, older than this beta, after the switch was turned off; "none": nothing Android would take. */
         fun ask(ctx: android.content.Context, done: (org.json.JSONObject?) -> Unit) {
             val url = app.vitranslator.phone.Gtr.url
-            Api.get(url + updateFile()) { all ->
-                if (all != null && !TEST) app.vitranslator.phone.Updater.heard(ctx, version(all))
-                if (all == null || TEST) return@get done(all)
+            Api.get("$url/dl/app.json") { all ->
+                if (all == null) return@get done(null)
+                app.vitranslator.phone.Updater.heard(ctx, version(all))
                 if (!betaOn(ctx)) return@get fitting(ctx, all, done)
                 Api.get("$url/dl/app-beta.json") { b ->
                     fitting(ctx, if (b != null && b.optString("url").isNotEmpty() && takeBeta(version(all), version(b))) b else all, done)
@@ -1012,6 +985,7 @@ class About(private val act: Activity, private val k: Kit) {
         private fun fitting(ctx: android.content.Context, want: org.json.JSONObject, done: (org.json.JSONObject?) -> Unit) {
             val p = ctx.getSharedPreferences("gamefa", 0)
             val me = BuildConfig.VERSION_NAME
+            p.edit().putString("update_news", want.optJSONObject("news")?.toString() ?: "").apply()
             val back = goingBack(version(want)) && !betaOn(ctx) && p.getBoolean("beta_back", false)
             // (back on everyone's version, or past it)
             if (!goingBack(version(want)) && p.contains("beta_back")) p.edit().remove("beta_back").apply()

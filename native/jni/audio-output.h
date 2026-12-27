@@ -18,4 +18,9 @@ void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_count, void 
 /** The game's sound on (true) or silent (false), any time, for every session. */
 void android_chiaki_audio_output_set_on(bool on);
 
+/** 0.6.78: the last half minute of the game's sound kept for a clip (off: let go of). */
+void android_chiaki_audio_output_clip(bool on);
+/** That sound, oldest first, to be freed by the caller; NULL: none. [end_ns]: when its last sample came (CLOCK_MONOTONIC). */
+int16_t *android_chiaki_audio_output_clip_copy(size_t *samples, uint32_t *channels, uint32_t *rate, int64_t *end_ns);
+
 #endif

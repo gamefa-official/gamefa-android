@@ -746,7 +746,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
     private fun downloadingBanner(v: String) {
         banner.removeAllViews()
         bannerText = k.text("نسخهٔ تازه ($v) در حال دریافت…", k.base - 1f, Color.WHITE, k.bold)
-        banner.addView(bannerText, LinearLayout.LayoutParams(0, -2, 1f))
+        banner.addView(withNews(bannerText!!, v), LinearLayout.LayoutParams(0, -2, 1f))
         showBanner()
     }
 
@@ -766,6 +766,14 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         if (!bannerClosed) banner.visibility = View.VISIBLE
     }
 
+    /** F266: under the banner's words, what [v] adds, when the server says it (kept with the last answer: About.ask) */
+    private fun withNews(words: TextView, v: String): View {
+        val now = v.ifEmpty { prefs.getString("update_v", "") ?: "" }
+        val kept = try { org.json.JSONObject(prefs.getString("update_news", "") ?: "") } catch (e: Exception) { null }
+        val news = app.vitranslator.phone.Updater.news(kept, BuildConfig.VERSION_NAME, now)
+        return newsUnder(act, k, words, news)
+    }
+
     private fun bannerButton(label: String, click: () -> Unit) = TextView(act).apply {
         text = label
         textSize = 14f
@@ -780,7 +788,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
     private fun installBanner() {
         banner.removeAllViews()
         val v = about?.readyVersion() ?: ""
-        banner.addView(k.text(if (v.isNotEmpty() && About.goingBack(v)) "نسخهٔ اصلی ($v) دریافت شد" else "نسخهٔ تازهٔ برنامه دریافت شد", k.base - 1f, Color.WHITE, k.bold), LinearLayout.LayoutParams(0, -2, 1f))
+        banner.addView(withNews(k.text(if (v.isNotEmpty() && About.goingBack(v)) "نسخهٔ اصلی ($v) دریافت شد" else "نسخهٔ تازهٔ برنامه دریافت شد", k.base - 1f, Color.WHITE, k.bold), v), LinearLayout.LayoutParams(0, -2, 1f))
         banner.addView(bannerButton("نصب") { about?.installReady() })
         // (0.4.94, owner: the install said "There was a problem parsing the package": downloaded again from the start)
         banner.addView(bannerButton("دانلود دوباره") {
@@ -906,7 +914,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
         if (About.autoOn(act) && aboutPanel().isReady()) return installBanner()
         // (0.4.94, owner F075: "the app is up to date but the message is up"): the kept answer is for the version that
         // asked; installed since, it is asked again
-        val me = BuildConfig.VERSION_NAME + "/" + (if (About.TEST) app.vitranslator.phone.BuildConfig.TEST_BUILD else 0)
+        val me = BuildConfig.VERSION_NAME + "/0"
         if (prefs.getString("update_for", "") != me) prefs.edit().remove("update_checked").putString("update_for", me).apply()
         if (System.currentTimeMillis() - prefs.getLong("update_checked", 0) < UPDATE_EVERY_MS) {
             val v = prefs.getString("update_v", "") ?: ""
@@ -937,7 +945,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                 return
             }
             banner.removeAllViews()
-            banner.addView(k.text(if (About.goingBack(v)) "برگشت به نسخهٔ اصلی: $v" else "نسخهٔ تازهٔ برنامه آمده: $v", k.base - 1f, Color.WHITE, k.bold), LinearLayout.LayoutParams(0, -2, 1f))
+            banner.addView(withNews(k.text(if (About.goingBack(v)) "برگشت به نسخهٔ اصلی: $v" else "نسخهٔ تازهٔ برنامه آمده: $v", k.base - 1f, Color.WHITE, k.bold), v), LinearLayout.LayoutParams(0, -2, 1f))
             banner.addView(TextView(act).apply {
                 text = "دریافت"
                 textSize = 14f
@@ -1015,6 +1023,24 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             }
             return false
         }
+    }
+}
+
+/** F266: [words] with «چه چیزهایی تازه است؟» under them, which opens [news]; [words] alone when there is none */
+internal fun newsUnder(act: Activity, k: Kit, words: TextView, news: String): View {
+    if (news.isEmpty()) return words
+    return LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(words)
+        addView(k.text("چه چیزهایی تازه است؟", k.base - 2f, Color.WHITE).apply {
+            paint.isUnderlineText = true
+            setPadding(0, k.dp(4), 0, k.dp(4))
+            setOnClickListener {
+                if (act.isFinishing) return@setOnClickListener
+                val d = android.app.AlertDialog.Builder(act).setTitle("تازه‌های این نسخه").setMessage(news).setPositiveButton("بستن", null).show()
+                d.window?.decorView?.layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+        })
     }
 }
 

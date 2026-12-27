@@ -183,7 +183,6 @@ class ScreensTest {
     /** only in the app for everyone (-PtvPublic): the test app has no updates of its own */
     @Test
     fun beta_updates_are_off_until_switched_on() {
-        org.junit.Assume.assumeFalse(app.vitranslator.phone.BuildConfig.TEST_APP)
         link()
         val a = open()
         assertFalse(TvUpdate.beta(a))
@@ -379,7 +378,6 @@ class ScreensTest {
     /** 0.6.64: a version below min.json's "tvsolo": nothing but the update; not in the middle of a game, not when there is none newer */
     @Test
     fun too_old_a_version_is_not_used() {
-        org.junit.Assume.assumeFalse(app.vitranslator.phone.BuildConfig.TEST_APP)
         link()
         fun put(k: String, v: Any?) = TvUpdate::class.java.getDeclaredField(k).apply { isAccessible = true }.set(null, v)
         val kept = ctx.getSharedPreferences("updates", 0)

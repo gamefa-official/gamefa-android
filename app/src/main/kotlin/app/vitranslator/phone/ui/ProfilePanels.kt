@@ -137,7 +137,7 @@ class ProfilePanel(h: Host) : Panel(h) {
 internal val AREA_FA = mapOf(
     "subtitles" to "زیرنویس بازی",
     "help" to "کادر راهنمای بازی (بالا چپ)",
-    "instructions" to "هدف مأموریت (بالای صفحه)",
+    "instructions" to "هدف مأموریت",
     "mission_card" to "کارت مأموریت (نقشه و دوربین)",
     "phone" to "پیام‌های گوشی (پیامک)",
     "notices" to "خبر پیام‌ها (پایین راست)",

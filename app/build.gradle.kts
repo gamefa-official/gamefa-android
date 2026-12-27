@@ -60,55 +60,29 @@ android {
     buildFeatures {
         buildConfig = true
     }
-    val tvPublic = project.hasProperty("tvPublic")
     flavorDimensions += "store"
     productFlavors {
         create("github") {
             dimension = "store"
-            buildConfigField("int", "TEST_BUILD", "0")
             buildConfigField("boolean", "SELF_UPDATE", "true")
-            buildConfigField("boolean", "TEST_APP", "false")
-            buildConfigField("String", "TEST_GTR", "\"\"")
             buildConfigField("boolean", "TV_APP", "false")
         }
         create("play") {
             dimension = "store"
-            buildConfigField("int", "TEST_BUILD", "0")
             buildConfigField("boolean", "SELF_UPDATE", "false")
-            buildConfigField("boolean", "TEST_APP", "false")
-            buildConfigField("String", "TEST_GTR", "\"\"")
-            buildConfigField("boolean", "TV_APP", "false")
-        }
-        // gamefa (owner 2026-11-25: "the test version should not update the old one; a separate app on the phone with an
-        // icon of another colour"): its own package beside Gamefa, «Gamefa Test», an orange icon, no update of any kind
-        create("beta") {
-            dimension = "store"
-            applicationIdSuffix = ".test"
-            buildConfigField("boolean", "SELF_UPDATE", "false")
-            buildConfigField("boolean", "TEST_APP", "true")
-            // (owner 2026-11-27: "Gamefa Test updates itself from its own menu"): every test build is the same version,
-            // so it has its own number (the GitHub run number), compared with dl/test/test.json's "build"
-            buildConfigField("int", "TEST_BUILD", (findProperty("testBuild") as String?)?.toIntOrNull()?.toString() ?: "0")
-            // (G3, owner 2026-11-29: testgamefa can talk to the test server, gtr-test on gamefa.net): its address from the
-            // build machine only (-PtestGtr), never in the code
-            buildConfigField("String", "TEST_GTR", "\"" + ((findProperty("testGtr") as String?) ?: "") + "\"")
             buildConfigField("boolean", "TV_APP", "false")
         }
         // gamefa (owner 2026-12-24: "a version only for the TV, the player logs in with their number and needs no phone and
         // nothing else; Android TV 8 and newer"): the same app with its own screens for a TV's remote (src/tv), a separate
-        // app. For now a test build only: its own package and name, no update
+        // app. Its own package, name and updates (dl/tvsolo.json)
         create("tv") {
             dimension = "store"
-            // (-PtvPublic: the one for everyone, with its own name, id and updates; else testgamefa TV)
-            applicationIdSuffix = if (tvPublic) ".tv" else ".tv.test"
+            applicationIdSuffix = ".tv"
             buildConfigField("boolean", "SELF_UPDATE", "false")
-            buildConfigField("boolean", "TEST_APP", (!tvPublic).toString())
-            buildConfigField("int", "TEST_BUILD", (findProperty("testBuild") as String?)?.toIntOrNull()?.toString() ?: "0")
-            buildConfigField("String", "TEST_GTR", "\"\"")
             buildConfigField("boolean", "TV_APP", "true")
         }
     }
-    sourceSets.getByName("tv").res.srcDir(if (tvPublic) "src/tvPublic/res" else "src/tvTest/res")
+    sourceSets.getByName("tv").res.srcDir("src/tvPublic/res")
 
     signingConfigs {
         if (releaseKeystore != null) {

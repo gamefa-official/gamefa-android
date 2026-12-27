@@ -43,7 +43,7 @@ class ApkProvider : ContentProvider() {
     companion object {
         // (2026-11-27: and Gamefa Test's Gamefa-0.4.91-b140.apk: without "-b<build>" the installer got nothing and
         // said "There was a problem parsing the package")
-        private val NAME = Regex("^(Gamefa|testgamefa)-[0-9.]+(-b[0-9]+)?\\.apk$")
+        private val NAME = Regex("^Gamefa-[0-9.]+\\.apk$")
         fun uri(pkg: String, name: String): Uri = Uri.parse("content://$pkg.apk/$name")
     }
 }

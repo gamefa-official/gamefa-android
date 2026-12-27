@@ -100,18 +100,12 @@ object Storage {
             ctx.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)?.listFiles()?.forEach { f ->
                 // (a half download of a newer version, ".part", stays: it is carried on from where it stopped)
                 // (0.4.94: and never the update being downloaded or waiting for «نصب» - this runs while voices download
-                // too; Gamefa Test's "Gamefa-0.4.94-b154.apk" was not known here and went away under the download or
+                // too; one went away under the download or
                 // the installer: from 0% again, or "There was a problem parsing the package")
                 if (app.vitranslator.phone.ui.About.inUse(f.name)) return@forEach
-                val m = Regex("^(?:Gamefa|testgamefa)-([0-9.]+)(-b([0-9]+))?\\.apk(\\.part)?$").find(f.name)
+                val m = Regex("^Gamefa-([0-9.]+)\\.apk(\\.part)?$").find(f.name)
                 val v = m?.groupValues?.get(1)
-                val build = m?.groupValues?.get(3)?.toIntOrNull()
-                val newerOne = when {
-                    v == null -> false
-                    build != null -> app.vitranslator.phone.BuildConfig.TEST_APP && build > app.vitranslator.phone.BuildConfig.TEST_BUILD
-                    else -> newer(v, now)
-                }
-                if (all || !newerOne) f.delete()
+                if (all || v == null || !newer(v, now)) f.delete()
             }
         } catch (e: Exception) {
             Log.w(TAG, "apks", e)

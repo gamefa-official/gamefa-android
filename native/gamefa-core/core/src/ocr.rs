@@ -1051,6 +1051,62 @@ pub fn only_yellow(crop: &Crop, words: &mut Vec<Word>) {
     by_yellow(crop, words, true, 0.8);
 }
 
+/// (F262, #1759 "only the yellow ones are translated") The answers of a talk, all of them: the yellow ones take the story on, the white
+/// ones under or over them only ask. A white row counts where it stands in the yellow ones' list: begun at the same place, a line away.
+/// [left]: how far to the right a row begins at the least (the subtitle, centred, begins before the crop does).
+pub fn choices(crop: &Crop, words: &mut Vec<Word>, left: u32) {
+    let all = words.clone();
+    only_yellow(crop, words);
+    let at = |row: &[Word]| {
+        let h = row.iter().map(|w| w.rect.3).max().unwrap_or(1) as f64;
+        (row.iter().map(|w| w.rect.1 as f64 + w.rect.3 as f64 / 2.0).sum::<f64>() / row.len().max(1) as f64, h)
+    };
+    // (each row of the list: where it begins, the mark of the one chosen before it or not; its middle and its height)
+    let begins = |row: &[Word]| -> Vec<u32> { row.iter().take(1 + row[0].text.chars().all(|c| !c.is_alphanumeric()) as usize).map(|w| w.rect.0).collect() };
+    let mut list: Vec<(Vec<u32>, (f64, f64))> = rows_of(words).1.iter().filter(|r| r[0].rect.0 >= left).map(|r| (begins(r), at(r))).collect();
+    if list.is_empty() {
+        return;
+    }
+    let far = (0.045 * crop.w as f64) as u32;
+    let white = |w: &Word| ink_of(crop, w.rect).is_some_and(|i| i.c.iter().all(|c| *c >= 0.6) && i.light >= 130.0);
+    // (what is said runs on into the crop from the left, its cut word there not always read: white at the crop's very edge)
+    let edge = ((0.026 * crop.w as f64) as u32).max(3);
+    let runs_in = |w: &Word| {
+        let (mut n, mut lit) = (0usize, 0usize);
+        for y in w.rect.1..(w.rect.1 + w.rect.3).min(crop.h) {
+            for x in 0..edge.min(crop.w) {
+                let i = ((y * crop.w + x) * 4) as usize;
+                let (lo, hi) = (crop.rgba[i..i + 3].iter().min().copied().unwrap_or(0), crop.rgba[i..i + 3].iter().max().copied().unwrap_or(0));
+                n += 1;
+                lit += (lo >= 150 && hi - lo <= 80) as usize;
+            }
+        }
+        lit * 100 >= n * 6
+    };
+    let mut rest: Vec<Vec<Word>> = rows_of(&all.into_iter().filter(|w| !words.iter().any(|y| y.rect == w.rect)).collect::<Vec<_>>()).1;
+    while let Some((n, row, (y, h))) = rest.iter().enumerate().find_map(|(n, row)| {
+        list.iter().find_map(|(from, (y, h))| {
+            // (the row from its first word in the list's place on, as far as its words follow each other)
+            let i = row.iter().position(|w| w.rect.0 >= left && w.text.chars().any(char::is_alphanumeric) && from.iter().any(|x| w.rect.0.abs_diff(*x) <= far))?;
+            // (the middle of a line begun before: no answer)
+            if i > 0 && row[i - 1].text.chars().any(char::is_alphanumeric) && row[i - 1].rect.0 + row[i - 1].rect.2 + *h as u32 > row[i].rect.0 {
+                return None;
+            }
+            let mut end = row[i].rect.0 + row[i].rect.2;
+            let line: Vec<Word> = row[i..].iter().take_while(|w| w.rect.0 <= end + (1.2 * h) as u32 && { end = end.max(w.rect.0 + w.rect.2); true }).cloned().collect();
+            let (cy, ch) = at(&line);
+            // (a line away: by the picture, not by the letters' boxes: some readers' are half as high as others')
+            let away = (cy - y).abs();
+            let near = away >= 0.7 * ch.max(*h) && away <= 0.2 * crop.h as f64 && (0.6..=1.7).contains(&(ch / h));
+            (near && !runs_in(&line[0]) && line.iter().filter(|w| white(w)).count() * 2 > line.len()).then_some((n, line, (cy, ch)))
+        })
+    }) {
+        rest.remove(n);
+        list.push((begins(&row), (y, h)));
+        words.extend(row);
+    }
+}
+
 fn by_yellow(crop: &Crop, words: &mut Vec<Word>, yellow: bool, blue: f64) {
     let mut out = Vec::new();
     for row in rows_of(words).1 {
@@ -1399,6 +1455,20 @@ pub fn mostly_capitals(text: &str) -> bool {
 /// between two lines of one block read as a gap now and then, dropping the top line from one frame
 /// to the next.
 pub fn bottom_stack(words: &[Word], crop_h: f64) -> Vec<Word> {
+    stack_over(words, |lh| crop_h - 2.0 * lh)
+}
+
+/// The same in every game but GTA VI (Gamefa F272, #1808, #1798, #1786, #1768, #1720: "what is said while playing is not translated,
+/// in the films it is"): their area is as tall as every place the game writes at, and a line said while walking about is up in it, not
+/// at its foot (The Witcher 3's at 0.76 to 0.784 of an area that ends at 0.895). By [bottom_stack] it counted only with letters read a
+/// pixel or two taller: read well every time, it was dropped every other time. Here the lowest line of words from `top` down (the
+/// area's own top, in the crop's pixels) is line 1.
+pub fn stack_in(words: &[Word], top: f64) -> Vec<Word> {
+    stack_over(words, |_| top)
+}
+
+/// The lines stacked up from the lowest one, whose middle is no higher than `base` says for their height.
+fn stack_over(words: &[Word], base: impl Fn(f64) -> f64) -> Vec<Word> {
     if words.is_empty() {
         return Vec::new();
     }
@@ -1443,7 +1513,7 @@ pub fn bottom_stack(words: &[Word], crop_h: f64) -> Vec<Word> {
     };
     lines.retain(|l| wordy(&text_of(l)));
     let Some(first) = lines.first() else { return Vec::new() };
-    if first.mid < crop_h - 2.0 * lh {
+    if first.mid < base(lh) {
         return Vec::new();
     }
     let centre = |l: &Line| (l.x0 + l.x1) / 2.0;
@@ -3169,6 +3239,24 @@ mod centered_tests {
         assert!(!mostly_capitals("Use the GPS to find the LSPD station."));
         assert!(mostly_capitals("NORTH WEST"));
         assert!(!mostly_capitals("OK")); // (too short to tell)
+    }
+
+    /// F272 (#1808 and five more: "said while playing it is not translated, in the films it is"): a line high in an area that holds
+    /// every place the game writes at is read whatever its letters' boxes measure; nothing over the area's own top is.
+    #[test]
+    fn f272_a_line_said_while_walking_about_is_read_every_time() {
+        // (The Witcher 3 at 1080p, the crop as read: the area begins at 324 of its 497 pixels; the boxes as they came, 28 to 36 high)
+        let said = |h: u32, y: u32| ["Footprints.", "Fresh", "ones."].iter().enumerate().map(|(i, t)| Word { text: (*t).into(), rect: (760 + 130 * i as u32, y, 120, h), line: 0 }).collect::<Vec<_>>();
+        for h in 24..=38 {
+            assert_eq!(texts(&stack_in(&said(h, 362 - h / 2), 324.0)), "Footprints. Fresh ones.", "{h} high");
+        }
+        // (what it was: read or not by a few pixels)
+        let old = |h: u32| { let w = said(h, 362 - h / 2); !bottom_stack(&w, 497.0).is_empty() || !lifted_stack(&w, 497.0).is_empty() };
+        assert!(old(36) && !old(30));
+        assert!(stack_in(&said(30, 200), 324.0).is_empty(), "over the area: no line of its own");
+        // (two rows, and one at the foot with another over it, as before)
+        let two = [said(30, 440), said(30, 400)].concat();
+        assert_eq!(texts(&stack_in(&two, 324.0)), texts(&bottom_stack(&two, 497.0)));
     }
 
     #[test]

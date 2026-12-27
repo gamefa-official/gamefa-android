@@ -481,6 +481,7 @@ class Dub(private val ctx: Context) {
                     }, TV_TAKES_MS)
                 }
                 it.start()
+                Clip.said(k, speed)
                 played++
                 if (local == null) Offline.cacheAudio(k)
             }

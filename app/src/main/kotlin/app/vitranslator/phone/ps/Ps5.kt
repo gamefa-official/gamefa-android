@@ -149,6 +149,15 @@ object Ps5 {
         emptyList()
     }
 
+    /** The names of the local networks' interfaces the phone is on, its own hotspot's too. */
+    fun lanInterfaces(): List<String> = try {
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback && !mobileIf(it.name) && it.inetAddresses.toList().any { a -> a is java.net.Inet4Address && a.isSiteLocalAddress } }
+            .map { it.name }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
     /**
      * Looks for PlayStations on the home network while open; [found] runs on chiaki's thread. 0.4.73: on
      * 255.255.255.255 and on each local network's own broadcast address (the phone's hotspot), the hosts merged.

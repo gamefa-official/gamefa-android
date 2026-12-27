@@ -249,6 +249,8 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         val res = if (Ps5.resolution(this, streamOptions.psResolution) == 720) VideoResolutionPreset.RES_720P else VideoResolutionPreset.RES_1080P
         val st = PsStream(console, reader, this, File(cacheDir, "chiaki.log").path)
         stream = st
+        // (0.6.78: the last half minute kept as a film, when the player turned it on)
+        Clip.start(this)
         st.start(res, streamOptions)
         // (a stream that failed at once has already been handled: it may be gone)
         if (stream === st) App.streamStats = st.stats
@@ -539,6 +541,7 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
     }
 
     override fun onDestroy() {
+        Clip.stop()
         main.removeCallbacks(beat)
         dub?.stop()
         dub = null

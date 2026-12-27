@@ -24,9 +24,7 @@ import java.util.concurrent.Executors
  * Lines are found by the same key the server uses (Dub.key: sha1 of game|lang|norm(English)).
  */
 object Offline {
-    // (testgamefa b192, #421 2026-12-06: Gamefa and testgamefa both took 8794; Gamefa frozen in the background kept it, and
-    // every translation of testgamefa waited 60 s for it: the test app has its own port)
-    val PORT = if (app.vitranslator.phone.BuildConfig.TEST_APP) 8894 else 8794
+    const val PORT = 8794
     val URL_LOCAL = "http://127.0.0.1:$PORT"
     /**
      * The dub voices (owner 2026-11-21: "use the game server, closer"): play.gamefa.com keeps a copy of
@@ -1256,6 +1254,7 @@ object Offline {
      */
     @Volatile
     private var aheadGen = 0
+    private const val TV_SOON = 7
 
     fun ahead(ctx: Context, k: String) {
         if (!::audioDir.isInitialized) return
@@ -1273,10 +1272,18 @@ object Offline {
                     c.disconnect()
                 }
                 var got = 0
+                // 0.6.78 (owner 2026-12-27): the first of them go on to a TV that says the dub, before their turn; the line itself first
+                val tv = Dub.tvOut(ctx) && app.vitranslator.phone.App.core.tvSpeaks()
+                val soon = ArrayList<String>()
+                if (tv) audioFile(k)?.let { soon += it.path }
                 for (i in 0 until keys.length()) {
                     if (gen != aheadGen) break
                     val n = keys.getString(i)
                     if (audioFile(n) == null && download(n) && ++got % 10 == 0) Storage.trim(ctx)
+                    if (tv && i < TV_SOON) {
+                        audioFile(n)?.let { soon += it.path }
+                        if (i == TV_SOON - 1 || i == keys.length() - 1 || got > 0) app.vitranslator.phone.App.core.tvSoon(soon.toList())
+                    }
                 }
                 if (got > 0) Storage.trim(ctx)
             } catch (e: Exception) {

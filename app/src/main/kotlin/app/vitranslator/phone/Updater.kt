@@ -69,6 +69,19 @@ object Updater {
         return if (c == 0L) newer(want.optString("version"), name) else c > code
     }
 
+    /**
+     * F266 (support #1765: "before installing, write what this version adds"): [news], the server's {version: [lines]}, for whoever has
+     * [me] and is offered [to]: every version between, the newest first; empty when going back or when the server says nothing.
+     */
+    fun news(news: JSONObject?, me: String, to: String): String {
+        news ?: return ""
+        val between = news.keys().asSequence().toList().filter { newer(it, me) && !newer(it, to) }.sortedWith { a, b -> if (newer(a, b)) -1 else if (a == b) 0 else 1 }
+        return between.joinToString("\n\n") { v ->
+            val lines = news.optJSONArray(v)
+            "نسخهٔ $v\n" + (0 until (lines?.length() ?: 0)).joinToString("\n") { "• " + lines!!.optString(it) }
+        }
+    }
+
     /** everyone's version as the server has just named it; kept with the version that asked (see [isBeta]) */
     fun heard(ctx: Context, public: String) =
         ctx.getSharedPreferences("gamefa", 0).edit().putString("public_v", public).putString("public_for", BuildConfig.VERSION_NAME).apply()
@@ -82,7 +95,7 @@ object Updater {
      */
     fun isBeta(ctx: Context): Boolean {
         val p = ctx.getSharedPreferences("gamefa", 0)
-        return !BuildConfig.TEST_APP && beta(BuildConfig.VERSION_NAME, p.getString("public_v", "") ?: "", p.getString("public_for", "") ?: "")
+        return beta(BuildConfig.VERSION_NAME, p.getString("public_v", "") ?: "", p.getString("public_for", "") ?: "")
     }
 
     fun beta(me: String, public: String, heardBy: String) = heardBy == me && newer(me, public)

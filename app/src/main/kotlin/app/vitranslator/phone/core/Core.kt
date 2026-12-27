@@ -126,6 +126,9 @@ interface Core {
     /** 0.6.51: is a connected TV waiting to say the dub from its own speakers (Gamefa TV 1.0.17 and later on Android TV)? */
     fun tvSpeaks(): Boolean = false
 
+    /** the voices that may be said soon (files, the likeliest first): a TV that says the dub has them before their turn */
+    fun tvSoon(files: List<String>) {}
+
     /** Say this sound file on the TV: its number, 0 when no TV waits for one. */
     fun sayOnTv(file: String, speed: Float): Long = 0L
 

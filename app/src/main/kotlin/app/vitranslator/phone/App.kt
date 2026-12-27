@@ -14,8 +14,6 @@ class App : Application() {
         Tls.start()
         // 0.4.79: gamefa's server, or its backup address when the first does not answer
         Gtr.start(getSharedPreferences("gamefa", 0).getString("server", "auto") ?: "auto")
-        // G3: testgamefa on the test server, if its switch is on
-        Gtr.useTest(getSharedPreferences("gamefa", 0).getBoolean("test_server", false))
         // 0.5.3: the game's sound on the phone while connected to the PS5 («صدای بازی روی گوشی»)
         app.vitranslator.phone.ps.chiaki.Chiaki.soundOn = app.vitranslator.phone.ui.gameAudioOn(this)
         // gamefa: crash and problem reports (next start sends what went wrong)

@@ -51,7 +51,7 @@ internal object TvUpdate {
     }
 
     /** «نسخهٔ آزمایشی (بتا)»: the player's own switch, off from the start, as on the phone (owner 2026-12-25) */
-    fun beta(ctx: Context) = !BuildConfig.TEST_APP && ctx.getSharedPreferences("gamefa", 0).getBoolean("beta_updates", false)
+    fun beta(ctx: Context) = ctx.getSharedPreferences("gamefa", 0).getBoolean("beta_updates", false)
 
     fun setBeta(ctx: Context, on: Boolean) {
         ctx.getSharedPreferences("gamefa", 0).edit().putBoolean("beta_updates", on).putBoolean("beta_back", !on).apply()
@@ -109,7 +109,7 @@ internal object TvUpdate {
     /** {the lowest version that may be used, what to say} of min.json; nothing forced when it does not say */
     internal fun least(json: String): Pair<String, String> = JSONObject(json).let { it.optString("tvsolo").ifEmpty { "0.0.0" } to it.optString("msg") }
 
-    fun tooOld(ctx: Context) = !BuildConfig.TEST_APP && Updater.newer(kept(ctx).getString("force_min", "0.0.0") ?: "0.0.0", BuildConfig.VERSION_NAME)
+    fun tooOld(ctx: Context) = Updater.newer(kept(ctx).getString("force_min", "0.0.0") ?: "0.0.0", BuildConfig.VERSION_NAME)
 
     /** Is this version not to be used? Never when the server has just said that there is nothing newer. */
     fun locked(ctx: Context) = state != State.LATEST && tooOld(ctx)
@@ -118,7 +118,6 @@ internal object TvUpdate {
 
     /** min.json asked now; [changed] on another thread, only when there was an answer */
     fun askLeast(ctx: Context, changed: () -> Unit) {
-        if (BuildConfig.TEST_APP) return
         Thread {
             try {
                 val (min, msg) = least(minJson())
@@ -133,7 +132,7 @@ internal object TvUpdate {
 
     /** Asks the server: every 12 hours, or now ([asked]: from the button). [changed] on another thread. */
     fun look(ctx: Context, asked: Boolean = false, changed: () -> Unit) {
-        if (BuildConfig.TEST_APP || state == State.LOOKING || state == State.LOADING) return
+        if (state == State.LOOKING || state == State.LOADING) return
         val p = ctx.applicationContext.getSharedPreferences("updates", Context.MODE_PRIVATE)
         if (!asked && Updater.hasHeard(ctx) && (found != null || System.currentTimeMillis() - p.getLong("tv_looked", 0) < EVERY_MS)) return
         state = State.LOOKING

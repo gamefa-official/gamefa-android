@@ -44,6 +44,25 @@ object MlTranslate {
         return TranslateLanguage.fromLanguageTag(base)
     }
 
+    /** the ones ML Kit was asked about since the start */
+    private val asked = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * F267 (owner 2026-12-26: "the phone's translator need not be downloaded again with every update"): it never was, but ML Kit
+     * answers nothing on the main thread, so after every start the settings said "not downloaded" of a model that was here. Is it
+     * known where [code]'s model is? If not, [look] first.
+     */
+    fun known(code: String): Boolean = mlCode(code)?.let { it in ready || it in downloading || it in asked || failed.containsKey(it) } ?: true
+
+    /** Finds out where [code]'s model is, off the main thread; [done] on that thread. */
+    fun look(code: String, done: () -> Unit) {
+        Thread({
+            state(code)
+            mlCode(code)?.let { asked += it }
+            done()
+        }, "mlkit-look").apply { isDaemon = true }.start()
+    }
+
     /** Where [code]'s model is (asks ML Kit once, then remembers). */
     fun state(code: String): State {
         val c = mlCode(code) ?: return State.UNSUPPORTED
@@ -57,6 +76,8 @@ object MlTranslate {
     fun failure(code: String): String? = mlCode(code)?.let { failed[it] }
 
     private fun downloaded(c: String): Boolean {
+        // (ML Kit is never waited for on the main thread: [look])
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return false
         val yes = try {
             Tasks.await(RemoteModelManager.getInstance().isModelDownloaded(TranslateRemoteModel.Builder(c).build()), 10, TimeUnit.SECONDS)
         } catch (e: Exception) {

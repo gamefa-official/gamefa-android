@@ -846,7 +846,13 @@ impl Engine {
 
     /// Say this voice (a sound file of this device) on the TV: its number, 0 when no TV waits for one.
     pub fn say_on_tv(&self, file: String, speed: f32) -> u64 {
-        std::fs::read(&file).map(|sound| self.live.tvs.voice.say(sound, speed)).unwrap_or(0)
+        self.live.tvs.voice.say_file(&file, speed)
+    }
+
+    /// The voices that may be said soon (sound files of this device, the likeliest first): a TV that says the dub gets them
+    /// before their turn.
+    pub fn tv_voices_soon(&self, files: Vec<String>) {
+        self.live.tvs.voice.soon(&files)
     }
 
     /// Did a TV take that voice? If not, it is called off, for this device to say.

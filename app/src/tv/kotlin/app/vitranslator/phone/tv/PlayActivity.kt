@@ -175,6 +175,12 @@ class PlayActivity : Activity(), Live.Watcher {
         override fun onDisconnected(inputId: String) = noPicture("disconnected")
         override fun onVideoAvailable(inputId: String) {
             said = "picture"
+            // (F274, #1809 "the picture is there, the sound is not": some TVs leave the input's sound off until told)
+            try {
+                tv?.setStreamVolume(1f)
+            } catch (e: RuntimeException) {
+                android.util.Log.w("Play", "volume", e)
+            }
             middle.visibility = View.GONE
         }
 

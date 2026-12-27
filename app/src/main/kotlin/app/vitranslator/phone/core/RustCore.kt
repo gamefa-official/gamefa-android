@@ -221,6 +221,8 @@ class RustCore(context: Context, recognizer: Recognizer) : Core {
 
     override fun tvSpeaks(): Boolean = engine.tvVoiceReady()
 
+    override fun tvSoon(files: List<String>) = engine.tvVoicesSoon(files)
+
     override fun sayOnTv(file: String, speed: Float): Long = engine.sayOnTv(file, speed).toLong()
 
     override fun tvTook(n: Long): Boolean = engine.tvVoiceTaken(n.toULong())

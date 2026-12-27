@@ -1796,6 +1796,7 @@ impl Reader {
                 mc.map.clear();
             }
             ctx.live.menu_failed.lock().unwrap().clear();
+            ctx.live.menu_rough.lock().unwrap_or_else(|e| e.into_inner()).clear();
             if screen.is_some() {
                 hide_screen(&*ctx.sink, &ctx.live, &latest, &mut screen);
             }
@@ -1813,6 +1814,11 @@ impl Reader {
             for en in std::mem::take(&mut *ctx.live.menu_failed.lock().unwrap()) {
                 menu_asked.remove(&en);
             }
+        }
+        // (F263, #1759: the phone's own rough words for a talk's answers stayed up although the server's were there a moment later)
+        for en in rough_again(&mut ctx.live.menu_rough.lock().unwrap_or_else(|e| e.into_inner()), Instant::now()) {
+            seq_counter += 1;
+            let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en, phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
         }
         screens::use_words_for(&c.game(), &c.target_lang);
         let (frame, ocr_now, mut reads, size) = match input {
@@ -1972,7 +1978,9 @@ impl Reader {
                             // Only the content area's picture moved, not a translated box, tab or button row (an
                             // animated picture, a live map, the game behind the menu): read again at most once
                             // a second, not every frame.
-                            let settling = changed && !gone && !due && menu_read_at.elapsed() < Duration::from_secs(1);
+                            // (Gamefa, F270: a page that reads again only what changed can look three times as often)
+                            let quick = Duration::from_millis(if p.can(&id, "reread") { 350 } else { 1000 });
+                            let settling = changed && !gone && !due && menu_read_at.elapsed() < quick;
                             // a state of this tab seen before, matching what's on screen now
                             let tab = format!("{id}/{}", screens::selected_tab_name(old).unwrap_or(""));
                             let known = (gone || changed)
@@ -1992,6 +2000,8 @@ impl Reader {
                             } else if let Some((_, sig, menu)) = known {
                                 let mut l = old.clone();
                                 (l.menu, l.content_sig) = (menu.clone(), sig.clone());
+                                // (Gamefa, F270: a state with a card is never kept, so none belongs to this one)
+                                l.cards.clear();
                                 screen_checked = Instant::now();
                                 found = Some(l);
                             } else if gone && !due && old.labels.iter().all(|l| screens::region_same(&frame, &l.rect, &l.sig)) {
@@ -2151,7 +2161,7 @@ impl Reader {
                     // Remember this state of the tab (and add lines an earlier read of it found but
                     // this one missed, if they're still on screen). Only a layout that matches the
                     // picture on screen — not one just trimmed while the page changes under it.
-                    if let Some((content_rect, _)) = screens::menu_rects(layout).filter(|(r, _)| !screens::content_changed_in(&frame, r, &layout.content_sig)) {
+                    if let Some((content_rect, _)) = screens::menu_rects(layout).filter(|_| layout.cards.is_empty()).filter(|(r, _)| !screens::content_changed_in(&frame, r, &layout.content_sig)) {
                         let tab = format!("{}/{}", layout.id, screens::selected_tab_name(layout).unwrap_or(""));
                         // (the same row: on its line, and at its place or overlapping it — a script that lines a list's rows
                         // up moves their boxes, and the earlier, unaligned ones came back as rows this read "missed")
@@ -3003,10 +3013,12 @@ impl Reader {
                 let mut lines_now: Vec<String> = Vec::new();
                 if let Some(cr) = crop.as_ref().filter(|_| stacks && !words.is_empty()) {
                     // (lines sliding up, line 1's place empty for a moment: what's up stays, for 400 ms at most)
-                    let moving = ocr::stack_moving(&words, cr.h as f64);
+                    // (GTA VI's alone slide up, and stand at the area's foot: see ocr::stack_in)
+                    let gta = c.game() == "gta6";
+                    let moving = gta && ocr::stack_moving(&words, cr.h as f64);
                     let all = std::mem::take(&mut words);
-                    words = ocr::bottom_stack(&all, cr.h as f64);
-                    let lifted = if words.is_empty() { ocr::lifted_stack(&all, cr.h as f64) } else { Vec::new() };
+                    words = if gta { ocr::bottom_stack(&all, cr.h as f64) } else { ocr::stack_in(&all, (area_cfg.y - area.y).max(0.0) * fh as f64) };
+                    let lifted = if gta && words.is_empty() { ocr::lifted_stack(&all, cr.h as f64) } else { Vec::new() };
                     if words.is_empty() && (moving || !lifted.is_empty()) {
                         // the block a place up: lines sliding up (what's up is what was on screen: it stays,
                         // 400 ms at most), or GTA VI's box keeping an empty line under a new line, which stays
@@ -3984,7 +3996,7 @@ fn read_papers(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr, jobs: &mpsc:
                     let (crop, ox, oy) = at.as_ref()?;
                     let mut words = ocr.recognize_checked(crop).ok()?.0;
                     if answers {
-                        ocr::only_yellow(crop, &mut words);
+                        ocr::choices(crop, &mut words, ((crate::witcher::LIST - crate::witcher::ANSWERS.0) * fw as f64) as u32);
                     }
                     for w in words.iter_mut() {
                         w.rect.0 += ox;
@@ -4536,6 +4548,21 @@ fn line_hands(ctx: &Context, latest: &Arc<Mutex<HashMap<String, u64>>>, present:
     tx
 }
 
+/// The menu's words shown in the phone's own simple translation that are asked of the server again now: twice at the most (4 and 12
+/// seconds after), a few at a time.
+fn rough_again(rough: &mut HashMap<String, (Instant, u8)>, now: Instant) -> Vec<String> {
+    const WAITS: [u64; 2] = [4, 12];
+    // (the time is pushed on: not asked at every frame while the answer is on its way)
+    let due = |r: &(Instant, u8)| WAITS.get(r.1 as usize - 1).is_some_and(|s| now.saturating_duration_since(r.0) >= Duration::from_secs(*s));
+    let got: Vec<String> = rough.iter().filter(|(_, r)| due(r)).map(|(en, _)| en.clone()).take(4).collect();
+    for en in &got {
+        if let Some(r) = rough.get_mut(en) {
+            r.0 = now + Duration::from_secs(20);
+        }
+    }
+    got
+}
+
 /// One line (or a menu's words) from the memory or the translator to the presenter. `alone`: side by side with others (see LINE_HANDS).
 fn translate_one(ctx: &Context, latest: &Mutex<HashMap<String, u64>>, present: &mpsc::Sender<PMsg>, tr: &mut Translator, c: &Config, job: Job, alone: bool) {
     let Context { live: shared, memory, sink, .. } = ctx;
@@ -4595,6 +4622,14 @@ fn translate_one(ctx: &Context, latest: &Mutex<HashMap<String, u64>>, present: &
             shared.menu_failed.lock().unwrap_or_else(|e| e.into_inner()).push(job.en.clone());
         } else {
             mc.map.insert(job.en.clone(), ar.trim().to_string());
+            drop(mc);
+            let mut again = shared.menu_rough.lock().unwrap_or_else(|e| e.into_inner());
+            if !hit && tr.rough {
+                let times = again.get(&job.en).map_or(0, |r| r.1);
+                again.insert(job.en.clone(), (Instant::now(), times + 1));
+            } else {
+                again.remove(&job.en);
+            }
         }
         return;
     }
@@ -6094,6 +6129,28 @@ mod quick_talk_tests {
             assert!(asked.lock().unwrap().iter().filter(|t| *t == "The bridge is out tonight.").count() == 3);
             let _ = std::fs::remove_dir_all(&tmp);
         }
+    }
+
+    /// F263 (#1759, a talk's answer in the phone's own clumsy words for as long as it was up, the server's there a moment later): asked
+    /// again after 4 and 12 seconds, no more; the server's takes its place and is then left alone.
+    #[test]
+    fn f263_a_menus_rough_words_are_asked_again() {
+        let mut m = HashMap::new();
+        let t = Instant::now();
+        m.insert("I doubt it.".to_string(), (t, 1u8));
+        assert!(rough_again(&mut m, t + ms(3900)).is_empty());
+        assert_eq!(rough_again(&mut m, t + ms(4000)), ["I doubt it."]);
+        assert!(rough_again(&mut m, t + ms(4100)).is_empty(), "on its way");
+        m.insert("I doubt it.".to_string(), (t + ms(5000), 2));
+        assert!(rough_again(&mut m, t + ms(12000)).is_empty());
+        assert_eq!(rough_again(&mut m, t + ms(17000)).len(), 1);
+        m.insert("I doubt it.".to_string(), (t + ms(18000), 3));
+        assert!(rough_again(&mut m, t + ms(99000)).is_empty(), "no internet: no more than that");
+        m.clear();
+        for i in 0..9 {
+            m.insert(format!("line {i}"), (t, 1));
+        }
+        assert_eq!([4000, 4100, 4200, 4300].map(|n| rough_again(&mut m, t + ms(n)).len()), [4, 4, 1, 0]);
     }
 
     /// GTA VI as before: one at a time, a line replaced meanwhile not asked for (its lines are on the device).

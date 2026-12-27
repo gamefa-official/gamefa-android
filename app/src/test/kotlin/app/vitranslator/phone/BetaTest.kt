@@ -69,4 +69,13 @@ class BetaTest {
         assertFalse(About.withdrawn("0.6.57", "0.6.57", "0.6.58"))
         assertFalse("half of a newer one stays", About.withdrawn("0.6.59", "0.6.60", "0.6.58"))
     }
+
+    /** F266: what the version offered adds, for whoever skipped some; nothing when going back */
+    @Test
+    fun whatTheNewVersionAdds() {
+        val n = org.json.JSONObject("""{"0.6.75":["a"],"0.6.77":["c","d"],"0.6.76":["b"],"0.6.78":["e"]}""")
+        assertEquals("نسخهٔ 0.6.77\n• c\n• d\n\nنسخهٔ 0.6.76\n• b", Updater.news(n, "0.6.75", "0.6.77"))
+        assertEquals("", Updater.news(n, "0.6.77", "0.6.75"))
+        assertEquals("", Updater.news(null, "0.6.75", "0.6.77"))
+    }
 }

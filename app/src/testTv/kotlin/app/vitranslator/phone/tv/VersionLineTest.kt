@@ -32,7 +32,7 @@ class VersionLineTest {
     @Test
     fun f239_beta_is_written_when_the_server_answers_after_the_page_was_drawn() {
         // (needs a real number: -Pversion=0.6.60 -PtvPublic, as the published app is built)
-        assumeFalse(BuildConfig.TEST_APP || BuildConfig.VERSION_NAME == "dev")
+        assumeFalse(BuildConfig.VERSION_NAME == "dev")
         val act = Robolectric.buildActivity(Activity::class.java).setup().get()
         // (what the version before this one had heard)
         act.getSharedPreferences("gamefa", 0).edit().putString("public_v", "0.6.1").putString("public_for", "0.6.2").commit()

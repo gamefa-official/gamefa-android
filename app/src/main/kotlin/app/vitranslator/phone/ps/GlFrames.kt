@@ -5,6 +5,7 @@ import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
+import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
@@ -16,6 +17,7 @@ import android.view.Surface
 import app.vitranslator.phone.read.Frame
 import app.vitranslator.phone.read.Levels
 import app.vitranslator.phone.read.Snapshot
+import app.vitranslator.phone.run.Clip
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -53,6 +55,15 @@ class GlFrames(
     /** the screen's picture ([VideoOut]): every frame drawn into it too, while there is one */
     private var window: EGLSurface = EGL14.EGL_NO_SURFACE
     private var windowFor: Surface? = null
+    /** the clip's encoder ([Clip]): frames drawn into it too, with the subtitle, while the player has it on */
+    private var film: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var filmFor: Surface? = null
+    private var filmAt = 0L
+    private var filmTries = 0
+    private var filmSlow = 0
+    private var filmProgram = 0
+    private var filmTexture = 0
+    private var filmWords: android.graphics.Bitmap? = null
     /** the config can make window surfaces as well as the off-screen one */
     private var canShow = false
     private var texture = 0
@@ -205,6 +216,105 @@ class GlFrames(
         if (ok) VideoOut.drawing = true else dropWindow()
     }
 
+    /** The frame just taken drawn into the clip's encoder, its subtitle on it. */
+    private fun film() {
+        val s = Clip.surface
+        if (s !== filmFor) {
+            dropFilm()
+            filmTries = 0
+            filmSlow = 0
+            filmFor = s
+        }
+        if (s == null) return
+        val now = System.nanoTime()
+        if (now - filmAt < Clip.EVERY_NS) return
+        filmAt = now
+        if (film == EGL14.EGL_NO_SURFACE) {
+            film = filmSurface(s)
+            // (the stream before this one may still hold it for a moment)
+            if (film == EGL14.EGL_NO_SURFACE) {
+                if (++filmTries > 60) Clip.fail("کارت گرافیک این گوشی نمی‌تواند هم‌زمان فیلم بسازد.")
+                return
+            }
+        }
+        try {
+            check(EGL14.eglMakeCurrent(display, film, film, context)) { "eglMakeCurrent" }
+            draw(Clip.WIDTH, Clip.HEIGHT, flip = false)
+            Clip.words?.let { words(it) }
+            EGLExt.eglPresentationTimeANDROID(display, film, now)
+            check(EGL14.eglSwapBuffers(display, film)) { "eglSwapBuffers" }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "film", e)
+            dropFilm()
+            if (Clip.surface === s) Clip.fail("ساختن فیلم روی این گوشی قطع شد.")
+        } finally {
+            EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)
+        }
+        // (the game comes first: an encoder that keeps its pictures waiting is let go of)
+        if (System.nanoTime() - now > FILM_SLOW_NS) filmSlow += 4 else if (filmSlow > 0) filmSlow--
+        if (filmSlow > 120) Clip.fail("این گوشی برای ساختن فیلم هم‌زمان با بازی کند است.")
+    }
+
+    /** the encoder's surface; a config made for encoders first, with the same colours as the context's */
+    private fun filmSurface(s: Surface): EGLSurface {
+        val configs = arrayOfNulls<EGLConfig>(1)
+        val n = IntArray(1)
+        val attribs = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_RENDERABLE_TYPE, if (es3) EGL_OPENGL_ES3_BIT else EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+            EGLExt.EGL_RECORDABLE_ANDROID, 1, EGL14.EGL_NONE,
+        )
+        EGL14.eglChooseConfig(display, attribs, 0, configs, 0, 1, n, 0)
+        val made = try {
+            EGL14.eglCreateWindowSurface(display, if (n[0] > 0) configs[0] else eglConfig, s, intArrayOf(EGL14.EGL_NONE), 0) ?: EGL14.EGL_NO_SURFACE
+        } catch (e: RuntimeException) {
+            EGL14.EGL_NO_SURFACE
+        }
+        EGL14.eglGetError()
+        return made
+    }
+
+    private fun dropFilm() {
+        if (film != EGL14.EGL_NO_SURFACE) {
+            EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)
+            EGL14.eglDestroySurface(display, film)
+        }
+        film = EGL14.EGL_NO_SURFACE
+        filmFor = null
+    }
+
+    /** the subtitle's picture over the lower part of the frame, as wide as it */
+    private fun words(b: android.graphics.Bitmap) {
+        if (filmProgram == 0) {
+            filmProgram = program(WORDS_VERTEX, WORDS_FRAGMENT)
+            val t = IntArray(1)
+            GLES20.glGenTextures(1, t, 0)
+            filmTexture = t[0]
+        }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, filmTexture)
+        if (b !== filmWords) {
+            for ((k, v) in listOf(
+                GLES20.GL_TEXTURE_MIN_FILTER to GLES20.GL_LINEAR, GLES20.GL_TEXTURE_MAG_FILTER to GLES20.GL_LINEAR,
+                GLES20.GL_TEXTURE_WRAP_S to GLES20.GL_CLAMP_TO_EDGE, GLES20.GL_TEXTURE_WRAP_T to GLES20.GL_CLAMP_TO_EDGE,
+            )) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, k, v)
+            android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0)
+            filmWords = b
+        }
+        GLES20.glUseProgram(filmProgram)
+        // (its lower edge at 0.80 of the height: above the game's own subtitle)
+        val low = 1f - 2f * 0.80f
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(filmProgram, "band"), low, low + 2f * b.height / Clip.HEIGHT)
+        val pos = GLES20.glGetAttribLocation(filmProgram, "pos")
+        GLES20.glEnableVertexAttribArray(pos)
+        GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 0, quad)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(filmProgram, "picture"), 0)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
     private fun dropWindow() {
         if (window != EGL14.EGL_NO_SURFACE) {
             EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)
@@ -230,6 +340,12 @@ class GlFrames(
         } catch (e: RuntimeException) {
             Log.w(TAG, "show", e)
             dropWindow()
+        }
+        try {
+            film()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "film", e)
+            Clip.fail("ساختن فیلم روی این گوشی قطع شد.")
         }
         // (a copy under way, threaded: taken if the GPU is done with it)
         if (pending != null) finishCopy(false)
@@ -342,7 +458,10 @@ class GlFrames(
             fence = 0L
             if (pbo != 0) GLES30.glDeleteBuffers(1, intArrayOf(pbo), 0)
             pbo = 0
-            if (display != EGL14.EGL_NO_DISPLAY) dropWindow()
+            if (display != EGL14.EGL_NO_DISPLAY) {
+                dropWindow()
+                dropFilm()
+            }
             surface?.release()
             surface = null
             texture2?.release()
@@ -386,6 +505,9 @@ class GlFrames(
         // EGL_KHR_create_context's EGL_OPENGL_ES3_BIT_KHR (not in EGL14)
         private const val EGL_OPENGL_ES3_BIT = 0x40
 
+        /** a picture given to the clip's encoder should take less than this */
+        private const val FILM_SLOW_NS = 12_000_000L
+
         /** Threaded: how soon a copy is looked at again without a newer frame, and how long it may then wait for the GPU. */
         private const val COPY_CHECK_MS = 8L
         private const val WAIT_NS = 2_000_000L
@@ -401,6 +523,23 @@ class GlFrames(
                 gl_Position = vec4(pos.x, pos.y * flip, 0.0, 1.0);
                 uv = (tex * vec4((pos + 1.0) * 0.5, 0.0, 1.0)).xy;
             }
+        """
+
+        // (a bitmap's first row is its top one)
+        private const val WORDS_VERTEX = """
+            attribute vec2 pos;
+            uniform vec2 band;
+            varying vec2 uv;
+            void main() {
+                uv = vec2((pos.x + 1.0) * 0.5, (1.0 - pos.y) * 0.5);
+                gl_Position = vec4(pos.x, mix(band.x, band.y, (pos.y + 1.0) * 0.5), 0.0, 1.0);
+            }
+        """
+        private const val WORDS_FRAGMENT = """
+            precision mediump float;
+            uniform sampler2D picture;
+            varying vec2 uv;
+            void main() { gl_FragColor = texture2D(picture, uv); }
         """
 
         // The GPU turns the decoder's YUV into RGB (limited range to full); the stream's own levels are

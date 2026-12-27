@@ -236,7 +236,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
                 layoutParams = LinearLayout.LayoutParams(k.dp(40), k.dp(40))
             },
             k.text("گیمفا", k.base + 6f, k.text, k.heavy),
-            k.muted("نسخهٔ تلویزیون " + BuildConfig.VERSION_NAME + (if (BuildConfig.TEST_APP) " · آزمایشی " + BuildConfig.TEST_BUILD else app.vitranslator.phone.Updater.betaWord(this)), small = true),
+            k.muted("نسخهٔ تلویزیون " + BuildConfig.VERSION_NAME + app.vitranslator.phone.Updater.betaWord(this), small = true),
             k.grow(View(this)),
             k.muted(if (name.isEmpty()) "" else "وارد شده: $name", small = true),
             gap = 12,
@@ -365,8 +365,8 @@ class TvActivity : Activity(), Host, Live.Watcher {
         })
         col.addView(line("help", R.drawable.ic_help, "راهنما", "") { go(HELP) })
         col.addView(line("support", R.drawable.ic_info, "پشتیبانی", "پیام و جواب‌ها") { go(SUPPORT) })
-        if (TvUpdate.found == null && !BuildConfig.TEST_APP) col.addView(updateLine())
-        if (!BuildConfig.TEST_APP) col.addView(line("beta", R.drawable.ic_refresh, "نسخهٔ آزمایشی (بتا)", if (TvUpdate.beta(this)) "روشن" else "خاموش") {
+        if (TvUpdate.found == null) col.addView(updateLine())
+        col.addView(line("beta", R.drawable.ic_refresh, "نسخهٔ آزمایشی (بتا)", if (TvUpdate.beta(this)) "روشن" else "خاموش") {
             k.pick("نسخهٔ آزمایشی (بتا)", listOf("0" to "خاموش", "1" to "روشن: کارهای تازه زودتر از بقیه"), if (TvUpdate.beta(this)) "1" else "0",
                 note = "نسخهٔ آزمایشی شاید هنوز ایراد داشته باشد. اگر چیزی درست نبود، از «پشتیبانی» بنویسید. هر وقت خاموشش کنید، آخرین نسخهٔ اصلی (همان که همه دارند) می‌آید و با «نصب» به آن برمی‌گردید؛ حساب و تنظیمات می‌ماند.") {
                 TvUpdate.setBeta(this, it == "1")

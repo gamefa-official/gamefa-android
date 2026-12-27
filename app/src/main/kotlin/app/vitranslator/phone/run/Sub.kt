@@ -104,7 +104,7 @@ object Sub {
         }
     }
 
-    fun url(key: String) = Gtr.url + "/sub?tg=1&t=" + (if (BuildConfig.TEST_APP) 1 else 0) + (if (key.isEmpty()) "" else "&key=$key")
+    fun url(key: String) = Gtr.url + "/sub?tg=1&t=0" + (if (key.isEmpty()) "" else "&key=$key")
 
     /** Asks the server now (not on the main thread). */
     fun ask(ctx: Context, wait: Int = 15000) {

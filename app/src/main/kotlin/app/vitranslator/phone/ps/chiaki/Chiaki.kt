@@ -92,6 +92,8 @@ private class ChiakiNative
 		@JvmStatic external fun sessionCreate(result: CreateResult, connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, javaSession: Session)
 		@JvmStatic external fun sessionFree(ptr: Long)
 		@JvmStatic external fun setGameAudio(on: Boolean)
+		@JvmStatic external fun setClipSound(on: Boolean)
+		@JvmStatic external fun clipSound(about: LongArray): ShortArray?
 		@JvmStatic external fun sessionStart(ptr: Long): Int
 		@JvmStatic external fun sessionStop(ptr: Long): Int
 		@JvmStatic external fun sessionJoin(ptr: Long): Int
@@ -614,5 +616,23 @@ object Chiaki
 		soundOn = on
 		if(available)
 			ChiakiNative.setGameAudio(on)
+	}
+
+	/** 0.6.78: the game's last half minute of sound kept for a clip ([app.vitranslator.phone.run.Clip]), or no more. */
+	fun clipSound(on: Boolean)
+	{
+		if(available)
+			ChiakiNative.setClipSound(on)
+	}
+
+	class ClipSoundNow(val samples: ShortArray, val channels: Int, val rate: Int, val endNs: Long)
+
+	fun clipSoundNow(): ClipSoundNow?
+	{
+		if(!available)
+			return null
+		val about = LongArray(3)
+		val s = ChiakiNative.clipSound(about) ?: return null
+		return ClipSoundNow(s, about[0].toInt(), about[1].toInt(), about[2])
 	}
 }

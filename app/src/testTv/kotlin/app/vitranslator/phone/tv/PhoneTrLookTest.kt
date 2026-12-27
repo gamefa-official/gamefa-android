@@ -82,11 +82,23 @@ class PhoneTrLookTest {
             t.getDeclaredField("code").apply { isAccessible = true }.set(null, code)
         }
         lang("fa")
+        // F267 (owner 2026-12-26 "not downloaded again with every update"): until ML Kit has answered nothing says "not downloaded"
+        @Suppress("UNCHECKED_CAST")
+        val asked = app.vitranslator.phone.run.MlTranslate::class.java.getDeclaredField("asked").apply { isAccessible = true }.get(null) as MutableSet<String>
+        asked.clear()
+        var first = ""
+        press = { v -> first = v.joinToString("\n") { it.text } }
+        val then = look("first", true, true, "open")
+        press = null
+        assertTrue(first, "در حال بررسی…" in first && "دانلود (حدود ۳۰ مگابایت)" !in first)
+        assertTrue("then its answer:\n$then", "در حال بررسی…" !in then && "دانلود (حدود ۳۰ مگابایت)" in then)
+        asked += "fa"
         assertTrue("on for everyone who chose nothing (F251)", PhoneTr.on(a))
         // (this build is the TV's: it says "TV" where the phone's says "phone")
         fun tv(x: String) = x.replace("گوشی", "تلویزیون")
         val off = look("off", true, false, "open")
         val on = look("on", true, true, "open")
+        assertTrue("دوباره دانلود نمی‌شود" in on)
         look("light", false, true, "open")
         press = { v -> v.first { it.text.toString() == "انتخاب و دانلود (حدود ۳۰ مگابایت)" }.performClick() }
         val picked = look("picked", true, false, "open", strong = true)

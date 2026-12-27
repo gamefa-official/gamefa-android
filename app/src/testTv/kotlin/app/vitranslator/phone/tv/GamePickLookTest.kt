@@ -112,4 +112,32 @@ class GamePickLookTest {
 
     @Test
     fun `large letters, as on the owner's phone`() = check(1.45f)
+
+    /** F266 (support #1765): the update's banner says what is new; pressed, it is there to read */
+    @Test
+    fun `what the new version adds is under the banner's words`() {
+        val a = Robolectric.buildActivity(Activity::class.java).setup().get()
+        app.vitranslator.phone.ui.T::class.java.let { t ->
+            t.getDeclaredField("langs").apply { isAccessible = true }.set(null, listOf(app.vitranslator.phone.ui.T.UiLang("en", "English", false), app.vitranslator.phone.ui.T.UiLang("fa", "فارسی", true)))
+            t.getDeclaredField("code").apply { isAccessible = true }.set(null, "fa")
+        }
+        val k = Kit(a, true)
+        val news = "نسخهٔ 0.6.77\n• یک\n• دو"
+        fun words() = k.text("نسخهٔ تازهٔ برنامه دریافت شد", k.base - 1f, android.graphics.Color.WHITE, k.bold)
+        val alone = words()
+        assertTrue(alone === app.vitranslator.phone.ui.newsUnder(a, k, alone, ""))
+        val v = app.vitranslator.phone.ui.newsUnder(a, k, words(), news)
+        val row = LinearLayout(a).apply {
+            setBackgroundColor(app.vitranslator.phone.ui.Shell.RED)
+            setPadding(28, 20, 28, 20)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(v, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(k.text("نصب", k.base, android.graphics.Color.WHITE, k.bold))
+        }
+        draw(a, row, k, "update-news")
+        all(v).filterIsInstance<TextView>().last().performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val d = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        assertEquals(news, shadowOf(d).message.toString())
+    }
 }

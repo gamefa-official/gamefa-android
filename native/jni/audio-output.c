@@ -21,6 +21,130 @@ void android_chiaki_audio_output_set_on(bool on)
 	atomic_store(&sound_on, on);
 }
 
+// the clip's sound (0.6.78): one ring for whichever session runs, only while the player has the clip on
+#define CLIP_SECONDS 34
+#define CLIP_GAP_NS 150000000LL
+
+static struct
+{
+	pthread_mutex_t mutex;
+	bool on;
+	int16_t *ring;
+	size_t cap;
+	size_t head;
+	size_t count;
+	uint32_t channels;
+	uint32_t rate;
+	int64_t end_ns;
+} clip = { .mutex = PTHREAD_MUTEX_INITIALIZER };
+
+/** With clip.mutex held. */
+static void gf_clip_clear(void)
+{
+	free(clip.ring);
+	clip.ring = NULL;
+	clip.cap = clip.head = clip.count = 0;
+	clip.end_ns = 0;
+}
+
+void android_chiaki_audio_output_clip(bool on)
+{
+	pthread_mutex_lock(&clip.mutex);
+	clip.on = on;
+	if(!on)
+		gf_clip_clear();
+	pthread_mutex_unlock(&clip.mutex);
+}
+
+/** With clip.mutex held; [buf] NULL: silence. */
+static void gf_clip_put(const int16_t *buf, size_t n)
+{
+	if(n > clip.cap)
+	{
+		if(buf)
+			buf += n - clip.cap;
+		n = clip.cap;
+	}
+	size_t tail = (clip.head + clip.count) % clip.cap;
+	size_t run = clip.cap - tail < n ? clip.cap - tail : n;
+	if(buf)
+	{
+		memcpy(clip.ring + tail, buf, run * sizeof(int16_t));
+		memcpy(clip.ring, buf + run, (n - run) * sizeof(int16_t));
+	}
+	else
+	{
+		memset(clip.ring + tail, 0, run * sizeof(int16_t));
+		memset(clip.ring, 0, (n - run) * sizeof(int16_t));
+	}
+	clip.count += n;
+	if(clip.count > clip.cap)
+	{
+		clip.head = (clip.head + clip.count - clip.cap) % clip.cap;
+		clip.count = clip.cap;
+	}
+}
+
+static void gf_clip_frame(const int16_t *buf, size_t n, uint32_t channels, uint32_t rate)
+{
+	pthread_mutex_lock(&clip.mutex);
+	if(!clip.on || !channels || !rate)
+	{
+		pthread_mutex_unlock(&clip.mutex);
+		return;
+	}
+	if(!clip.ring || clip.channels != channels || clip.rate != rate)
+	{
+		gf_clip_clear();
+		clip.channels = channels;
+		clip.rate = rate;
+		clip.cap = (size_t)rate * channels * CLIP_SECONDS;
+		clip.ring = malloc(clip.cap * sizeof(int16_t));
+		if(!clip.ring)
+		{
+			clip.cap = 0;
+			pthread_mutex_unlock(&clip.mutex);
+			return;
+		}
+	}
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	int64_t now = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+	int64_t lasts = (int64_t)(n / channels) * 1000000000LL / rate;
+	// (sound that did not come, the Wi-Fi's: silence for it, so the rest stays with the picture)
+	int64_t gap = clip.end_ns ? now - lasts - clip.end_ns : 0;
+	if(gap > CLIP_GAP_NS)
+	{
+		int64_t most = (int64_t)CLIP_SECONDS * 1000000000LL;
+		gf_clip_put(NULL, (size_t)((gap < most ? gap : most) / 1000000 * rate / 1000) * channels);
+		clip.end_ns = now - lasts;
+	}
+	gf_clip_put(buf, n);
+	// (by the samples themselves: the packets' own unevenness is not the sound's)
+	clip.end_ns = clip.end_ns ? clip.end_ns + lasts : now;
+	if(clip.end_ns > now)
+		clip.end_ns = now;
+	pthread_mutex_unlock(&clip.mutex);
+}
+
+int16_t *android_chiaki_audio_output_clip_copy(size_t *samples, uint32_t *channels, uint32_t *rate, int64_t *end_ns)
+{
+	int16_t *out = NULL;
+	pthread_mutex_lock(&clip.mutex);
+	if(clip.ring && clip.count && (out = malloc(clip.count * sizeof(int16_t))))
+	{
+		size_t run = clip.cap - clip.head < clip.count ? clip.cap - clip.head : clip.count;
+		memcpy(out, clip.ring + clip.head, run * sizeof(int16_t));
+		memcpy(out + run, clip.ring, (clip.count - run) * sizeof(int16_t));
+		*samples = clip.count;
+		*channels = clip.channels;
+		*rate = clip.rate;
+		*end_ns = clip.end_ns;
+	}
+	pthread_mutex_unlock(&clip.mutex);
+	return out;
+}
+
 typedef struct
 {
 	ChiakiLog *log;
@@ -194,6 +318,7 @@ void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_count, void 
 	if(!a || !samples_count)
 		return;
 	gf_audio_keep_open(a);
+	gf_clip_frame(buf, samples_count, a->channels, a->rate);
 	pthread_mutex_lock(&a->mutex);
 	if(!a->ring)
 	{

@@ -40,16 +40,7 @@ object Gtr {
 
     /** the address to use now */
     val url: String
-        get() = test ?: now
-
-    /** G3: testgamefa's «سرور تست» (gtr-test on gamefa.net) while switched on; null otherwise (and always in Gamefa). */
-    @Volatile
-    var test: String? = null
-
-    fun useTest(on: Boolean) {
-        val t = BuildConfig.TEST_GTR
-        test = if (on && BuildConfig.TEST_APP && t.startsWith("https://")) t.trimEnd('/') else null
-    }
+        get() = now
 
     /** one of gamefa's own addresses as it is now (the APK's mirror, a voice) */
     fun swap(u: String): String {

@@ -83,4 +83,21 @@ class SubShopTest {
         assertEquals(if (tv) "tv" else "android", app.vitranslator.phone.ui.Gamefa.PLATFORM)
         assertEquals("GamefaApp/" + BuildConfig.VERSION_NAME + (if (tv) " TV" else ""), app.vitranslator.phone.ui.Gamefa.AGENT)
     }
+
+    /** PayPal (owner 2026-12-27: "5 dollars, for a year only"): its own money and plan, its kind not asked; the banks as they were */
+    @Test
+    fun payPalIsForItsOwnPlanAndAsksNoKind() {
+        val p = SubShop.pay(org.json.JSONObject("""{"pay":{"how":"a","ask":"","ways":[{"id":"number","name":"x"},{"id":"sheba","name":"y"},{"id":"paypal","name":"PayPal"}],
+            "places":[{"title":"ملی","who":"w","plan":"","way":"","amount":"","numbers":[{"label":"l","number":"1","show":"1"}]},
+            {"title":"PayPal","who":"w","plan":"m12","way":"paypal","amount":"۵ دلار","numbers":[{"label":"ایمیل PayPal","number":"pay@example.com","show":"pay@example.com"}]}]}}"""))
+        assertEquals(listOf("number", "sheba"), p.waysAt(0).map { it.id })
+        assertEquals(0, p.waysAt(1).size)
+        assertEquals(listOf(0, 1, 0), listOf(p.placeFor("m1", 1), p.placeFor("m12", 1), p.placeFor("m1", 0)))
+        assertEquals("۵ دلار", p.places[1].amount)
+        assertEquals("۵ دلار", SubShop.amount(org.json.JSONObject("""{"price":0,"amount":"۵ دلار"}""")))
+        assertEquals("۱۵۰٬۰۰۰ تومان", SubShop.amount(org.json.JSONObject("""{"price":150000}""")))
+        val on: (Long) -> String = { "d" }
+        assertEquals("۵ دلار", SubShop.mine(org.json.JSONObject("""{"until":9,"mine":{"plan":"p","price":0,"amount":"۵ دلار"}}"""), 1L, on).first { it.first == "مبلغ" }.second)
+        assertEquals(0, SubShop.mine(org.json.JSONObject("""{"until":9,"mine":{"plan":"p","price":0,"amount":""}}"""), 1L, on).count { it.first == "مبلغ" })
+    }
 }

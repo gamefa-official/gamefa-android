@@ -32,7 +32,8 @@ object DubMore {
 
     /** What a line is, or null: never said (a card, a notice; a language tag alone is not a name). */
     fun kind(area: String, en: String, game: String): Int? = when {
-        area in TEXT_AREAS -> TEXTS
+        // (F265: Red Dead 2's goal is read too, and its menu has no such switch)
+        area in TEXT_AREAS -> if (game == "gta6") TEXTS else null
         area in GameAreas.INFO || area in GameAreas.GAME -> null
         street(en) -> STREET
         game == "gta6" && (!Dub.named(en) || Dub.languageTag(en)) -> PLAIN

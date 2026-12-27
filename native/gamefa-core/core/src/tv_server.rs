@@ -105,7 +105,7 @@ pub fn route(req: &Request, s: TcpStream, cfg: &Mutex<Config>, live: &Live, serv
     let (path, query) = (req.path.as_str(), req.query.as_str());
     match path {
         // the TV app's page: the overlays over the whole picture, for a connected TV only (its key in t=)
-        "/tv" | "/tv.json" | "/tv/forget" | "/tv/voice" if !live.tvs.allowed(param(query, "t")) => respond(s, "403 Forbidden", "text/plain", b"not connected"),
+        "/tv" | "/tv.json" | "/tv/forget" | "/tv/voice" | "/tv/voice/ahead" if !live.tvs.allowed(param(query, "t")) => respond(s, "403 Forbidden", "text/plain", b"not connected"),
         "/tv" => {
             live.tvs.touch(param(query, "t"));
             serve(s, if old_browser(&req.user_agent) { "legacy/tv.html" } else { "tv.html" })
@@ -121,7 +121,9 @@ pub fn route(req: &Request, s: TcpStream, cfg: &Mutex<Config>, live: &Live, serv
             tv_state(cfg, live, s, param(query, "t"), param(query, "h"))
         }
         // the dub for the TV's own speakers: the next voice after the last one it played (`n`)
-        "/tv/voice" => tv_voice(live, s, param(query, "t"), param(query, "n").parse().unwrap_or(0)),
+        "/tv/voice" => tv_voice(live, s, param(query, "t"), param(query, "r"), param(query, "n").parse().unwrap_or(0)),
+        // the voices likely to come next, given before their turn (`r`: this run of the TV's app); `of`: one it was told but lost
+        "/tv/voice/ahead" => tv_ahead(live, s, param(query, "t"), param(query, "r"), param(query, "of").parse().unwrap_or(0)),
         // the TV disconnected itself: its key is forgotten
         "/tv/forget" => {
             live.tvs.remove_token(param(query, "t"));
@@ -219,15 +221,16 @@ pub fn tv_state(cfg: &Mutex<Config>, live: &Live, mut s: TcpStream, token: &str,
 
 /// The next voice of the dub, for a TV app that plays it from the TV's own speakers: its number in `X-Voice`, its speed
 /// in `X-Speed`. The answer waits a few seconds for one, then is 204. A TV switched off in the app gets none.
-fn tv_voice(live: &Live, mut s: TcpStream, token: &str, seen: u64) {
+fn tv_voice(live: &Live, mut s: TcpStream, token: &str, run: &str, seen: u64) {
     use std::io::Write;
     let start = std::time::Instant::now();
     while start.elapsed() < crate::tv_voice::ANSWER_WITHIN {
         if live.tvs.showing(token) {
             live.tvs.voice.ask();
-            if let Some((n, speed, sound)) = live.tvs.voice.after(token, seen) {
+            if let Some(crate::tv_voice::ForTv { n, speed, sound, name }) = live.tvs.voice.after(token, run, seen) {
+                let name = name.map(|n| format!("X-Name: {n}\r\n")).unwrap_or_default();
                 let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nX-Voice: {n}\r\nX-Speed: {speed:.2}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nX-Voice: {n}\r\nX-Speed: {speed:.2}\r\n{name}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
                     sound.len()
                 );
                 let _ = s.set_nodelay(true);
@@ -238,6 +241,35 @@ fn tv_voice(live: &Live, mut s: TcpStream, token: &str, seen: u64) {
             }
         }
         std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+}
+
+/// The next sound to have on the TV before its turn (its name in `X-Name`), or nothing within the wait; `of`: the sound of
+/// voice number `of` again.
+fn tv_ahead(live: &Live, mut s: TcpStream, token: &str, run: &str, of: u64) {
+    use std::io::Write;
+    let send = |s: &mut TcpStream, name: &str, sound: &[u8]| {
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nX-Name: {name}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", sound.len());
+        s.write_all(head.as_bytes()).and_then(|_| s.write_all(sound)).is_ok()
+    };
+    let start = std::time::Instant::now();
+    if of > 0 {
+        if let Some(b) = live.tvs.voice.sound_of(of) {
+            send(&mut s, "", &b);
+            return;
+        }
+    }
+    while of == 0 && !run.is_empty() && start.elapsed() < crate::tv_voice::ANSWER_WITHIN {
+        if live.tvs.showing(token) {
+            if let Some((name, b)) = live.tvs.voice.next_ahead(token, run) {
+                if send(&mut s, &name, &b) {
+                    live.tvs.voice.got_ahead(token, run, &name);
+                }
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
     let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 }
@@ -433,6 +465,20 @@ mod tests {
         assert!(head.starts_with("HTTP/1.1 200") && head.contains(&format!("X-Voice: {n}")) && head.contains("X-Speed: 1.30"), "{head}");
         assert_eq!(body, [7, 8, 9]);
         assert!(live.tvs.voice.taken(n));
+        // the next one, on the TV before its turn: then only its name is told
+        let f = std::env::temp_dir().join(format!("vit-next-{}.m4a", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&f, [4, 5]).unwrap();
+        let name = f.file_stem().unwrap().to_string_lossy().into_owned();
+        live.tvs.voice.soon(&[f.to_string_lossy().into_owned()]);
+        let (head, body) = get(server.port, "/tv/voice/ahead?t=key1&r=9");
+        assert!(head.starts_with("HTTP/1.1 200") && head.contains(&format!("X-Name: {name}")) && body == [4, 5], "{head}");
+        assert!(get(server.port, "/tv/voice/ahead?t=nope&r=9").0.starts_with("HTTP/1.1 403"));
+        live.tvs.voice.ask();
+        let m = live.tvs.voice.say_file(&f.to_string_lossy(), 1.0);
+        let (head, body) = get(server.port, &format!("/tv/voice?t=key1&r=9&n={n}"));
+        assert!(head.contains(&format!("X-Voice: {m}")) && head.contains(&format!("X-Name: {name}")) && body.is_empty(), "{head}");
+        assert_eq!(get(server.port, &format!("/tv/voice/ahead?t=key1&r=9&of={m}")).1, [4, 5], "lost there: again");
+        let _ = std::fs::remove_file(f);
         // switched off in the app: it says nothing
         live.tvs.set_on("tv1", false);
         assert!(get(server.port, "/tv/voice?t=key1&n=0").0.starts_with("HTTP/1.1 204"));

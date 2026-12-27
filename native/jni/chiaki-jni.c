@@ -910,3 +910,29 @@ JNIEXPORT void JNICALL JNI_FCN(setGameAudio)(JNIEnv *env, jobject obj, jboolean 
 {
 	android_chiaki_audio_output_set_on(on ? true : false);
 }
+
+// 0.6.78: the last half minute of the game's sound, for a clip
+JNIEXPORT void JNICALL JNI_FCN(setClipSound)(JNIEnv *env, jobject obj, jboolean on)
+{
+	android_chiaki_audio_output_clip(on ? true : false);
+}
+
+/** [about]: channels, rate, the last sample's time (ns) */
+JNIEXPORT jshortArray JNICALL JNI_FCN(clipSound)(JNIEnv *env, jobject obj, jlongArray about)
+{
+	size_t n = 0;
+	uint32_t channels = 0, rate = 0;
+	int64_t end_ns = 0;
+	int16_t *s = android_chiaki_audio_output_clip_copy(&n, &channels, &rate, &end_ns);
+	if(!s)
+		return NULL;
+	jshortArray out = E->NewShortArray(env, (jsize)n);
+	if(out)
+	{
+		jlong a[3] = { channels, rate, end_ns };
+		E->SetShortArrayRegion(env, out, 0, (jsize)n, s);
+		E->SetLongArrayRegion(env, about, 0, 3, a);
+	}
+	free(s);
+	return out;
+}

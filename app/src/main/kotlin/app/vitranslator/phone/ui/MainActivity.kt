@@ -633,7 +633,7 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
 
     override fun changed() {
         if (!loaded) return
-        val (txt, color) = when (Live.state) {
+        val (txt, color) = if (XboxSay.waits(Prefs(this).console == "xbox")) XboxSay.SHORT to k.warn else when (Live.state) {
             Live.State.IDLE -> (coreStatus ?: T("Ready")) to k.muted
             Live.State.STARTING -> T("Starting…") to k.warn
             Live.State.CONNECTING -> "در حال اتصال" to k.warn

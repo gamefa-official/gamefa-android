@@ -38,6 +38,8 @@ class DubMoreTest {
         // (the other games' lines without a name were said before too)
         assertEquals(DubMore.STORY, DubMore.kind("subtitles", "Okay then.", "re9"))
         for (a in listOf("phone", "instructions", "mission_card", "help")) assertEquals(DubMore.TEXTS, DubMore.kind(a, "Go to the marina.", "gta6"))
+        // F265: Red Dead 2's goal is only written
+        assertEquals(null, DubMore.kind("instructions", "Escape through the sugar cane fields with Dutch", "rdr2"))
         for (a in listOf("notices", "car_card")) assertEquals(null, DubMore.kind(a, "New message", "gta6"))
         assertEquals(setOf(DubMore.STREET, DubMore.PLAIN, DubMore.TEXTS), DubMore.KEYS.keys)
         assertEquals(3, DubMore.KEYS.values.toSet().size)

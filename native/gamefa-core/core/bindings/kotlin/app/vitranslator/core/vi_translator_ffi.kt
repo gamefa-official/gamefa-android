@@ -937,6 +937,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_engine_tv_voice_taken(
     ): Int
+    external fun uniffi_vi_translator_ffi_checksum_method_engine_tv_voices_soon(
+    ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_engine_update_config(
     ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_enginelistener_on_translation(
@@ -1115,6 +1117,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_vi_translator_ffi_fn_method_engine_tv_voice_taken(`ptr`: Long,`n`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_vi_translator_ffi_fn_method_engine_tv_voices_soon(`ptr`: Long,`files`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_vi_translator_ffi_fn_method_engine_update_config(`ptr`: Long,`patch`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_vi_translator_ffi_fn_clone_enginelistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1637,6 +1641,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_tv_voice_taken() and 0xFFFF) != 31976) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_tv_voices_soon() and 0xFFFF) != 25527) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_update_config() and 0xFFFF) != 49896) {
@@ -2850,6 +2857,12 @@ public interface EngineInterface {
     fun `tvVoiceTaken`(`n`: kotlin.ULong): kotlin.Boolean
     
     /**
+     * The voices that may be said soon (sound files of this device, the likeliest first): a TV that says the dub gets them
+     * before their turn.
+     */
+    fun `tvVoicesSoon`(`files`: List<kotlin.String>)
+    
+    /**
      * Change some settings: `patch` is a JSON object of the settings to change (as in
      * `config_json`), e.g. `{"target_lang": "fr", "engine": "deepl", "deepl_key": "…"}`. Saved.
      */
@@ -3610,6 +3623,23 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     }
     )
     }
+    
+
+    
+    /**
+     * The voices that may be said soon (sound files of this device, the likeliest first): a TV that says the dub gets them
+     * before their turn.
+     */override fun `tvVoicesSoon`(`files`: List<kotlin.String>)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_vi_translator_ffi_fn_method_engine_tv_voices_soon(
+        it,
+        
+        FfiConverterSequenceString.lower(`files`),_status)
+}
+    }
+    
     
 
     

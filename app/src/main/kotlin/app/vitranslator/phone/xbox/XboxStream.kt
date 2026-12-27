@@ -238,7 +238,12 @@ class XboxStream(
         a.setSpeakerMute(true)
         a.setMicrophoneMute(true)
         adm = a
+        // (F273, #1807, #1746: the Xbox on this phone's own hotspot. WebRTC takes only the networks Android names to apps, and the
+        // phone's own hotspot is none of them: its address there was never offered to the console, and no way was found)
+        val own = ownNetworks(ctx)
+        if (own.isNotEmpty()) note("own network ${own.joinToString()}")
         val f = PeerConnectionFactory.builder()
+            .setOptions(PeerConnectionFactory.Options().apply { disableNetworkMonitor = own.isNotEmpty() })
             .setAudioDeviceModule(a)
             // (the software choice: MediaCodec's own software decoders, c2.android / OMX.google, through WebRTC)
             .setVideoDecoderFactory(if (options.software) PlatformSoftwareVideoDecoderFactory(e.eglBaseContext) else DefaultVideoDecoderFactory(e.eglBaseContext))
@@ -592,6 +597,17 @@ class XboxStream(
         /** The kinds of ways offered, counted: "host 2, srflx 1" (host: the home network itself). */
         internal fun kinds(candidates: List<String>): String =
             candidates.map { Regex("""\btyp (\w+)""").find(it)?.groupValues?.get(1) ?: "?" }.groupingBy { it }.eachCount().entries.joinToString(", ") { "${it.key} ${it.value}" }.ifEmpty { "none" }
+
+        /** The local networks this phone makes itself (its hotspot, a cable's): those Android doesn't name to apps. */
+        internal fun ownOf(lan: List<String>, named: Collection<String>): List<String> = lan.filter { it !in named }.distinct()
+
+        private fun ownNetworks(ctx: Context): List<String> = try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            @Suppress("DEPRECATION")
+            ownOf(app.vitranslator.phone.ps.Ps5.lanInterfaces(), cm.allNetworks.mapNotNull { cm.getLinkProperties(it)?.interfaceName })
+        } catch (e: Exception) {
+            emptyList()
+        }
 
         private val STUN = listOf("stun:worldaz.relay.teams.microsoft.com:3478", "stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302")
 

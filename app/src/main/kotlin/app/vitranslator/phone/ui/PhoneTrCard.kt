@@ -25,7 +25,7 @@ internal class PhoneTrCard(private val h: Host) {
             "این ترجمه فقط روی صفحهٔ شما نشان داده می‌شود و هیچ‌جا ذخیره نمی‌شود؛ دفعهٔ بعد که همان جمله بیاید، ترجمهٔ اصلی گیمفا می‌آید.",
             "جمله‌هایی که خود گوشی ترجمه می‌کند دوبله ندارند.",
             "برای همهٔ بازی‌هاست. بازی شما در فهرست نیست؟ زیر فهرست، «بازی‌های دیگر» را بزنید: زیرنویس انگلیسی پایین تصویر را خود گوشی ترجمه می‌کند.",
-            "بعد از دانلود، بدون اینترنت هم کار می‌کند.",
+            "بعد از دانلود، بدون اینترنت هم کار می‌کند. با به‌روزرسانی برنامه دوباره دانلود نمی‌شود.",
             "استفاده از آن به انتخاب خودتان است: هر وقت نخواستید خاموشش کنید؛ آن وقت جمله‌ای که هوش مصنوعی جواب نداده انگلیسی می‌ماند.",
         )
         const val LIGHT = "ترجمه با Google Translate؛ حدود ۳۰ مگابایت، برای همهٔ گوشی‌ها. سریع است ولی ترجمه‌اش ساده و رسمی است و گاهی منظور را درست نمی‌رساند."
@@ -41,7 +41,23 @@ internal class PhoneTrCard(private val h: Host) {
 
     private fun under(v: android.view.View, top: Int = 8) = v.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(top) } }
 
+    private var looking = false
+    private var known = true
+
+    /** F267: is the light model here? Asked beside the page, which is drawn again with the answer. */
+    private fun look() {
+        if (looking) return
+        looking = true
+        MlTranslate.look("fa") { h.ui {
+            looking = false
+            draw()
+        } }
+    }
+
     fun draw() {
+        // (asked once for the whole drawing: the answer may come in the middle of it)
+        known = MlTranslate.known("fa")
+        if (!known) look()
         view.removeAllViews()
         val mine = PhoneTr.mine(act)
         val on = PhoneTr.on(act)
@@ -56,7 +72,7 @@ internal class PhoneTrCard(private val h: Host) {
             view.addView(under(k.card(12, k.switch("ترجمهٔ خود گوشی", on) {
                 PhoneTr.setOn(act, it)
                 // (nothing works without the light one: it comes with the switch)
-                if (it && !PhoneTr.lightReady()) light() else draw()
+                if (it && MlTranslate.known("fa") && !PhoneTr.lightReady()) light() else draw()
             })))
             models(on)
             if (PhoneTr.ready(act)) tryIt()
@@ -102,18 +118,20 @@ internal class PhoneTrCard(private val h: Host) {
         PhoneTr.setOn(act, true)
         PhoneTr.setStrong(act, strong)
         // (the light one comes with the strong one too: it takes over when that is slow or is not loaded yet)
-        if (!PhoneTr.lightReady()) light() else draw()
+        if (MlTranslate.known("fa") && !PhoneTr.lightReady()) light() else draw()
     }
 
     private fun lightCard(chosen: Boolean) {
         val st = MlTranslate.state("fa")
         val c = model("مدل سبک", LIGHT, when {
+            !known -> "در حال بررسی…"
             st == MlTranslate.State.DOWNLOADING -> "در حال دانلود…"
             chosen && st == MlTranslate.State.READY -> "فعال ✓"
             st == MlTranslate.State.READY -> "آماده"
             else -> "دانلود نشده"
         }, chosen)
         view.addView(c)
+        if (!known) return
         if (st == MlTranslate.State.FAILED) c.addView(k.text(LIGHT_FAILED, k.base - 1f, k.warn).apply { setPadding(0, k.dp(6), 0, 0) })
         when {
             st == MlTranslate.State.DOWNLOADING -> tick() // (F251: it may have begun by itself: seen when it is here)

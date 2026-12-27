@@ -719,9 +719,9 @@ class TranslatorPanel(h: Host) : Panel(h) {
         for (pair in others.chunked(2)) {
             add(LinearLayout(h.act).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(engineCard(pair[0], engine), LinearLayout.LayoutParams(0, -1, 1f))
+                weightSum = 2f   // (F240: an odd card keeps its height, in half the row)
+                addView(engineCard(pair[0], engine), LinearLayout.LayoutParams(0, -1, 1f).apply { if (pair.size == 1) marginEnd = k.dp(10) })
                 if (pair.size > 1) addView(engineCard(pair[1], engine), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = k.dp(10) })
-                else addView(View(h.act), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = k.dp(10) })
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
             })
         }

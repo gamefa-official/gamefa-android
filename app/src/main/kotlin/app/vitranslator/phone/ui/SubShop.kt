@@ -55,8 +55,8 @@ object SubShop {
         val key = Gamefa.token(ctx)
         if (key.isEmpty()) return null to "اول با حساب گیمفا وارد شوید."
         return try {
-            // (pay=1: the logos of the banks too)
-            val c = URL(Sub.url(if (pay == null) key else "") + "&pay=1").openConnection() as HttpURLConnection
+            // (pay=1: the logos of the banks too; pp=1: this app knows PayPal)
+            val c = URL(Sub.url(if (pay == null) key else "") + "&pay=1&pp=1").openConnection() as HttpURLConnection
             try {
                 c.connectTimeout = minOf(wait, 15000)
                 c.readTimeout = wait
@@ -89,13 +89,25 @@ object SubShop {
     /** one number of a place to pay to: a card, a sheba or an account, its words as gtr writes them */
     class PayNumber(val label: String, val number: String, val show: String, val note: String)
 
-    /** a place to pay to: the owner's own title, the bank and the owner, its numbers, the bank's logo (a data: picture) */
-    class Place(val title: String, val who: String, val logo: String, val numbers: List<PayNumber>)
+    /**
+     * a place to pay to: the owner's own title, the bank and the owner, its numbers, the bank's logo (a data: picture). 0.6.78 (owner
+     * 2026-12-27: "PayPal too, 5 dollars, for a year only"): [plan] = it is for that plan only, [amount] = its own money in place of the
+     * toman, [way] = the payment's kind, not asked then.
+     */
+    class Place(val title: String, val who: String, val logo: String, val numbers: List<PayNumber>, val plan: String = "", val way: String = "", val amount: String = "")
 
     /** a kind of payment, asked with the receipt */
     class Way(val id: String, val name: String, val note: String)
 
-    class Pay(val how: String, val ask: String, val ways: List<Way>, val places: List<Place>)
+    class Pay(val how: String, val ask: String, val ways: List<Way>, val places: List<Place>) {
+        /** the kinds asked for at the place [at]: none where the place itself says it */
+        fun waysAt(at: Int): List<Way> =
+            if (places.getOrNull(at)?.way.isNullOrEmpty()) ways.filter { w -> places.none { it.way == w.id } } else emptyList()
+
+        /** the place to go to when the plan [plan] is chosen at [at]: PayPal is for its own plan only */
+        fun placeFor(plan: String, at: Int): Int =
+            if (places.getOrNull(at)?.plan.orEmpty().let { it.isEmpty() || it == plan }) at else places.indexOfFirst { it.plan.isEmpty() }.coerceAtLeast(0)
+    }
 
     private fun list(a: org.json.JSONArray?) = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
 
@@ -111,7 +123,7 @@ object SubShop {
                 list(p.optJSONArray("places")).map { c ->
                     Place(c.optString("title"), c.optString("who"), c.optString("logo"), list(c.optJSONArray("numbers")).map {
                         PayNumber(it.optString("label"), it.optString("number"), it.optString("show"), it.optString("note"))
-                    })
+                    }, c.optString("plan"), c.optString("way"), c.optString("amount"))
                 }.filter { it.numbers.isNotEmpty() })
         }
         val cards = if (j.has("cards")) list(j.optJSONArray("cards")) else listOfNotNull(j.optJSONObject("card"))
@@ -129,13 +141,16 @@ object SubShop {
         null
     }
 
+    /** what was paid, in words: PayPal's dollars as gtr writes them, or the toman */
+    fun amount(p: JSONObject): String = p.optString("amount").ifEmpty { money(p.optLong("price")) }
+
     /** the running subscription, line by line: what is known of it (one given without a payment has only its end) */
     fun mine(j: JSONObject, now: Long, on: (Long) -> String = ::day): List<Pair<String, String>> {
         val m = j.optJSONObject("mine") ?: JSONObject()
         val until = j.optLong("until")
         return listOfNotNull(
             m.optString("plan").takeIf { it.isNotEmpty() }?.let { "مدت" to it },
-            m.optLong("price").takeIf { it > 0 }?.let { "مبلغ" to money(it) },
+            amount(m).takeIf { m.optLong("price") > 0 || m.optString("amount").isNotEmpty() }?.let { "مبلغ" to it },
             m.optLong("paid_at").takeIf { it > 0 }?.let { "تاریخ واریز" to on(it) },
             m.optLong("start").takeIf { it > 0 }?.let { "شروع اشتراک" to on(it) },
             "پایان اشتراک" to on(until),
@@ -314,8 +329,11 @@ object SubShop {
         if (busy) return
         val num = digits(card)
         val r = receipt
-        val ways = state?.let { pay(it).ways }.orEmpty()
-        val sent = ways.singleOrNull()?.id ?: way.takeIf { w -> ways.any { it.id == w } }.orEmpty()
+        val to = state?.let { pay(it) }
+        val at = payTo.coerceIn(0, maxOf(0, (to?.places?.size ?: 0) - 1))
+        val place = to?.places?.getOrNull(at)
+        val ways = to?.waysAt(at).orEmpty()
+        val sent = place?.way.orEmpty().ifEmpty { ways.singleOrNull()?.id ?: way.takeIf { w -> ways.any { it.id == w } }.orEmpty() }
         note = when {
             backDays() > 0 && num.length != 16 -> "۱۶ رقم کارتی را که با آن پرداخت کردید بنویسید."
             ways.isNotEmpty() && sent.isEmpty() -> "نوع واریز را انتخاب کنید: " + ways.joinToString("، ") { it.name } + "."
@@ -332,7 +350,7 @@ object SubShop {
         note = "در حال فرستادن رسید…"
         changed?.invoke()
         val app = ctx.applicationContext
-        val chosen = plan
+        val chosen = place?.plan.orEmpty().ifEmpty { plan }
         Thread {
             var err: String?
             var j: JSONObject? = null
@@ -429,7 +447,7 @@ object SubShop {
                     col.addView(k.text("پرداخت‌های من", k.base - 0.5f, k.text, k.bold), wide(10))
                     for (p in pays) {
                         val why = p.optString("why")
-                        col.addView(k.muted("${day(p.optLong("at"))} · ${p.optString("plan")} · ${money(p.optLong("price"))} · ${p.optString("text")}${if (why.isEmpty()) "" else ": $why"}", small = true), wide(4))
+                        col.addView(k.muted("${day(p.optLong("at"))} · ${p.optString("plan")} · ${amount(p)} · ${p.optString("text")}${if (why.isEmpty()) "" else ": $why"}", small = true), wide(4))
                         if (p.optBoolean("pic")) col.addView(outline(SEE) { see(act, k, p.optLong("id")) }, wide(4))
                     }
                 }
@@ -458,6 +476,9 @@ object SubShop {
         val plans = j.optJSONArray("plans") ?: return
         col.addView(k.text("۱. مدت اشتراک را انتخاب کنید:"), wide(8))
         var price = 0L
+        val at = payTo.coerceIn(to.places.indices)
+        val dollars = to.places[at].amount
+        if (to.places[at].plan.isNotEmpty()) plan = to.places[at].plan
         for (n in 0 until plans.length()) {
             val p = plans.getJSONObject(n)
             val on = p.optString("id") == plan
@@ -471,6 +492,7 @@ object SubShop {
                 setOnClickListener {
                     if (!busy) {
                         plan = p.optString("id")
+                        payTo = to.placeFor(plan, at)
                         changed?.invoke()
                     }
                 }
@@ -482,13 +504,13 @@ object SubShop {
         }
         // 0.6.38 (owner 2026-12-23: "the amount in toman and in rial, copied in rial")
         col.addView(k.text("۲. " + to.how), wide(14))
-        col.addView(k.card(14,
+        if (dollars.isNotEmpty()) col.addView(k.card(14, k.text("مبلغ: $dollars", k.base + 1f, k.text, k.bold).apply { gravity = Gravity.CENTER }), wide(6))
+        else col.addView(k.card(14,
             k.text("مبلغ: " + money(price), k.base + 1f, k.text, k.bold).apply { gravity = Gravity.CENTER },
             k.text(fa(String.format(java.util.Locale.US, "%,d", price * 10)).replace(',', '٬') + " ریال").apply { gravity = Gravity.CENTER },
             outline("کپی مبلغ به ریال") { copy("amount", (price * 10).toString(), "مبلغ به ریال کپی شد") }.apply { layoutParams = wide(8) },
         ), wide(6))
         // 0.6.40 (owner 2026-12-23: "the cards as tabs, not all at once"); 0.6.45: his own titles, the bank's logo, two in a row
-        val at = payTo.coerceIn(to.places.indices)
         fun badge(p: Place, size: Int) = logo(p.logo)?.let { b ->
             ImageView(act).apply {
                 setImageBitmap(b)
@@ -501,6 +523,8 @@ object SubShop {
         }
         if (to.places.size > 1) to.places.indices.chunked(2).forEach { two ->
             col.addView(LinearLayout(act).apply {
+                // (F240: an odd one stands in half the row by the row's own sum: an empty view of one pixel beside it made the whole row one pixel high)
+                weightSum = 2f
                 two.forEach { n ->
                     addView(LinearLayout(act).apply {
                         orientation = LinearLayout.HORIZONTAL
@@ -518,9 +542,8 @@ object SubShop {
                                 changed?.invoke()
                             }
                         }
-                    }, LinearLayout.LayoutParams(0, -1, 1f).apply { if (n != two.first()) marginStart = k.dp(8) })
+                    }, LinearLayout.LayoutParams(0, -1, 1f).apply { if (n != two.first()) marginStart = k.dp(8) else if (two.size == 1) marginEnd = k.dp(8) })
                 }
-                if (two.size == 1) addView(View(act), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = k.dp(8) })
             }, wide(8))
         }
         to.places[at].let { c ->
@@ -529,7 +552,7 @@ object SubShop {
             said += k.text(c.who, k.base, k.text, k.bold).apply { gravity = Gravity.CENTER }
             // 0.6.46 (owner 2026-12-23: "an icon before the card's, the sheba's and the account's number, not the copy button; and
             // write: to copy, press the icon")
-            said += k.muted("برای کپی، روی آیکن کنار شماره بزنید.", small = true).apply { gravity = Gravity.CENTER }
+            said += k.muted(if (c.way.isEmpty()) "برای کپی، روی آیکن کنار شماره بزنید." else "برای کپی، روی آیکن کنار ایمیل بزنید.", small = true).apply { gravity = Gravity.CENTER }
             for (n in c.numbers) {
                 said += k.muted(n.label).apply {
                     gravity = Gravity.CENTER
@@ -575,9 +598,10 @@ object SubShop {
         if (back) col.addView(k.text("${fa(step++)}. شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), wide(14))
         if (back) col.addView(k.input(card, "۱۶ رقم روی کارت خودتان", ltr = true) { card = it }.apply { inputType = android.text.InputType.TYPE_CLASS_PHONE }, wide(6))
         // 0.6.45 (owner 2026-12-23: "each kind of payment apart: with the receipt they say which"; a sheba keeps the app open longer)
-        if (to.ways.size > 1) {
+        val ways = to.waysAt(at)
+        if (ways.size > 1) {
             col.addView(k.text("${fa(step++)}. واریز را با کدام روش انجام دادید؟"), wide(14))
-            for (w in to.ways) {
+            for (w in ways) {
                 val on = w.id == way
                 col.addView(k.column().apply {
                     addView(k.text((if (on) "◉  " else "○  ") + w.name, k.base, k.text, k.bold))

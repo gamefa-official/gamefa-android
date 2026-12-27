@@ -18,6 +18,7 @@ import app.vitranslator.phone.R
 import app.vitranslator.phone.core.Line
 import app.vitranslator.phone.ps.Ps5
 import app.vitranslator.phone.ps.chiaki.Chiaki
+import app.vitranslator.phone.run.Clip
 import app.vitranslator.phone.run.Live
 import app.vitranslator.phone.run.TranslateService
 import app.vitranslator.phone.xbox.XboxActivity
@@ -442,6 +443,9 @@ class PlayPanel(h: Host) : Panel(h) {
         }
         drawXboxSound()
         add(xboxSoundRow)
+        // 0.6.78 (owner 2026-12-27): the last thirty seconds as a film
+        // (not on the TV app: its game page has no button for it, and a TV has no strength to spare)
+        if (Clip.possible && !Remote.TV) add(ClipCard(h).view)
         // (turned off: kept off, also after the game profile was loaded again)
         if (!pagesOn(h.act)) applyPages(false, phone = false) // (the phone area as the player left it in «ناحیه‌های خواندن»)
         // (0.4.90: the TV look chosen in «ظاهر زیرنویس», kept after the game profile was loaded again)
@@ -616,6 +620,7 @@ class PlayPanel(h: Host) : Panel(h) {
         startNote.text = when {
             Live.state == Live.State.FAILED -> "⚠ " + Setup.explain(Live.detail)
             Live.state == Live.State.ENDED && Live.detail != null -> "متوقف شد: " + Setup.explain(Live.detail)
+            XboxSay.waits(console == "xbox") -> XboxSay.TITLE + ". " + XboxSay.WHY
             // (owner 2026-11-23: the Xbox's own words, not the PS5's)
             Live.state == Live.State.CONNECTING && console == "xbox" -> "در حال وصل شدن به ایکس‌باکس… (اگر وصل نشد: ایکس‌باکس روشن یا در حالت Sleep باشد و Remote features روشن باشد؛ راهنما › «ایکس‌باکس»)"
             Live.state == Live.State.CONNECTING -> Ps5.say("در حال وصل شدن به PS5… (اگر بیش از یک دقیقه طول کشید: PS5 روشن باشد، روی همان مودم باشد و VPN خاموش باشد)")
@@ -1146,6 +1151,8 @@ class PlayPanel(h: Host) : Panel(h) {
             // F254: stuck in the game, or what was going on: beside ☰, without leaving the subtitles
             addView(icon("؟") { GameHelp(h, GameHelp.STUCK).open() }.apply { tag = "top"; contentDescription = "کمک بازی" },
                 FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { leftMargin = k.dp(56) })
+            if (Clip.on(h.act)) addView(icon("●") { ClipCard.save(h) }.apply { tag = "top"; contentDescription = "ذخیرهٔ ۳۰ ثانیهٔ آخر" },
+                FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { rightMargin = k.dp(56) })
             // ‹ on the left goes back (older), › on the right forward: in Persian reading, as a book
             // (owner 2026-11-21: pointing outwards; in a Persian (right-to-left) text ‹ › are drawn mirrored)
             addView(icon("›") { newer() }.apply { textSize = 34f; textDirection = View.TEXT_DIRECTION_LTR; tag = "arrow" }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.RIGHT))
@@ -1526,10 +1533,12 @@ class PlayPanel(h: Host) : Panel(h) {
                         } else {
                             hintBox.visibility = View.GONE
                         }
-                        val msg: Triple<String, String, Boolean>? = when (Live.state) {
+                        val xbox = Prefs(h.act).console == "xbox"
+                        val waits = XboxSay.waits(xbox)
+                        val msg: Triple<String, String, Boolean>? = if (waits) Triple(XboxSay.TITLE, XboxSay.WHY, false) else when (Live.state) {
                             Live.State.IDLE -> Triple("ترجمه هنوز شروع نشده", "دکمهٔ «شروع ترجمه» را بزنید. زیرنویس فارسی بازی همین‌جا، وسط صفحه، می‌آید.", true)
                             Live.State.STARTING -> Triple("در حال شروع ترجمه…", "چند لحظه صبر کنید.", false)
-                            Live.State.CONNECTING -> Triple(Ps5.say("در حال وصل شدن به PS5…"), Ps5.say("PS5 روشن باشد و گوشی و PS5 به یک مودم وصل باشند. ممکن است تا یک دقیقه طول بکشد."), false)
+                            Live.State.CONNECTING -> if (xbox) Triple(XboxSay.CONNECTING, XboxSay.CHECK, false) else Triple(Ps5.say("در حال وصل شدن به PS5…"), Ps5.say("PS5 روشن باشد و گوشی و PS5 به یک مودم وصل باشند. ممکن است تا یک دقیقه طول بکشد."), false)
                             Live.State.READING -> if (history.isEmpty()) Triple(
                                 "وصل شد ✓",
                                 "بازی را روی تلویزیون ادامه دهید. هر وقت شخصیت‌ها حرف بزنند، زیرنویس فارسی همین‌جا می‌آید. زیرنویس (Subtitles) بازی باید روشن باشد.",
@@ -1596,10 +1605,10 @@ class PlayPanel(h: Host) : Panel(h) {
                             pagePanel.visibility = View.GONE
                             pageDrawn = null
                         }
-                        diag.text = when (Live.state) {
+                        diag.text = if (waits) XboxSay.TITLE else when (Live.state) {
                             Live.State.IDLE -> "ترجمه روشن نیست"
                             Live.State.STARTING -> "در حال شروع…"
-                            Live.State.CONNECTING -> Ps5.say("در حال وصل شدن به PS5…")
+                            Live.State.CONNECTING -> if (xbox) XboxSay.CONNECTING else Ps5.say("در حال وصل شدن به PS5…")
                             Live.State.READING -> if (app.vitranslator.phone.run.Dub.on && app.vitranslator.phone.run.Dub.noNames)
                                 "دوبله صدا ندارد: در تنظیمات زیرنویس بازی «Speaker Names» را روشن کنید"
                             else "وصل است · در حال خواندن" +
