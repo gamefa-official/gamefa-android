@@ -423,9 +423,32 @@ object Offline {
         downloadFull(ctx, false, true, {}, {})
     }
 
+    /** F291 (support #1869: BioShock's pack was out, and his phone knew only GTA VI's): the list was asked for twice a day; now also when
+     * «منبع ترجمه» is opened or another game chosen, if it is older than a quarter of an hour. [then]: it changed */
+    fun freshPacks(ctx: Context, then: () -> Unit = {}) {
+        if (BuildConfig.TV_APP) return
+        val here = ctx.applicationContext
+        val sp = here.getSharedPreferences("gamefa", 0)
+        val token = app.vitranslator.phone.ui.Gamefa.token(here)
+        if (token.isEmpty() || System.currentTimeMillis() - sp.getLong("pack_at_list", 0) in 0..15 * 60_000L) return
+        pool.execute {
+            val was = Packs.all(here).mapValues { it.value.version }
+            try {
+                askPacks(here, token, sp, true)
+            } catch (e: Exception) {
+                note("list $e")
+                checked(sp, "list", false)
+            }
+            if (Packs.all(here).mapValues { it.value.version } != was) {
+                then()
+                want(here)
+            }
+        }
+    }
+
     /** 0.6.53: which games have a whole pack (twice a day) */
-    private fun askPacks(ctx: Context, token: String, sp: android.content.SharedPreferences) {
-        if (!due(sp, "list", sp.contains("packs"))) return
+    private fun askPacks(ctx: Context, token: String, sp: android.content.SharedPreferences, now: Boolean = false) {
+        if (!now && !due(sp, "list", sp.contains("packs"))) return
         val c = URL(app.vitranslator.phone.Gtr.url + "/packs?key=" + token).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 15000

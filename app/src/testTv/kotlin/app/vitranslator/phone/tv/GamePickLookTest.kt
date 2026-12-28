@@ -91,7 +91,10 @@ class GamePickLookTest {
                 }
                 val list = GamePick.list(h.cfg)
                 assertFalse("not one of the list's games", list.any { it.first == "other" })
-                assertEquals(46, list.size)
+                // (the thirteen of before and every one of the core's generated list: none forgotten, however many there are)
+                val made = Regex("""SCRIPT_GAMES: \[\(&str, &str\); (\d+)]""").find(File("../native/gamefa-core/core/src/gamefa_games.rs").readText())!!.groupValues[1].toInt()
+                assertTrue("$made", made >= 33)
+                assertEquals(13 + made, list.size)
                 val v = GamePick.view(h, "برای دیدن همهٔ بازی‌ها روی نام بازی بزنید و فهرست را پایین بکشید.", other = true) {}
                 draw(a, v, h.k, "games-$now-$scale")
                 val said = all(v).filterIsInstance<TextView>().map { it.text.toString() }
@@ -100,7 +103,7 @@ class GamePickLookTest {
                 val box = h.k.pickBox("بازی شما", list, now, null, GamePick.NOTE, "بازی", true) {}
                 draw(a, box, h.k, "games-list-$now-$scale")
                 val rows = all(box).filterIsInstance<OneLine>()
-                assertEquals(46, rows.size)
+                assertEquals(list.size, rows.size)
                 assertTrue("one size of letters in the list", rows.minOf { it.textSize } > rows.maxOf { it.textSize } * 0.88f) // (the chosen one is bold: wider)
                 for (r in rows + all(v).filterIsInstance<OneLine>()) {
                     assertEquals("one line: ${r.text} at $scale", 1, r.lineCount)

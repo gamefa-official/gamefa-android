@@ -420,6 +420,12 @@ class About(private val act: Activity, private val k: Kit) {
             setPadding(0, k.dp(24), 0, k.dp(4))
             setOnClickListener { open(Gamefa.SITE) }
         })
+        // owner 2026-12-28: "our packs under Gamefa's licence, copying them forbidden" (the same words in each app, on the site and in each pack)
+        moreCol.addView(k.muted("© گیمفا. ترجمه‌ها، دوبله‌ها و بسته‌های آفلاین فارسی گیمفا با هزینه و زمان زیاد ساخته شده‌اند و همهٔ حقوق آن‌ها محفوظ است. کپی، بازنشر، فروش یا استفاده از آن‌ها در برنامه، سایت یا بستهٔ دیگر بدون اجازهٔ کتبی گیمفا ممنوع است. نام بازی‌ها و متن اصلی آن‌ها متعلق به سازندگان بازی‌هاست و بخش‌هایی که از دیگران است مجوز خودش را دارد.", small = true).apply {
+            gravity = Gravity.CENTER
+            setLineSpacing(0f, 1.3f)
+            setPadding(0, k.dp(16), 0, 0)
+        })
         // owner 2026-11-24: "no VI Translator name anywhere, Gamefa's own app": the open-source credits (the licence's notice)
         // only behind «مجوزهای متن‌باز»
         moreCol.addView(k.muted("PlayStation و PS Remote Play نشان‌های سونی هستند؛ این برنامه ساختهٔ سونی یا راک‌استار نیست. مجوزهای متن‌باز", small = true).apply {
@@ -429,7 +435,7 @@ class About(private val act: Activity, private val k: Kit) {
             setOnClickListener {
                 android.app.AlertDialog.Builder(act)
                     .setTitle("مجوزهای متن‌باز")
-                    .setMessage("این برنامه بر پایهٔ نرم‌افزارهای متن‌باز ساخته شده و با همان مجوز منتشر می‌شود (GNU AGPL-3.0؛ بدون هیچ ضمانتی):\n\n• VI Translator (AGPL-3.0)\n• chiaki-ng (AGPL-3.0)\n• LiteRT-LM (Apache-2.0)\n• مدل Gemma 4 گوگل (Apache-2.0: apache.org/licenses/LICENSE-2.0)\n\nکد این برنامه: github.com/gamefa-official/gamefa-android")
+                    .setMessage("این برنامه بر پایهٔ نرم‌افزارهای متن‌باز ساخته شده و با همان مجوز منتشر می‌شود (GNU AGPL-3.0؛ بدون هیچ ضمانتی):\n\n• VI Translator (AGPL-3.0؛ بخشی از ترجمهٔ فارسی GTA VI هم از آن است: CC BY-SA 4.0)\n• chiaki-ng (AGPL-3.0)\n• LiteRT-LM (Apache-2.0)\n• مدل Gemma 4 گوگل (Apache-2.0: apache.org/licenses/LICENSE-2.0)\n\nکد این برنامه: github.com/gamefa-official/gamefa-android")
                     .setPositiveButton("باشه", null)
                     .show()
             }

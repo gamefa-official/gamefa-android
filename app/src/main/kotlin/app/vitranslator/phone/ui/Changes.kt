@@ -6,6 +6,19 @@ package app.vitranslator.phone.ui
  */
 object Changes {
     val list = listOf(
+        "0.6.83" to listOf(
+            "۶۱ بازی تازهٔ دیگر با زیرنویس و دوبلهٔ فارسی: The Last of Us Part II، Metal Gear Solid V و Rising، شش بازی Yakuza، Dark Souls 1 و 2، Middle-earth: Shadow of Mordor و Shadow of War، Uncharted: The Lost Legacy، BioShock 2، The Evil Within 2، Hitman 3، Devil May Cry 5، Halo Infinite، Mortal Kombat 11، Persona 4، Deus Ex: Mankind Divided، Borderlands 3، The Witcher 1 و چند بازی دیگر. حالا ۱۳۰ بازی در فهرست است.",
+            "بستهٔ آفلاین برای بیشتر بازی‌ها: دیالوگ‌های داستان از قبل صحنه به صحنه فارسی و یک بار بازبینی شده‌اند، پس ترجمه زودتر می‌آید.",
+        ),
+        "0.6.82" to listOf(
+            "۲۳ بازی تازه با زیرنویس، دوبله و بستهٔ آفلاین: Ghost of Yōtei، Clair Obscur: Expedition 33، دو بازی A Plague Tale، Alan Wake 2 و American Nightmare، دو بازی Hellblade، Metro 2033 و Metro Exodus، Resident Evil 1 و 5 و 6، Silent Hill f و Silent Hill: Townfall، Control، Dispatch، Pragmata، Saros، SOMA، South of Midnight، Still Wakes the Deep و The Callisto Protocol. حالا ۶۹ بازی در فهرست است.",
+            "«منبع ترجمه»: بستهٔ آفلاین بازی‌های تازه همان لحظه دیده می‌شود؛ قبلاً گاهی چند ساعت طول می‌کشید.",
+            "دوبله: وقتی فاصلهٔ دو کلمه از روی تصویر درست خوانده نمی‌شد، گاهی یک جمله دو بار گفته می‌شد؛ درست شد.",
+        ),
+        "0.6.81" to listOf(
+            "زیرنویس‌های چندخطی که از سمت چپ نوشته می‌شوند (مثل Battlefield 6): وقتی خط آخر کوتاه بود فقط همان خط ترجمه و گفته می‌شد؛ حالا همهٔ خط‌ها با هم می‌آیند.",
+            "Battlefield 6: راهنماهای پهن پایین صفحه دیگر به‌جای زیرنویس خوانده و گفته نمی‌شوند.",
+        ),
         "0.6.80" to listOf(
             "۳۳ بازی تازه با زیرنویس و دوبلهٔ فارسی: God of War (2018)، Horizon Zero Dawn و Forbidden West، Marvel's Spider-Man و Miles Morales، Uncharted 3 و 4، سه بازی Mafia، پنج بازی Resident Evil، Assassin's Creed، Batman Arkham، Final Fantasy VII Remake، Ghost of Tsushima، Death Stranding و چند بازی دیگر. فهرست کامل در «بازی» › «بازی شما» است.",
             "دیالوگ‌های داستان این بازی‌ها و Red Dead Redemption 2، God of War Ragnarök، Resident Evil Requiem، Cyberpunk 2077 و The Witcher 3 از قبل با دقت فارسی شده‌اند: ترجمه زودتر می‌آید و یک‌دست‌تر است.",

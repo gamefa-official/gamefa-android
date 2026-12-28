@@ -87,7 +87,8 @@ object SubShop {
     }
 
     /** one number of a place to pay to: a card, a sheba or an account, its words as gtr writes them */
-    class PayNumber(val label: String, val number: String, val show: String, val note: String)
+    /** [copy] false (gtr 0.82.2, PayPal's «با پشتیبانی تماس بگیرید»): words, nothing to copy */
+    class PayNumber(val label: String, val number: String, val show: String, val note: String, val copy: Boolean = true)
 
     /**
      * a place to pay to: the owner's own title, the bank and the owner, its numbers, the bank's logo (a data: picture). 0.6.78 (owner
@@ -122,7 +123,7 @@ object SubShop {
                 list(p.optJSONArray("ways")).map { Way(it.optString("id"), it.optString("name"), it.optString("note")) },
                 list(p.optJSONArray("places")).map { c ->
                     Place(c.optString("title"), c.optString("who"), c.optString("logo"), list(c.optJSONArray("numbers")).map {
-                        PayNumber(it.optString("label"), it.optString("number"), it.optString("show"), it.optString("note"))
+                        PayNumber(it.optString("label"), it.optString("number"), it.optString("show"), it.optString("note"), it.optBoolean("copy", true))
                     }, c.optString("plan"), c.optString("way"), c.optString("amount"))
                 }.filter { it.numbers.isNotEmpty() })
         }
@@ -552,13 +553,14 @@ object SubShop {
             said += k.text(c.who, k.base, k.text, k.bold).apply { gravity = Gravity.CENTER }
             // 0.6.46 (owner 2026-12-23: "an icon before the card's, the sheba's and the account's number, not the copy button; and
             // write: to copy, press the icon")
-            said += k.muted(if (c.way.isEmpty()) "برای کپی، روی آیکن کنار شماره بزنید." else "برای کپی، روی آیکن کنار ایمیل بزنید.", small = true).apply { gravity = Gravity.CENTER }
+            if (c.numbers.any { it.copy }) said += k.muted(if (c.way.isEmpty()) "برای کپی، روی آیکن کنار شماره بزنید." else "برای کپی، روی آیکن کنار آیدی بزنید.", small = true).apply { gravity = Gravity.CENTER }
             for (n in c.numbers) {
                 said += k.muted(n.label).apply {
                     gravity = Gravity.CENTER
                     layoutParams = wide(10)
                 }
-                said += LinearLayout(act).apply {
+                if (!n.copy) said += k.text(n.show, k.base + 3f, k.text, k.bold).apply { gravity = Gravity.CENTER; layoutParams = wide(4) }
+                else said += LinearLayout(act).apply {
                     val row = this
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER

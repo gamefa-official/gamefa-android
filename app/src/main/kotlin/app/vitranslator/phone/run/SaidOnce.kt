@@ -72,10 +72,18 @@ class SaidOnce(private val forMs: Long = 30_000L, /** the game's texts: two goal
 
         private fun wordsOf(s: String) = s.lowercase(java.util.Locale.US).replace(APOSTROPHE, "").split(BETWEEN).filter { it.isNotEmpty() }
 
+        // F288 (support #1863, Uncharted 4: "and not to beat on my inmates." then "andnot to beat ... But here we are" was said twice): two words read as one
+        private fun parted(w: List<String>, like: List<String>): List<String> {
+            val two = like.zipWithNext().associateBy { it.first + it.second }
+            return w.flatMap { x -> two[x]?.takeIf { x !in like }?.toList() ?: listOf(x) }
+        }
+
         /** nearly all the words of the shorter one, in their order, are in the longer one, and it is at least 60% of it */
         private fun partOf(a: String, b: String): Boolean {
-            var x = wordsOf(a)
-            var y = wordsOf(b)
+            val wa = wordsOf(a)
+            val wb = wordsOf(b)
+            var x = parted(wa, wb)
+            var y = parted(wb, wa)
             fun size(w: List<String>) = w.sumOf { it.length }
             if (size(x) > size(y)) x = y.also { y = x }
             if (x.size < 3 || size(x) < 10 || size(x) < 0.6 * size(y)) return false

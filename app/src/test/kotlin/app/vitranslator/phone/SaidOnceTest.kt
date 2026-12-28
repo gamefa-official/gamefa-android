@@ -22,6 +22,8 @@ class SaidOnceTest {
             "Jason: Get in the car right now." to "Get in the car right now.",
             "Lucla: Get in the car right now." to "Lucia: Get in the car right now.",
             "EESAME Jason: Get in the car right now." to "Jason: Get in the car right now.",
+            // F288 (support #1863): two words read as one
+            "and not to beat on my inmates." to "andnot to beat on my inmates. But here we are..",
         )) assertTrue("$a / $b", same(a, b))
         assertTrue(same("Cal: Yeah, alnght buddy boy", "Cal: Yeah alright, bud", "کال: آره، باشه رفیق", "کال: آره باشه رفیق"))
     }

@@ -20,6 +20,7 @@ class TrSourcePanel(h: Host) : Panel(h) {
         val off = app.vitranslator.phone.run.Offline
         val game = GamePick.now(cfg)
         off.useGame(h.act, game)
+        off.freshPacks(h.act) { h.ui { h.rerender() } }   // F291
         val pack = Packs.of(h.act, game)
         add(k.muted("بازی خود را انتخاب کنید؛ منبع ترجمهٔ همان بازی پایین می‌آید."))
         add(GamePick.view(h) { h.rerender() }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
