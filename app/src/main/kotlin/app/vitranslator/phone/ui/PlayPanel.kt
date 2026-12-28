@@ -96,6 +96,25 @@ internal fun pageBlocks(screenJson: String?): List<Pair<String, Int>>? {
     }
     return out.takeIf { it.any { b -> b.second != 5 } }
 }
+/**
+ * F284 (0.6.80, support #1847: "the answers to choose from are not translated on the full screen"): what the core reads outside
+ * the subtitles and draws on the TV (The Witcher 3's answers, books and notes, Resident Evil's files: the overlay's "help" with a
+ * "doc"), for the black screen: is it a whole page (else a few lines by the subtitle), and its texts in Persian.
+ */
+internal fun overlayDocument(overlay: org.json.JSONObject): Pair<Boolean, List<Pair<String, Int>>>? {
+    val h = overlay.optJSONObject("help") ?: return null
+    val doc = h.optJSONArray("doc") ?: return null
+    val rows = (0 until doc.length()).mapNotNull { doc.optJSONObject(it) }.mapNotNull { b ->
+        val cells = b.optJSONArray("t")
+        val t = (0 until (cells?.length() ?: 0)).joinToString(" ") { cells!!.optString(it) }.replace("🎮", "⌨").trim()
+        // (one still in English is not here yet)
+        if (t.any { it in 'آ'..'ی' }) t to (if (b.optBoolean("title")) 1 else 2) else null
+    }
+    val look = h.optString("look")
+    if (rows.isEmpty()) return null
+    return (look == "page" || look == "cover") to if (look == "answers") rows.map { "• ${it.first}" to 2 } else rows
+}
+
 private val MORE_AREAS = listOf("phone", "notices", "car_card")
 
 /** GTA VI's pages' switches (core/pages/gta6.js), if the core does not say */
@@ -1344,6 +1363,7 @@ class PlayPanel(h: Host) : Panel(h) {
         var shownAreas: Set<String>? = null
         var hintDrawn = ""
         var hintMost = 0
+        var docWords = ""
         val poll = object : Runnable {
             override fun run() {
                 if (!open) return
@@ -1357,7 +1377,8 @@ class PlayPanel(h: Host) : Panel(h) {
                     // (support #1247, 2026-12-13: the phone read whole by the core - its "phone" page - tells the player's
                     // own messages (blue, "me") from those received ("msg"): shown apart in the messages' half)
                     var ovPhone: org.json.JSONArray? = null
-                    val pageNow = if (!ovAsked) null else try {
+                    var ovDoc: Pair<Boolean, List<Pair<String, Int>>>? = null
+                    val mapPage = if (!ovAsked) null else try {
                         pageBlocks(App.core.screenJson())
                     } catch (e: Exception) {
                         null
@@ -1367,11 +1388,13 @@ class PlayPanel(h: Host) : Panel(h) {
                         App.core.overlayJson()?.let { j ->
                             val o = org.json.JSONObject(j)
                             ovPhone = o.optJSONObject("phone")?.optJSONArray("items")
+                            ovDoc = overlayDocument(o)
                             o.optJSONObject("shown")?.keys()?.asSequence()?.toSet()
                         }
                     } catch (e: Exception) {
                         null
                     }
+                    val pageNow = mapPage ?: ovDoc?.takeIf { it.first }?.second
                     h.ui {
                         val t = System.currentTimeMillis()
                         val inPlace = SubStyle.on(h.act, "areas_in_place", false)
@@ -1423,6 +1446,7 @@ class PlayPanel(h: Host) : Panel(h) {
                         // of the "isn't responding" closes in the stats)
                         if (ovAsked) {
                             shownAreas = ovAreas
+                            docWords = ovDoc?.takeIf { !it.first }?.second?.joinToString("\n") { it.first } ?: ""
                             phonePage = ovPhone?.let { phoneChat(it) }
                             if (phonePage != null) phonePageAt = t
                         }
@@ -1495,7 +1519,7 @@ class PlayPanel(h: Host) : Panel(h) {
                             }
                             infoLast[a] = t
                         }
-                        val info = boxAreas.mapNotNull { a ->
+                        val info = listOf(docWords).filter { it.isNotEmpty() } + boxAreas.mapNotNull { a ->
                             val seen = infoSeen[a] ?: return@mapNotNull null
                             val last = infoLast[a] ?: 0L
                             if (last == t || (t - last < 30000 && infoNewAt <= last)) seen.second.replace("🎮", "⌨") else null

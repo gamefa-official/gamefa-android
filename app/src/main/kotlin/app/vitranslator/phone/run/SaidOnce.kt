@@ -25,6 +25,19 @@ class SaidOnce(private val forMs: Long = 30_000L, /** the game's texts: two goal
     }
 
     companion object {
+        // F279 (support #1834, #1835): one speaker right after another read as one line ("Mia: I figured it out. Lucia: You
+        // cannot go…"): it was a new line, and what each had said was said again. Cut where a sentence ends and a name begins.
+        private val TURN = Regex("(?<=[.!?…\\]\"'”’)–—-])\\s+(?=[A-Z][\\w.'’&-]*(?: [A-Z][\\w.'’&-]*){0,2}:\\s)")
+        private val TURN_FA = Regex("(?<=[.!?؟…\\]\"'”’»)–—-])\\s+(?=[\\u0621-\\u06cc\\u200c]+(?: [\\u0621-\\u06cc\\u200c]+){0,2}:\\s)")
+
+        /** each speaker's own line (its English, its Persian); one line as it is when the Persian does not part the same way */
+        fun turns(en: String, fa: String): List<Pair<String, String>> {
+            if (colon(en) <= 0) return listOf(en to fa)
+            val e = en.split(TURN)
+            val f = fa.split(TURN_FA)
+            return if (e.size > 1 && e.size == f.size) e.zip(f) else listOf(en to fa)
+        }
+
         fun same(en1: String, fa1: String, en2: String, fa2: String): Boolean {
             if (Dub.similar(en1, en2)) return true
             val a = nameOf(en1)

@@ -50,9 +50,20 @@ object OfflineSeen {
         }
     }
 
+    /** 0.6.80 (owner 2026-12-27: "the lines players send kept too, our pack more complete day by day"): another game's line, with its game */
+    fun mark(game: String, line: String) = if (game == "gta6") line else "$game\t$line"
+
+    /** the first [n] lines that are all of one game: (game, them as they are kept) */
+    fun batch(kept: Collection<String>, n: Int): Pair<String, List<String>> {
+        fun game(s: String) = if ('\t' in s) s.substringBefore('\t') else "gta6"
+        val g = kept.firstOrNull()?.let { game(it) } ?: return "gta6" to emptyList()
+        return g to kept.asSequence().filter { game(it) == g }.take(n).toList()
+    }
+
     /** lines the phone could not translate with no internet */
-    fun add(ctx: Context, texts: List<String>) {
-        val t = texts.map { it.trim() }.filter { it.length in 2..400 }
+    fun add(ctx: Context, game: String, texts: List<String>) {
+        if (game == Offline.OTHER) return
+        val t = texts.map { it.trim().replace('\t', ' ') }.filter { it.length in 2..400 }.map { mark(game, it) }
         if (t.isEmpty()) return
         synchronized(lock) {
             loadLocked(ctx)
@@ -81,9 +92,9 @@ object OfflineSeen {
 
     private fun send(ctx: Context, token: String) {
         while (true) {
-            val batch = synchronized(lock) {
+            val (game, batch) = synchronized(lock) {
                 loadLocked(ctx)
-                kept.take(BATCH)
+                batch(kept, BATCH)
             }
             if (batch.isEmpty()) return
             val code = try {
@@ -94,7 +105,7 @@ object OfflineSeen {
                     c.connectTimeout = 8000
                     c.readTimeout = 30000
                     c.setRequestProperty("Content-Type", "application/json")
-                    val body = JSONObject().put("key", token).put("p", "android").put("lines", JSONArray(batch))
+                    val body = JSONObject().put("key", token).put("p", "android").put("game", game).put("lines", JSONArray(batch.map { it.substringAfter('\t') }))
                     c.outputStream.use { it.write(body.toString().toByteArray()) }
                     c.responseCode
                 } finally {

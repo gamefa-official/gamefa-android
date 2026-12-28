@@ -391,9 +391,10 @@ class Kit(val ctx: Context, val dark: Boolean) {
         d.show()
     }
 
-    fun pickBox(title: String, options: List<Pair<String, String>>, current: String, fontOf: ((String) -> Typeface?)?, note: String, unit: String, oneLine: Boolean = false, tap: (String) -> Unit): View {
+    fun pickBox(title: String, options: List<Pair<String, String>>, current: String, fontOf: ((String) -> Typeface?)?, note: String, unit: String, oneLine: Boolean = false, search: Boolean = !Remote.TV, tap: (String) -> Unit): View {
         val list = column().apply { setPadding(0, dp(4), 0, dp(4)) }
         val rows = ArrayList<View>()
+        val labels = ArrayList<String>()
         val names = options.filter { !it.first.startsWith(GROUP) }.map { it.second }
         for ((v, label) in options) {
             if (v.startsWith(GROUP)) {
@@ -417,6 +418,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
             }
             list.addView(item, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(6); marginEnd = dp(10) })
             rows += item
+            labels += label
         }
         val sv = seenBar(ScrollView(ctx), BRAND).apply { addView(list) }
         val more = text("", base - 0.5f, Color.WHITE, bold).apply {
@@ -429,7 +431,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
         }
         fun below() {
             // (a row counts as below until most of it is seen)
-            val n = rows.count { it.top + it.height * 2 / 3 > sv.scrollY + sv.height }
+            val n = rows.count { it.visibility == View.VISIBLE && it.top + it.height * 2 / 3 > sv.scrollY + sv.height }
             more.text = "▼  ${fa(n)} $unit دیگر پایین‌تر"
             val v = if (n > 0) View.VISIBLE else View.GONE
             if (more.visibility != v) more.post { more.visibility = v }
@@ -451,6 +453,18 @@ class Kit(val ctx: Context, val dark: Boolean) {
         }
         if (title.isNotEmpty()) box.addView(row(grow(text(title, base + 2f, text, heavy)), badge("${fa(rows.size)} $unit"), gap = 8).apply { setPadding(dp(18), dp(16), dp(18), dp(10)) })
         if (note.isNotEmpty()) box.addView(warnBox(note), LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(14); marginEnd = dp(14); bottomMargin = dp(10) })
+        // 0.6.80 (forty-six games): a long list is searched by a piece of the name; not with a TV's remote, where writing takes longer than going down
+        if (rows.size > 20 && search) {
+            val none = muted("چیزی با این نام در فهرست نیست.").apply { setPadding(dp(18), dp(14), dp(18), dp(14)); visibility = View.GONE }
+            list.addView(none)
+            box.addView(input("", "جست‌وجو در نام $unit" + "ها (انگلیسی)") { q ->
+                val at0 = foundNames(labels, q)
+                rows.forEachIndexed { i, r -> r.visibility = if (i in at0) View.VISIBLE else View.GONE }
+                none.visibility = if (at0.isEmpty()) View.VISIBLE else View.GONE
+                sv.scrollTo(0, 0)
+                sv.post { below() }
+            }.apply { tag = "search" }, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(14); marginEnd = dp(14); bottomMargin = dp(10) })
+        }
         box.addView(View(ctx).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(-1, dp(1)))
         // (its own height when all fits, else what is left above the red line)
         box.addView(sv, LinearLayout.LayoutParams(-1, -2, 1f))
@@ -830,5 +844,15 @@ class OneLine(ctx: android.content.Context) : TextView(ctx) {
 
     companion object {
         const val LEAST = 0.6f
+    }
+}
+
+/** the places of the names with every word of [q] in them ("god war", "re 4" of "Resident Evil 4") */
+internal fun foundNames(names: List<String>, q: String): List<Int> {
+    val w = q.lowercase().map { if (it in '۰'..'۹') '0' + (it - '۰') else it }.joinToString("").split(Regex("[^\\p{L}0-9]+")).filter { it.isNotEmpty() }
+    return names.indices.filter { i ->
+        val n = names[i].lowercase().replace("ö", "o")
+        val short = Regex("[\\p{L}0-9]+").findAll(n).joinToString("") { it.value.take(if (it.value[0].isDigit()) 9 else 1) }
+        w.all { it in n || short.startsWith(it) || it.length > 1 && it in short }
     }
 }

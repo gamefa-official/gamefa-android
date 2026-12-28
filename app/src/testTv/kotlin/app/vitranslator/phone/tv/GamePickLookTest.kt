@@ -43,6 +43,12 @@ class GamePickLookTest {
         "mw4" to "Call of Duty: Modern Warfare 4", "bf6" to "Battlefield 6", "kcd2" to "Kingdom Come: Deliverance II", "crimson" to "Crimson Desert", "other" to "بازی‌های دیگر (ترجمهٔ خود گوشی)",
     )
 
+    // 0.6.80: and the thirty-three of the scripts, as the core names them: none may be cut
+    init {
+        val core = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "native/gamefa-core/core/src/gamefa_games.rs") }.first { it.exists() }.readText().substringBefore("SCRIPT_NAMES_FA")
+        for (m in Regex("(?m)^    \\(\"([a-z0-9]+)\", \"(.*)\"\\),$").findAll(core)) names[m.groupValues[1]] = m.groupValues[2]
+    }
+
     private fun all(v: View): List<View> = if (v is ViewGroup) listOf(v) + (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else listOf(v)
 
     private fun draw(a: Activity, v: View, k: Kit, file: String) {
@@ -85,7 +91,7 @@ class GamePickLookTest {
                 }
                 val list = GamePick.list(h.cfg)
                 assertFalse("not one of the list's games", list.any { it.first == "other" })
-                assertEquals(13, list.size)
+                assertEquals(46, list.size)
                 val v = GamePick.view(h, "برای دیدن همهٔ بازی‌ها روی نام بازی بزنید و فهرست را پایین بکشید.", other = true) {}
                 draw(a, v, h.k, "games-$now-$scale")
                 val said = all(v).filterIsInstance<TextView>().map { it.text.toString() }
@@ -94,7 +100,7 @@ class GamePickLookTest {
                 val box = h.k.pickBox("بازی شما", list, now, null, GamePick.NOTE, "بازی", true) {}
                 draw(a, box, h.k, "games-list-$now-$scale")
                 val rows = all(box).filterIsInstance<OneLine>()
-                assertEquals(13, rows.size)
+                assertEquals(46, rows.size)
                 assertTrue("one size of letters in the list", rows.minOf { it.textSize } > rows.maxOf { it.textSize } * 0.88f) // (the chosen one is bold: wider)
                 for (r in rows + all(v).filterIsInstance<OneLine>()) {
                     assertEquals("one line: ${r.text} at $scale", 1, r.lineCount)

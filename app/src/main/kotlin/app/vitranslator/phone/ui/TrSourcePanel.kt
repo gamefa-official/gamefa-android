@@ -40,6 +40,8 @@ class TrSourcePanel(h: Host) : Panel(h) {
                 off.lowRoom -> "جای خالی گوشی کم است: نسخهٔ کامل آفلاین حدود ${k.fa(off.needMb(h.act))} مگابایت جا می‌خواهد و گوشی ${k.fa(off.freeMb(h.act))} مگابایت دارد. کمی جا خالی کنید و دوباره «بستهٔ آفلاین» را بزنید؛ تا آن موقع ترجمه آنلاین می‌آید."
                 off.fullBusy -> "در حال دریافت بستهٔ کامل… " + (if (off.fullTotal > 0) "${k.fa(off.fullPercent)}٪ " else "") + "(یک بار؛ بهتر است با وای‌فای)"
                 // (0.4.64: «نسخهٔ کامل آفلاین» and its version, from 2 the complete one)
+                // (0.6.80: a game's own pack: never "the complete one"; it grows with what the players meet, and comes again by itself)
+                off.fullLines > 0 && game != "gta6" -> "بستهٔ آفلاین این بازی روی گوشی است ✓ (${k.fa(off.fullLines)} جمله). این بسته هنوز همهٔ جمله‌های بازی را ندارد، ولی با بازی کردن بازیکن‌های گیمفا کامل‌تر می‌شود و نسخهٔ تازه‌اش خودش می‌آید."
                 off.fullLines > 0 -> off.fullVersion(h.act).let { v ->
                     (if ((v.toIntOrNull() ?: 0) >= 2) "نسخهٔ کامل آفلاین (نسخهٔ ${k.fa(v.toIntOrNull() ?: 0)}) روی گوشی است ✓" else "بستهٔ آفلاین روی گوشی است ✓" + (if (v.isNotEmpty()) " (نسخهٔ ${k.fa(v.toIntOrNull() ?: 0)}؛ برای نسخهٔ کامل «ترجمهٔ آفلاین» را دوباره بزنید)" else "")) +
                         " (${k.fa(off.fullLines)} جمله، ${k.fa(off.fullMb(h.act))} مگابایت). ترجمه بدون اینترنت؛ دوبله از سرور گیمفا، چند جمله جلوتر."
@@ -65,7 +67,7 @@ class TrSourcePanel(h: Host) : Panel(h) {
             val isOff = Packs.wanted(h.act, game)
             val n = pack?.let { k.fa(it.lines / 1000) + " هزار" }.orEmpty()
             for ((choice, name, note) in listOfNotNull(
-                if (pack == null) null else Triple(true, "بستهٔ آفلاین (پیشنهادی)", "کل ترجمه‌های این بازی (حدود $n جمله) یک بار روی گوشی دانلود می‌شود (حدود ${k.fa(pack.mb)} مگابایت دانلود، حدود ${k.fa(pack.room / 2)} مگابایت جا). بدون اینترنت هم ترجمه می‌آید؛ جمله‌ای که در بسته نباشد، اگر اینترنت باشد از سرور گیمفا می‌آید."),
+                if (pack == null) null else Triple(true, "بستهٔ آفلاین (پیشنهادی)", (if (game == "gta6") "کل ترجمه‌های این بازی" else "ترجمه‌های آمادهٔ این بازی") + " (حدود $n جمله) یک بار روی گوشی دانلود می‌شود (حدود ${k.fa(pack.mb)} مگابایت دانلود، حدود ${k.fa(pack.room / 2)} مگابایت جا). بدون اینترنت هم ترجمه می‌آید؛ جمله‌ای که در بسته نباشد، اگر اینترنت باشد از سرور گیمفا می‌آید." + (if (game == "gta6") "" else " این بسته هنوز کامل نیست و کم‌کم کامل‌تر می‌شود.")),
                 Triple(false, "ترجمهٔ آنلاین", if (pack == null) "جمله‌ها از سرور گیمفا می‌آید و روی گوشی می‌ماند." else "کم‌حجم: بستهٔ اصلی روی گوشی و جملهٔ تازه از سرور گیمفا."),
             )) {
                 val on = isOff == choice

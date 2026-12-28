@@ -1,6 +1,7 @@
 package app.vitranslator.phone
 
 import app.vitranslator.phone.run.SaidOnce
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,5 +56,17 @@ class SaidOnceTest {
         s.add("Go to the marina.", "", 0)
         assertTrue(s.again("Go to the marlna.", "", 1000))
         assertFalse(s.again("Go to the marina with Lucia.", "", 1000))
+    }
+
+    @Test
+    fun f279_two_speakers_read_as_one_line_are_two_lines() {
+        val t = SaidOnce.turns(
+            "Lucia: It's like a real kitchen, huh? Mia: You know, they say people spend more time in their kitchens",
+            "لوسیا: انگار واقعاً یه آشپزخونه‌ست، نه؟ میا: می‌دونی، میگن آدما توی آشپزخونه وقت می‌گذرونن",
+        )
+        assertEquals(listOf("Lucia: It's like a real kitchen, huh?", "Mia: You know, they say people spend more time in their kitchens"), t.map { it.first })
+        assertEquals("میا: می‌دونی، میگن آدما توی آشپزخونه وقت می‌گذرونن", t[1].second)
+        assertEquals(1, SaidOnce.turns("Jason: Listen to me. The plan is this: we go in at night.", "جیسون: گوش کن. نقشه اینه: شب می‌ریم تو.").size)
+        assertEquals(1, SaidOnce.turns("Mia: I figured it out. Lucia: You cannot go back.", "میا: فهمیدم چی شد، نمی‌تونی برگردی").size)
     }
 }

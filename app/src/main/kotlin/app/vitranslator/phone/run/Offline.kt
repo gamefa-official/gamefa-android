@@ -1522,7 +1522,7 @@ object Offline {
             noteAsk(t0, "${miss.size} lines " + e.javaClass.simpleName + ": " + (e.message ?: ""))
             PhoneTr.serverFailed()
             // (0.4.81: no internet: the English kept, sent when it is back)
-            if (g == "gta6") OfflineSeen.add(ctx, miss.map { texts[it] })
+            OfflineSeen.add(ctx, g, miss.map { texts[it] })
             throw e
         }
     }
@@ -1643,7 +1643,7 @@ object Offline {
             } catch (e: Exception) {
                 // 0.4.81 (owner 2026-11-24: "use the games of those who play offline to make our offline pack bigger"): no
                 // answer at all (no internet) -> the English kept and sent when the internet is back (OfflineSeen)
-                if (g == "gta6" && e.message?.startsWith("HTTP ") != true) appCtx?.let { ctx -> OfflineSeen.add(ctx, miss.map { texts[it] }) }
+                if (e.message?.startsWith("HTTP ") != true) appCtx?.let { ctx -> OfflineSeen.add(ctx, g, miss.map { texts[it] }) }
                 for (i in miss) out[i] = texts[i]
                 miss.clear()
             }
@@ -1681,7 +1681,7 @@ object Offline {
                 noteAsk(t0, "${miss.size} lines " + e.javaClass.simpleName + ": " + (e.message ?: ""))
                 // 0.6.53: the game's whole pack is on the phone and the internet went: as with «ترجمهٔ آفلاین», English, no error
                 if (e !is java.io.IOException || g != packGame || db == null) throw e
-                if (g == "gta6") appCtx?.let { ctx -> OfflineSeen.add(ctx, miss.map { texts[it] }) }
+                appCtx?.let { ctx -> OfflineSeen.add(ctx, g, miss.map { texts[it] }) }
                 for (i in miss) out[i] = texts[i]
             } finally {
                 c.disconnect()

@@ -46,7 +46,7 @@ object Fonts {
 
 /** gamefa's own games (owner 2026-12-22: "four games allowed"; 2026-12-23: "eight games so far") */
 /** (0.6.68, F246: "other" is any other game, by the phone's own translation: not in the TV's app, which has no such tool) */
-internal val GAMES = setOf("gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson") + (if (app.vitranslator.phone.BuildConfig.TV_APP) emptySet() else setOf("other"))
+internal val GAMES = setOf("gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson", "ac2", "acodyssey", "acvalhalla", "arkhamcity", "arkhamorigins", "bioshock", "codcw", "deadspace", "deadspace2", "ds1", "doomda", "ff7r", "tsushima", "gow2018", "gow3", "hfw", "hzd", "mafia2", "mafia1", "mafiaold", "mk1", "re2", "re3", "re4", "re7", "re8", "returnal", "risetr", "spiderman", "miles", "tombraider", "uncharted3", "uncharted4") + (if (app.vitranslator.phone.BuildConfig.TV_APP) emptySet() else setOf("other"))
 
 /**
  * Game profile: a game's read areas, how its translations look, and the game pages it translates.

@@ -447,7 +447,7 @@ object SubShop {
                     col.addView(k.text("پرداخت‌های من", k.base - 0.5f, k.text, k.bold), wide(10))
                     for (p in pays) {
                         val why = p.optString("why")
-                        col.addView(k.muted("${day(p.optLong("at"))} · ${p.optString("plan")} · ${amount(p)} · ${p.optString("text")}${if (why.isEmpty()) "" else ": $why"}", small = true), wide(4))
+                        col.addView(k.muted("${day(p.optLong("at"))}، ${p.optString("plan")} (${amount(p)}) · ${p.optString("text")}${if (why.isEmpty()) "" else ": $why"}", small = true), wide(4))
                         if (p.optBoolean("pic")) col.addView(outline(SEE) { see(act, k, p.optLong("id")) }, wide(4))
                     }
                 }

@@ -242,7 +242,7 @@ class Dub(private val ctx: Context) {
             val en = l.original.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
             val fa = l.translated.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
             if (en.size > 1 && en.size == fa.size) en.indices.map { i -> l.copy(original = en[i], translated = fa[i]) } else listOf(l)
-        }
+        }.flatMap { l -> SaidOnce.turns(l.original, l.translated).let { t -> if (t.size > 1) t.map { l.copy(original = it.first, translated = it.second) } else listOf(l) } }
         for (l in each) {
             if (l.translated.isBlank()) continue
             // F246: the phone's own simple translation is only shown: no voice, nothing of it sent
@@ -469,6 +469,7 @@ class Dub(private val ctx: Context) {
                     handler.postDelayed({
                         if (App.core.tvTook(n)) {
                             onTv++
+                            tvTookAt = android.os.SystemClock.elapsedRealtime()
                         } else {
                             tvMissed++
                             if (player === it) try {
@@ -478,7 +479,7 @@ class Dub(private val ctx: Context) {
                                 // (over already)
                             }
                         }
-                    }, TV_TAKES_MS)
+                    }, tvWait(android.os.SystemClock.elapsedRealtime() - tvTookAt, (it.duration / speed).toLong()))
                 }
                 it.start()
                 Clip.said(k, speed)
@@ -559,6 +560,15 @@ class Dub(private val ctx: Context) {
         @Volatile var tvMissed = 0
         /** the TV asks all the time and fetches from the phone at once; past this it is not there */
         private const val TV_TAKES_MS = 600L
+        @Volatile private var tvTookAt = -10_000_000L
+
+        /**
+         * 0.6.80 (support #1848: "some lines come from the phone in place of the TV"): how long the TV has to take a line. One that
+         * took a line [sinceTook] ms ago is there, only its Wi-Fi is slow for a moment: longer, but never past the voice itself
+         * ([length] ms: over in silence, it would be heard nowhere).
+         */
+        internal fun tvWait(sinceTook: Long, length: Long): Long =
+            if (sinceTook < 90_000) minOf(1500L, length - 250).coerceAtLeast(TV_TAKES_MS) else TV_TAKES_MS
 
         /** 0.6.51: the dub from the TV's speakers (off until chosen) */
         fun tvOut(ctx: Context): Boolean = ctx.getSharedPreferences("gamefa", 0).getBoolean("dub_tv", false)
