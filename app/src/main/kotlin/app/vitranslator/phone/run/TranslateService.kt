@@ -97,6 +97,15 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         if (source == Source.PS5 && stream == null) startPs()
     }
     private var xbox: XboxStream? = null
+    /** 0.6.84: an Xbox that sent no picture is connected to once more by itself; one the network lost, as the PS5 */
+    private var xboxAgain = false
+    private val reconnectXbox = Runnable {
+        // (stopped, at Home, or started again by the Home watch meanwhile: nothing to do)
+        val console = XboxConsole.saved(this)
+        val reader = App.reader
+        if (source == Source.XBOX && xbox == null && !Live.xboxHome && console != null && reader != null)
+            xbox = xboxStream(console, streamOptions.xboxResolution, reader)
+    }
     /** the Xbox's stream paused while the console shows Home (so games keep HDR and Atmos on the TV) */
     private var homeWatch: XboxHomeWatch? = null
     private var homeThread: Thread? = null
@@ -251,7 +260,7 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         stream = st
         // (0.6.78: the last half minute kept as a film, when the player turned it on)
         Clip.start(this)
-        st.start(res, streamOptions)
+        st.start(res, reconnect.options(streamOptions))
         // (a stream that failed at once has already been handled: it may be gone)
         if (stream === st) App.streamStats = st.stats
     }
@@ -357,8 +366,26 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         main.post {
             when (state) {
                 XboxStream.State.CONNECTING -> Live.set(Live.State.CONNECTING, null)
-                XboxStream.State.STREAMING -> Live.set(Live.State.READING, null)
+                XboxStream.State.STREAMING -> {
+                    reconnect.streaming(SystemClock.elapsedRealtime())
+                    xboxAgain = false
+                    Live.set(Live.State.READING, null)
+                }
                 XboxStream.State.ENDED, XboxStream.State.FAILED -> {
+                    val st = xbox
+                    if (state == XboxStream.State.FAILED && source == Source.XBOX && st != null) {
+                        val once = st.noPicture && !xboxAgain
+                        if (once) xboxAgain = true
+                        if (once || reconnect.shouldRetry(st.lost || (reconnect.used > 0 && st.frames == 0L), Live.state == Live.State.READING, SystemClock.elapsedRealtime())) {
+                            Log.w(TAG, "the Xbox's stream dropped ($detail): connecting again (${reconnect.used})")
+                            xbox = null
+                            App.streamStats = null
+                            Live.set(Live.State.CONNECTING, null)
+                            main.removeCallbacks(reconnectXbox)
+                            main.postDelayed(reconnectXbox, if (once) Reconnect.DELAY_MS else reconnect.delayMs())
+                            return@post
+                        }
+                    }
                     Live.set(if (state == XboxStream.State.FAILED) Live.State.FAILED else Live.State.ENDED, detail)
                     stopSelf()
                 }
@@ -548,6 +575,7 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         Gemma.release()
         instance = null
         main.removeCallbacks(reconnectPs)
+        main.removeCallbacks(reconnectXbox)
         reconnect.reset()
         stopProjection()
         stream?.stop()

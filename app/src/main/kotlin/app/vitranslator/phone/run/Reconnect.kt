@@ -40,6 +40,14 @@ class Reconnect {
         streamingSince = null
     }
 
+    /**
+     * 0.6.84 (support #1906: on a Wi-Fi that loses packets one lost piece kept the picture standing, "missing frames from 56
+     * to 71, 56 to 72, ..."): a stream that dropped once asks for a new whole picture as soon as a piece is lost. A stream
+     * that has not dropped keeps what the player chose.
+     */
+    fun options(chosen: app.vitranslator.phone.read.StreamOptions): app.vitranslator.phone.read.StreamOptions =
+        if (used > 0) chosen.copy(fastRecovery = true) else chosen
+
     companion object {
         /** reconnections in a row before giving up */
         const val TRIES = 6

@@ -205,8 +205,9 @@ class Dub(private val ctx: Context) {
      * (the pitch kept)
      */
     private fun wanted(): Float {
+        val own = DubMore.speed(ctx)
         // (0.6.44: a message read out has no picture to keep up with)
-        if (curKind == DubMore.TEXTS) return 1f
+        if (curKind == DubMore.TEXTS) return own
         var n = queue.size
         if (newestAt > curAt + 300) n++
         // 0.6.0 b193 (owner 2026-12-06: "the dub behind the dialogue faster, so it catches up; the talk is very fast"):
@@ -218,7 +219,7 @@ class Dub(private val ctx: Context) {
         if (behind > 3000) s = maxOf(s, 1.3f)
         if (behind > 5000) s = maxOf(s, 1.5f)
         if (behind > 8000) s = maxOf(s, 1.7f)
-        return minOf(s, 1.7f)
+        return minOf(s * own, 1.7f)
     }
 
     private fun newLines(recent: List<app.vitranslator.phone.core.Line>) {

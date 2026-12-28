@@ -111,6 +111,15 @@ class XboxStream(
         private set
     private var framesAtCheck = 0L
 
+    /** 0.6.84: how it ended: the network lost the console, or it was reached and never sent a picture (then once more by itself) */
+    @Volatile
+    var lost = false
+        private set
+
+    @Volatile
+    var noPicture = false
+        private set
+
     /** The numbers for the stream line, while it's on (StreamOptions.stats): from WebRTC's own statistics. */
     val stats: StreamStats? = if (options.stats) StreamStats().apply { codec = "H.264" } else null
 
@@ -203,7 +212,7 @@ class XboxStream(
             }
         }, keepAlive, keepAlive, TimeUnit.SECONDS)
         // no picture within 30 s of connecting: tell the user rather than wait for ever
-        later(30_000) { if (!stopped && frames == 0L) fail(T("The Xbox sent no picture. Check that Remote Play works on this network, then try again.")) }
+        later(30_000) { if (!stopped && frames == 0L) { noPicture = true; fail(T("The Xbox sent no picture. Check that Remote Play works on this network, then try again.")) } }
     }
 
     /** What went wrong, for the user. */
@@ -476,8 +485,10 @@ class XboxStream(
             note("peer $s")
             try {
                 when (s) {
-                    PeerConnection.PeerConnectionState.FAILED ->
+                    PeerConnection.PeerConnectionState.FAILED -> {
+                        lost = frames > 0L
                         fail(T("Couldn't reach the Xbox over the network (Remote Play needs the router to allow it: UPnP, or the Xbox's ports open)."))
+                    }
                     PeerConnection.PeerConnectionState.CLOSED -> end(T("The Xbox ended the stream."))
                     else -> Unit
                 }

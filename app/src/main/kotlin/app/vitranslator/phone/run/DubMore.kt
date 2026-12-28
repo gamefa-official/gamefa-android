@@ -28,6 +28,15 @@ object DubMore {
 
     fun set(ctx: Context, kind: Int, on: Boolean) = ctx.getSharedPreferences("gamefa", 0).edit().putBoolean(KEYS[kind], on).apply()
 
+    /** 0.6.84: how fast the player likes the voice; what it does to catch up comes on top of it (at most 1.7 in all, Dub.wanted) */
+    val SPEEDS = listOf("0.9" to "آرام", "1.0" to "عادی", "1.15" to "تند", "1.3" to "تندتر")
+
+    fun speedKey(ctx: Context): String = ctx.getSharedPreferences("gamefa", 0).getString("dub_speed", null)?.takeIf { v -> SPEEDS.any { it.first == v } } ?: "1.0"
+
+    fun speed(ctx: Context): Float = speedKey(ctx).toFloat()
+
+    fun setSpeed(ctx: Context, key: String) = ctx.getSharedPreferences("gamefa", 0).edit().putString("dub_speed", key).apply()
+
     fun any(ctx: Context): Boolean = KEYS.keys.any { on(ctx, it) }
 
     /** What a line is, or null: never said (a card, a notice; a language tag alone is not a name). */

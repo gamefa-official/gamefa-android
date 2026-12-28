@@ -80,6 +80,21 @@ class SmallFixesTest {
         assertEquals(3_000L, r.delayMs())
     }
 
+    /** #1906 (F295): after a drop a lost piece of the picture is asked for at once; before one, as the player chose */
+    @Test
+    fun aStreamThatDroppedAsksForAWholePictureAtOnce() {
+        val r = Reconnect()
+        val chosen = app.vitranslator.phone.read.StreamOptions()
+        assertFalse(r.options(chosen).fastRecovery)
+        r.streaming(0L)
+        assertTrue(r.shouldRetry(dropped = true, wasStreaming = true, now = 5_000L))
+        assertTrue(r.options(chosen).fastRecovery)
+        assertEquals(chosen, r.options(chosen).copy(fastRecovery = chosen.fastRecovery))
+        assertTrue(PsStream.STALL_MS <= 10_000L)
+        r.reset()
+        assertFalse(r.options(chosen).fastRecovery)
+    }
+
     /** #1571: the support report says which ways an Xbox connection had, never an address */
     @Test
     fun anXboxsWaysAreCountedWithoutAddresses() {

@@ -254,8 +254,8 @@ class PsStream(
         private const val TAG = "PsStream"
 
         /** no picture this long, while the PS5 can show the game: the stream is lost */
-        const val STALL_MS = 15_000L
-        private const val STALL_CHECK_MS = 2_000L
+        const val STALL_MS = 10_000L   // (0.6.84: from 15 s, the first picture too: counted from the connection)
+        private const val STALL_CHECK_MS = 1_000L
 
         /** chiaki's quit reason for "Remote Play is in use elsewhere" (chiaki-ng's session.h) */
         private const val QUIT_IN_USE = 4

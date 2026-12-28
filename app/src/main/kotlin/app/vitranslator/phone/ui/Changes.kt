@@ -6,6 +6,11 @@ package app.vitranslator.phone.ui
  */
 object Changes {
     val list = listOf(
+        "0.6.84" to listOf(
+            "PS5 و PS4: اگر تصویر با وای‌فای ضعیف بایستد یا اولین تصویر نرسد، برنامه زودتر خودش دوباره وصل می‌شود و بعد از آن هر تکهٔ گم‌شدهٔ تصویر را فوری از نو می‌گیرد.",
+            "ایکس‌باکس: اگر اتصال وسط بازی قطع شود، برنامه خودش دوباره وصل می‌شود؛ اگر وصل شود ولی تصویر نیاید، یک بار دیگر خودش امتحان می‌کند.",
+            "سرعت صدای دوبله: آرام، عادی، تند یا تندتر؛ زیر انتخاب دوبله.",
+        ),
         "0.6.83" to listOf(
             "۶۱ بازی تازهٔ دیگر با زیرنویس و دوبلهٔ فارسی: The Last of Us Part II، Metal Gear Solid V و Rising، شش بازی Yakuza، Dark Souls 1 و 2، Middle-earth: Shadow of Mordor و Shadow of War، Uncharted: The Lost Legacy، BioShock 2، The Evil Within 2، Hitman 3، Devil May Cry 5، Halo Infinite، Mortal Kombat 11، Persona 4، Deus Ex: Mankind Divided، Borderlands 3، The Witcher 1 و چند بازی دیگر. حالا ۱۳۰ بازی در فهرست است.",
             "بستهٔ آفلاین برای بیشتر بازی‌ها: دیالوگ‌های داستان از قبل صحنه به صحنه فارسی و یک بار بازبینی شده‌اند، پس ترجمه زودتر می‌آید.",
