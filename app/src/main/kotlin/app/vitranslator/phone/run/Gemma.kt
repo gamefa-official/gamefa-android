@@ -10,6 +10,8 @@ import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.LogSeverity
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
@@ -25,6 +27,9 @@ import java.util.concurrent.TimeoutException
 /**
  * F246 (owner 2026-12-26: "the best and newest tool Google has; its size does not matter"): Google's newest open model for
  * phones, Gemma 4 E2B (Apache 2.0), run on the phone by Google's LiteRT-LM. ~2.5 GB once; 64-bit phones with 8 GB of memory.
+ * 0.6.87 (owner 2026-12-29: "a phone that can should not be held back"): on the phone's graphics chip where that works, with the
+ * model's own drafts (MTP): Google measured about twice the processor's speed. A phone where it fails, answers wrongly, closes the app or
+ * is slower goes back to the processor by itself ([way], [strikes]); a new version of the app tries again.
  * It is loaded when first needed and let go some minutes after the last line, so a game that never needs it pays nothing.
  */
 object Gemma {
@@ -183,6 +188,74 @@ object Gemma {
         sp(ctx).edit().remove("gemma_crash").remove("gemma_try").apply()
     }
 
+    // ---------------------------------------------------------------- the graphics chip or the processor
+
+    /** a line this quick needs no comparing with the processor */
+    private const val FAST_MS = 900L
+    /** the graphics chip is left alone from this many on */
+    const val OFF = 2
+
+    /** the graphics chip for the next load? [gpuMs], [cpuMs]: what a line took on each so far, 0: not known */
+    fun way(strikes: Int, gpuMs: Long, cpuMs: Long): Boolean = when {
+        strikes >= OFF -> false
+        gpuMs <= FAST_MS -> true
+        cpuMs == 0L -> false // (slow there: the processor is tried once, then the quicker of the two)
+        else -> gpuMs <= cpuMs
+    }
+
+    /**
+     * The app ended while the model was on the graphics chip: how far that counts against it. [reason]: ApplicationExitInfo's,
+     * 0 when Android does not say; [loading]: it was being loaded, for [ms] (0: not known): minutes of it is a chip that hangs.
+     * (Closed by the player, or by an update: nothing.)
+     */
+    fun strikes(before: Int, reason: Int, loading: Boolean, ms: Long = 0): Int = when {
+        reason == 5 -> OFF // (a crash in native code)
+        loading && (reason == 2 || reason == 6 || ms > 240_000) -> OFF // (killed by a signal, or no answer)
+        loading && (reason == 0 || reason == 3) -> before + 1 // (not known, or short of memory)
+        else -> before
+    }
+
+    /** is this the answer to "What is this?"; a chip that counts wrongly gives scraps */
+    fun sane(fa: String): Boolean = fa.trim().length in 4..40 && "چی" in fa && fa.none { it in 'a'..'z' || it in 'A'..'Z' }
+
+    /** what the model runs on now: "gpu+mtp", "gpu", "cpu", "" while it is not loaded */
+    @Volatile var on = ""
+        private set
+    val gpu get() = on.startsWith("gpu")
+
+    fun report(ctx: Context): String = "way=${on.ifEmpty { "-" }} gpu=${sp(ctx).getLong("gemma_ms_gpu", 0)}ms cpu=${sp(ctx).getLong("gemma_ms_cpu", 0)}ms strikes=${sp(ctx).getInt("gemma_gpu_strikes", 0)}" +
+        sp(ctx).getString("gemma_gpu_why", "").orEmpty().let { if (it.isEmpty()) "" else " gpu problem: $it" }
+
+    private fun leaveGpu(ctx: Context, why: String) {
+        sp(ctx).edit().putInt("gemma_gpu_strikes", OFF).putString("gemma_gpu_why", why.take(200)).apply()
+    }
+
+    /** after a run that did not end by letting the model go: was it the graphics chip's fault? */
+    private fun afterGpu(ctx: Context) {
+        val s = sp(ctx)
+        // (a new version of the app: from the beginning)
+        val v = app.vitranslator.phone.BuildConfig.VERSION_NAME
+        if (s.getString("gemma_gpu_v", "") != v) {
+            s.edit().putString("gemma_gpu_v", v).remove("gemma_gpu_strikes").remove("gemma_gpu_plain").remove("gemma_gpu_why").remove("gemma_gpu_run").remove("gemma_gpu_loading").remove("gemma_ms_gpu").remove("gemma_ms_cpu").apply()
+            return
+        }
+        val since = s.getLong("gemma_gpu_run", 0)
+        if (since == 0L) return
+        val loading = s.getBoolean("gemma_gpu_loading", false)
+        val end = if (Build.VERSION.SDK_INT < 30) null else try {
+            ctx.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(ctx.packageName, 0, 10)
+                .firstOrNull { it.processName == ctx.packageName && it.timestamp >= since }
+        } catch (e: Exception) {
+            null
+        }
+        val reason = if (Build.VERSION.SDK_INT < 30) 0 else end?.reason ?: 0
+        val was = s.getInt("gemma_gpu_strikes", 0)
+        val now = strikes(was, reason, loading, if (Build.VERSION.SDK_INT < 30 || end == null) 0 else end.timestamp - since)
+        val e = s.edit().remove("gemma_gpu_run").remove("gemma_gpu_loading")
+        if (now != was) e.putInt("gemma_gpu_strikes", now).putString("gemma_gpu_why", "closed the app, reason $reason${if (loading) ", loading" else ""}")
+        e.apply()
+    }
+
     // ---------------------------------------------------------------- the translation
 
     // (one thread for all of it: the model does one line at a time)
@@ -211,6 +284,7 @@ object Gemma {
     /** A last run that ended while the model was being loaded or used: the app was closed by it. Called once, at the app's start. */
     fun started(ctx: Context) {
         val s = sp(ctx)
+        afterGpu(ctx)
         if (s.getBoolean("gemma_try", false)) s.edit().remove("gemma_try").putInt("gemma_crash", s.getInt("gemma_crash", 0) + 1).apply()
     }
 
@@ -238,37 +312,71 @@ object Gemma {
             return
         }
         val t0 = System.currentTimeMillis()
-        sp(ctx).edit().putBoolean("gemma_try", true).commit()
-        try {
-            Engine.setNativeMinLogSeverity(LogSeverity.ERROR)
-            // (~790 MB it writes the first time and reads after: not in the app's cache, which is kept small (Storage))
-            val cache = File(dir(ctx), "cache").apply { mkdirs() }
-            val e = Engine(EngineConfig(modelPath = file(ctx).path, backend = Backend.CPU(), maxNumTokens = 768, cacheDir = cache.path))
-            engine = e
-            e.initialize()
-            // (what it is told, read once here; every line starts from a copy of it)
-            base = e.createConversation(
-                ConversationConfig(
-                    systemInstruction = Contents.of(ASK),
-                    initialMessages = SHOTS.flatMap { (en, fa) -> listOf(Message.user(en), Message.model(fa)) },
-                    samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0, seed = 0),
-                    prefillPrefaceOnInit = true, maxOutputToken = 120,
-                ),
-            )
-            say("What is this?")
+        home = ctx
+        val ways = if (way(sp(ctx).getInt("gemma_gpu_strikes", 0), sp(ctx).getLong("gemma_ms_gpu", 0), sp(ctx).getLong("gemma_ms_cpu", 0))) (if (sp(ctx).getBoolean("gemma_gpu_plain", false)) emptyList() else listOf("gpu+mtp")) + listOf("gpu", "cpu") else listOf("cpu")
+        for (w in ways) try {
+            open(ctx, w)
+            val first = say("What is this?")
+            check(w == "cpu" || sane(first)) { "answered: $first" }
+            on = w
             loaded = true
             problem = ""
+            ms = 0L
+            since = 0
             loadMs = System.currentTimeMillis() - t0
             lastUse = System.currentTimeMillis()
             hand.schedule({ idle(ctx) }, IDLE_MS, TimeUnit.MILLISECONDS)
+            break
         } catch (t: Throwable) {
-            Log.w(TAG, "load", t)
-            problem = (t.message ?: t.javaClass.simpleName).take(200)
-            retryAt = System.currentTimeMillis() + 600_000
+            Log.w(TAG, "load $w", t)
+            val why = (t.message ?: t.javaClass.simpleName).take(200)
             letGo()
+            if (w == "gpu+mtp") sp(ctx).edit().putBoolean("gemma_gpu_plain", true).putString("gemma_gpu_why", "drafts: " + why).apply()
+            if (w == "gpu") leaveGpu(ctx, why)
+            if (w == "cpu") {
+                problem = why
+                retryAt = System.currentTimeMillis() + 600_000
+            }
         } finally {
-            sp(ctx).edit().remove("gemma_try").commit()
+            sp(ctx).edit().remove("gemma_try").remove("gemma_gpu_loading").commit()
         }
+    }
+
+    /** the app's context while the model is loaded */
+    @Volatile private var home: Context? = null
+    /** the lines since it was loaded */
+    private var since = 0
+
+    @OptIn(ExperimentalApi::class)
+    private fun open(ctx: Context, w: String) {
+        val chip = w != "cpu"
+        // (written before it is touched: a crash inside it takes the app along, and the next start must know)
+        if (chip) sp(ctx).edit().putLong("gemma_gpu_run", System.currentTimeMillis()).putBoolean("gemma_gpu_loading", true).commit()
+        else sp(ctx).edit().putBoolean("gemma_try", true).commit()
+        Engine.setNativeMinLogSeverity(LogSeverity.ERROR)
+        ExperimentalFlags.enableSpeculativeDecoding = w == "gpu+mtp"
+        // (~790 MB the processor's way writes the first time and reads after: not in the app's cache, which is kept small (Storage))
+        val cache = File(dir(ctx), if (chip) "cache-gpu" else "cache").apply { mkdirs() }
+        val e = Engine(EngineConfig(modelPath = file(ctx).path, backend = if (chip) Backend.GPU() else Backend.CPU(), maxNumTokens = 768, cacheDir = cache.path))
+        engine = e
+        e.initialize()
+        // (what it is told, read once here; every line starts from a copy of it)
+        base = e.createConversation(
+            ConversationConfig(
+                systemInstruction = Contents.of(ASK),
+                initialMessages = SHOTS.flatMap { (en, fa) -> listOf(Message.user(en), Message.model(fa)) },
+                samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0, seed = 0),
+                prefillPrefaceOnInit = true, maxOutputToken = 120,
+            ),
+        )
+    }
+
+    /** a line took [ms] on average: kept for the next load, once there are enough of them */
+    private fun timed(ctx: Context) {
+        if (++since < 5 || since % 5 != 0) return
+        sp(ctx).edit().putLong(if (gpu) "gemma_ms_gpu" else "gemma_ms_cpu", ms).apply()
+        // (the graphics chip does it here: the processor's ~790 MB back to the phone)
+        if (gpu && since == 20 && way(0, ms, 0)) File(dir(ctx), "cache").deleteRecursively()
     }
 
     private fun idle(ctx: Context) {
@@ -291,6 +399,9 @@ object Gemma {
         }
         base = null
         engine = null
+        on = ""
+        // (let go in peace: nothing for the next start to look into)
+        home?.let { sp(it).edit().remove("gemma_gpu_run").apply() }
     }
 
     private fun say(en: String): String = base!!.clone().use { it.sendMessage(en).toString() }
@@ -308,7 +419,7 @@ object Gemma {
             if (base == null || System.currentTimeMillis() - asked > waitMs) return@Callable null
             val t0 = System.currentTimeMillis()
             // (a crash inside the model takes the app with it: seen at the next start)
-            val first = ms == 0L
+            val first = ms == 0L && !gpu
             busy = true
             if (first) sp(app).edit().putBoolean("gemma_try", true).commit()
             try {
@@ -319,6 +430,7 @@ object Gemma {
                 lastUse = System.currentTimeMillis()
                 val took = lastUse - t0
                 ms = if (ms == 0L) took else (ms * 3 + took) / 4
+                timed(app)
                 if (++lines == 20) sp(app).edit().remove("gemma_crash").apply()
             }
         })

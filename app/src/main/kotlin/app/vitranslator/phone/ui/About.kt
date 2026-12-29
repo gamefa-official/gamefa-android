@@ -47,6 +47,8 @@ class About(private val act: Activity, private val k: Kit) {
         setPadding(k.dp(20), k.dp(20), k.dp(20), k.dp(40))
     }
     val supportCol = col()
+    /** 0.6.86 (owner 2026-12-29): «پشتیبانی» has two tabs, the message and the games asked for */
+    private val wish = Wish.Tab(act, k)
     val moreCol = col()
     /** 0.6.31 (owner 2026-12-22): «اشتراک», a part of its own in «پشتیبانی»; the test app only for now */
     val subCol = col()
@@ -208,8 +210,20 @@ class About(private val act: Activity, private val k: Kit) {
 
         // owner 2026-11-21: players write their problem to support (it reaches the owner on Telegram too);
         // 2026-11-23 (owner: "support under the update, above what's new")
-        supportCol.addView(k.h3("پیام به پشتیبانی"))
-        supportCol.addView(k.muted("مشکل، خطا یا پیشنهادتان را دقیق بنویسید (چه کردید و چه پیامی آمد). جواب‌ها را در «تاریخچهٔ جواب‌های پشتیبانی» (همین پایین) می‌توانید ببینید.", small = true).apply {
+        val message = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        wish.view.visibility = View.GONE
+        supportCol.addView(k.segmented(listOf("message" to "پیام به پشتیبانی", "wish" to "بازی پیشنهادی"), "message") { t ->
+            message.visibility = if (t == "message") View.VISIBLE else View.GONE
+            wish.view.visibility = if (t == "wish") View.VISIBLE else View.GONE
+            if (t == "wish") wish.load()
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = k.dp(14) })
+        supportCol.addView(message, LinearLayout.LayoutParams(-1, -2))
+        supportCol.addView(wish.view, LinearLayout.LayoutParams(-1, -2))
+        message.addView(k.h3("پیام به پشتیبانی"))
+        message.addView(k.muted("مشکل، خطا یا پیشنهادتان را دقیق بنویسید (چه کردید و چه پیامی آمد). جواب‌ها را در «تاریخچهٔ جواب‌های پشتیبانی» (همین پایین) می‌توانید ببینید.", small = true).apply {
             gravity = Gravity.CENTER
             setLineSpacing(0f, 1.3f)
         })
@@ -234,12 +248,12 @@ class About(private val act: Activity, private val k: Kit) {
                 }
             })
         }
-        supportCol.addView(supportText)
+        message.addView(supportText)
         // 0.6.18 (owner 2026-12-17): a picture or a video of the problem with the message
-        supportCol.addView(Attach.view(act, k))
+        message.addView(Attach.view(act, k))
         val supportMsg = k.text("", k.base - 1f, k.text, k.bold).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(8), 0, 0) }
         var supportSending = false
-        supportCol.addView(k.button("ارسال به پشتیبانی", primary = true) {
+        message.addView(k.button("ارسال به پشتیبانی", primary = true) {
             // 0.6.12 (#1176-#1180: 5 taps while it was sending = 5 copies of one message): one send at a time
             if (supportSending || Attach.busy) return@button
             val m = supportText.text.toString().trim()
@@ -282,13 +296,13 @@ class About(private val act: Activity, private val k: Kit) {
                 }.start()
             }
         }.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) } })
-        supportCol.addView(supportMsg)
+        message.addView(supportMsg)
         // owner 2026-11-23 ("under «send to support» the history of the answers gamefa gave them"): every answer in a window
         // (0.6.59, owner 2026-12-25: "the history, send and the Telegram group: the buttons of one size")
-        supportCol.addView(k.button("تاریخچهٔ جواب‌های پشتیبانی") { answers() }
+        message.addView(k.button("تاریخچهٔ جواب‌های پشتیبانی") { answers() }
             .apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
         // 0.6.20 (owner 2026-12-17: "the app's Telegram group, always there, under the history of support's messages")
-        supportCol.addView(k.button("گروه تلگرامی برنامه") { telegram() }.apply {
+        message.addView(k.button("گروه تلگرامی برنامه") { telegram() }.apply {
             setTextColor(android.graphics.Color.WHITE)
             background = k.round(android.graphics.Color.rgb(34, 139, 204), 10)
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }

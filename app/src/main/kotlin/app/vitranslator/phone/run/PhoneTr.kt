@@ -235,6 +235,6 @@ object PhoneTr {
     /** for a support report */
     fun report(ctx: Context): String = "on=${on(ctx)} fetched=${if (fetchedAt == 0L) "-" else "${(System.currentTimeMillis() - fetchedAt) / 1000}s ago"} subscriber=${mine(ctx)} light=${MlTranslate.state("fa")}${MlTranslate.failure("fa")?.let { " ($it)" } ?: ""} " +
         "strong=${if (strong(ctx)) "wanted" else "no"}/${if (Gemma.here(ctx)) "here" else if (Gemma.begun(ctx)) "${Gemma.percent(ctx)}%" else "none"}${if (Gemma.loaded) "/loaded" else ""} " +
-        "load=${Gemma.loadMs}ms line=${Gemma.ms}ms lines light=${light.get()} strong=${strongN.get()} last because=${why.ifEmpty { "-" }}" +
+        Gemma.report(ctx) + " load=${Gemma.loadMs}ms line=${Gemma.ms}ms lines light=${light.get()} strong=${strongN.get()} last because=${why.ifEmpty { "-" }}" +
         (if (Gemma.stopped.isNotEmpty()) " download: ${Gemma.stopped}" else "") + (if (Gemma.problem.isNotEmpty()) " strong problem: ${Gemma.problem}" else "") + (if (problem.isNotEmpty()) " light problem: $problem" else "")
 }

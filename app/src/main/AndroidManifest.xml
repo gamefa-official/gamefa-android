@@ -49,6 +49,9 @@
         android:usesCleartextTraffic="true"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault">
+        <!-- 0.6.87: the phone's graphics chip for the strong model (run/Gemma.kt); a phone without them uses its processor -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
 
         <!-- gamefa: the update APK for Android's installer (the app downloads it itself, resuming) -->
         <provider

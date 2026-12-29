@@ -88,7 +88,10 @@ object SubShop {
 
     /** one number of a place to pay to: a card, a sheba or an account, its words as gtr writes them */
     /** [copy] false (gtr 0.82.2, PayPal's «با پشتیبانی تماس بگیرید»): words, nothing to copy */
-    class PayNumber(val label: String, val number: String, val show: String, val note: String, val copy: Boolean = true)
+    class PayNumber(val label: String, val number: String, val show: String, val note: String, val copy: Boolean = true) {
+        /** the support's Telegram (owner 2026-12-29, PayPal: "no copy button there, only a button that opens the support's Telegram"); null = a number. A TV has no Telegram: the id to read */
+        val opens: String? get() = number.takeIf { it matches TELEGRAM }
+    }
 
     /**
      * a place to pay to: the owner's own title, the bank and the owner, its numbers, the bank's logo (a data: picture). 0.6.78 (owner
@@ -168,8 +171,18 @@ object SubShop {
         else "${fa((until - now + 1800) / 3600)} ساعت آزمایش رایگان دارید ✓ زمانش از اولین ورود شما بعد از نصب حساب می‌شود، چه بازی کنید چه نکنید. برای بعد از آن، همین‌جا اشتراک بخرید."
     }
 
+    private val TELEGRAM = Regex("https://t\\.me/\\w{4,40}")
+
     /** gamefa's Telegram for questions about the subscription (the owner writes it in the panel); null: none */
-    fun telegram(j: JSONObject): String? = j.optJSONObject("support")?.optString("url")?.takeIf { Regex("https://t\\.me/\\w{4,40}").matches(it) }
+    fun telegram(j: JSONObject): String? = j.optJSONObject("support")?.optString("url")?.takeIf { it matches TELEGRAM }
+
+    private fun open(act: Activity, url: String) {
+        try {
+            act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(act, "برنامه‌ای برای باز کردن تلگرام پیدا نشد: \u2066${url.removePrefix("https://")}\u2069", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
 
     fun forget() {
         state = null
@@ -454,13 +467,7 @@ object SubShop {
                 }
             } else col.addView(k.muted(note.ifEmpty { "در حال گرفتن…" }))
             j?.let { telegram(it) }?.let { url ->
-                col.addView(outline("پشتیبانی تلگرامی (فقط اشتراک)") {
-                    try {
-                        act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    } catch (e: Exception) {
-                        android.widget.Toast.makeText(act, "برنامه‌ای برای باز کردن تلگرام پیدا نشد: \u2066${url.removePrefix("https://")}\u2069", android.widget.Toast.LENGTH_LONG).show()
-                    }
-                }, wide(10))
+                col.addView(outline("پشتیبانی تلگرامی (فقط اشتراک)") { open(act, url) }, wide(10))
             }
             col.addView(outline("تازه کردن") { load(act) }.apply { alpha = if (busy) 0.5f else 1f }, wide(10))
         }
@@ -553,13 +560,16 @@ object SubShop {
             said += k.text(c.who, k.base, k.text, k.bold).apply { gravity = Gravity.CENTER }
             // 0.6.46 (owner 2026-12-23: "an icon before the card's, the sheba's and the account's number, not the copy button; and
             // write: to copy, press the icon")
-            if (c.numbers.any { it.copy }) said += k.muted(if (c.way.isEmpty()) "برای کپی، روی آیکن کنار شماره بزنید." else "برای کپی، روی آیکن کنار آیدی بزنید.", small = true).apply { gravity = Gravity.CENTER }
+            // (owner 2026-12-29: not over PayPal's: "contact the support" and the id, nothing more)
+            if (c.way.isEmpty() && c.numbers.any { it.copy && it.opens == null }) said += k.muted("برای کپی، روی آیکن کنار شماره بزنید.", small = true).apply { gravity = Gravity.CENTER }
             for (n in c.numbers) {
-                said += k.muted(n.label).apply {
+                said += k.muted(if (n.opens == null) n.label else n.label.removeSuffix("؛ آیدی")).apply {
                     gravity = Gravity.CENTER
                     layoutParams = wide(10)
                 }
-                if (!n.copy) said += k.text(n.show, k.base + 3f, k.text, k.bold).apply { gravity = Gravity.CENTER; layoutParams = wide(4) }
+                val tg = n.opens
+                if (tg != null && !app.vitranslator.phone.BuildConfig.TV_APP) said += k.button("باز کردن تلگرام پشتیبانی", primary = true, icon = app.vitranslator.phone.R.drawable.ic_message) { open(act, tg) }.apply { layoutParams = wide(6) }
+                else if (!n.copy || tg != null) said += k.text(n.show, k.base + 3f, k.text, k.bold).apply { gravity = Gravity.CENTER; layoutParams = wide(4) }
                 else said += LinearLayout(act).apply {
                     val row = this
                     orientation = LinearLayout.HORIZONTAL

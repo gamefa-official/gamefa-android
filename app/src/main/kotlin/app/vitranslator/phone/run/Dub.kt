@@ -48,6 +48,7 @@ class Dub(private val ctx: Context) {
     /** the lines queued lately, so that a line read again is said once (F243); the game's texts on their own */
     private val saidLines = SaidOnce()
     private val saidTexts = SaidOnce(DubMore.AGAIN_TEXTS, texts = true)
+    private val whoSaid = WhoSaid()
     /** what the voice now playing is (DubMore) */
     private var curKind = DubMore.STORY
     @Volatile
@@ -288,7 +289,8 @@ class Dub(private val ctx: Context) {
             val now = System.currentTimeMillis()
             val at = if (l.timeMs > 0) l.timeMs else now
             lag = now - at
-            val k0 = key(l.original, game)
+            val en = whoSaid.named(game, l.original, at)
+            val k0 = key(en, game)
             // the game shows a line for seconds and it is read again, sometimes a letter different: once
             // (F243: nor when some of its words, or its name, were read late)
             if (saidLines.again(l.original, l.translated, now)) continue
@@ -296,7 +298,7 @@ class Dub(private val ctx: Context) {
             val k = k0
             tried++
             storyFirst()
-            add(Pending(k, at, l.original, l.translated, game))
+            add(Pending(k, at, en, l.translated, game))
         }
     }
 

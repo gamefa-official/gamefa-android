@@ -385,6 +385,10 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
                 override fun onHideCustomView() {
                     endVideo()
                 }
+
+                // F300: the profile's picture, a comment's: the phone's own chooser
+                override fun onShowFileChooser(view: WebView, back: android.webkit.ValueCallback<Array<android.net.Uri>>, params: FileChooserParams): Boolean =
+                    SiteFile.ask(act, back, params)
             }
         }
         val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {

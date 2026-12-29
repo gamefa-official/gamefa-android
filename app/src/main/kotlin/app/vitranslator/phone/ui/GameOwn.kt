@@ -26,7 +26,7 @@ internal object GameOwn {
     fun voice(game: String): String =
         if (game == "other") "ندارد؛ فقط زیرنویس نشان داده می‌شود."
         else if (nameless(game)) "یک صدای ثابت برای همه؛ زیرنویس این بازی نام گوینده ندارد."
-        else "هر شخصیت با صدای خودش، وقتی نام گوینده کنار زیرنویس باشد؛ بدون نام، با یک صدای ثابت."
+        else "هر شخصیت با صدای خودش، وقتی نام گوینده کنار زیرنویس باشد؛ بدون نام، اگر از متن بازی معلوم باشد با صدای خودش، وگرنه با یک صدای ثابت."
 
     /** what has to be on in the game itself */
     fun setup(game: String): String = when (game) {

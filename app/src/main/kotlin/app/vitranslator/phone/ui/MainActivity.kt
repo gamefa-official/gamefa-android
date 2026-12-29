@@ -727,6 +727,10 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
             Attach.picked(this, resultCode, data)
             return
         }
+        if (requestCode == SiteFile.ASK) {
+            SiteFile.picked(resultCode, data)
+            return
+        }
         if (requestCode == SubShop.ASK) {
             SubShop.picked(this, resultCode, data)
             return

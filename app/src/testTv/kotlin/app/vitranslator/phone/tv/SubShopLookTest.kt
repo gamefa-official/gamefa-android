@@ -50,4 +50,25 @@ class SubShopLookTest {
         }
         state.set(SubShop, null)
     }
+
+    /** PayPal (owner 2026-12-29): nothing to copy; a TV has no Telegram, so its id is written there to read */
+    @Test
+    fun payPalIsTheSupportsId() {
+        val a = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val k = Kit(a, true)
+        val state = SubShop::class.java.getDeclaredField("state").apply { isAccessible = true }
+        val place = JSONObject("""{"title":"PayPal","who":"PayPal (فقط اشتراک یک‌ساله) ۵ دلار","plan":"m12","way":"paypal","amount":"۵ دلار","numbers":[{"kind":"paypal","label":"با پشتیبانی تلگرام تماس بگیرید؛ آیدی","number":"https://t.me/gamefa_test","show":"t.me/gamefa_test","copy":true,"note":"۵ دلار برای اشتراک یک‌ساله."}]}""")
+        state.set(SubShop, JSONObject().put("ok", true).put("required", true).put("until", 0).put("plans", JSONArray("""[{"id":"m12","name":"۱۲ ماهه","days":365,"price":850000}]""")).put("cards", JSONArray()).put("pay", JSONObject().put("how", "واریز").put("ask", "").put("ways", JSONArray()).put("places", JSONArray().put(place))))
+        val v = SubShop.view(a, k)
+        v.measure(View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        v.layout(0, 0, 720, v.measuredHeight)
+        val b = Bitmap.createBitmap(720, v.height, Bitmap.Config.ARGB_8888)
+        Canvas(b).apply { drawColor(k.bg); v.draw(this) }
+        File("build/tv-screens").mkdirs()
+        File("build/tv-screens/shop-paypal.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        state.set(SubShop, null)
+        val said = all(v).filterIsInstance<android.widget.TextView>().map { it.text.toString() }
+        assertTrue("$said", "با پشتیبانی تلگرام تماس بگیرید" in said && "t.me/gamefa_test" in said)
+        assertTrue(all(v).none { it.contentDescription?.startsWith("کپی") == true })
+    }
 }

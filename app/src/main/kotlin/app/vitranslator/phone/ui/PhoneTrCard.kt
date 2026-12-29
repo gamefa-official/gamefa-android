@@ -212,7 +212,7 @@ internal class PhoneTrCard(private val h: Host) {
                 val strong = PhoneTr.strongReady(act)
                 // (the strong one is loaded first: some seconds, once)
                 if (strong) Gemma.warm(act)
-                val end = System.currentTimeMillis() + 40_000
+                val end = System.currentTimeMillis() + 90_000
                 while (strong && !Gemma.loaded && Gemma.loading && System.currentTimeMillis() < end) Thread.sleep(200)
                 val t0 = System.currentTimeMillis()
                 PhoneTr.forget()
@@ -221,8 +221,8 @@ internal class PhoneTrCard(private val h: Host) {
                 h.ui {
                     b.isEnabled = true
                     out.text = if (fa == null) "ترجمه نشد؛ دوباره بزنید. اگر باز نشد، از «پشتیبانی» به ما بگویید." else
-                        "$fa\n(${if (PhoneTr.lastStrong) "مدل قوی" else "مدل سبک"}، ${k.fa((ms / 1000).toInt())}٫${k.fa((ms % 1000 / 100).toInt())} ثانیه)" +
-                            (if (strong && !PhoneTr.lastStrong && !Gemma.loaded) "\nمدل قوی الان باز نشد (حافظهٔ آزاد گوشی کم است)؛ تا باز شدنش مدل سبک ترجمه می‌کند." else "")
+                        "$fa\n(${if (!PhoneTr.lastStrong) "مدل سبک" else if (Gemma.gpu) "مدل قوی، با پردازندهٔ گرافیکی" else "مدل قوی"}، ${k.fa((ms / 1000).toInt())}٫${k.fa((ms % 1000 / 100).toInt())} ثانیه)" +
+                            (if (strong && !PhoneTr.lastStrong && !Gemma.loaded) (if (Gemma.loading) "\nمدل قوی هنوز در حال باز شدن است (بار اول بیشتر طول می‌کشد)؛ کمی بعد دوباره بزنید." else "\nمدل قوی الان باز نشد (حافظهٔ آزاد گوشی کم است)؛ تا باز شدنش مدل سبک ترجمه می‌کند.") else "")
                 }
             }.start()
         }

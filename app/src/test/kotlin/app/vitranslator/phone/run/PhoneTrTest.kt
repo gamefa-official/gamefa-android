@@ -152,6 +152,34 @@ class PhoneTrTest {
         assertNotNull(Gemma.cannot(true, 7400, true))
     }
 
+    /** 0.6.87 (owner 2026-12-29: "a phone that can should not be held back"): the graphics chip, and back by itself */
+    @Test
+    fun `the strong model on the graphics chip or the processor`() {
+        assertTrue(Gemma.way(0, 0, 0) && Gemma.way(0, 0, 2000) && Gemma.way(1, 700, 300))
+        assertFalse(Gemma.way(Gemma.OFF, 0, 0) || Gemma.way(0, 2500, 0) || Gemma.way(0, 2500, 1500))
+        assertTrue(Gemma.way(0, 1200, 1500))
+        // (a crash in native code: never again in this version; closed by the player or an update: nothing; unknown: the second time)
+        assertEquals(Gemma.OFF, Gemma.strikes(0, 5, false))
+        assertEquals(Gemma.OFF, Gemma.strikes(0, 6, true))
+        assertEquals(0, Gemma.strikes(0, 10, true))
+        assertEquals(0, Gemma.strikes(0, 3, false))
+        assertEquals(1, Gemma.strikes(0, 0, true))
+        assertEquals(Gemma.OFF, Gemma.strikes(1, 3, true))
+        // (it hung while loading and the player closed the app; closed after a few seconds it is nobody's fault)
+        assertEquals(Gemma.OFF, Gemma.strikes(0, 10, true, 300_000))
+        assertEquals(0, Gemma.strikes(0, 10, true, 20_000))
+        assertEquals(0, Gemma.strikes(0, 10, false, 3_000_000))
+        assertTrue(Gemma.sane("این چیه؟") && Gemma.sane("این چیست؟\n"))
+        assertFalse(Gemma.sane("") || Gemma.sane("ااااااااا") || Gemma.sane("What is این چیه") || Gemma.sane("این چیه ".repeat(9)))
+    }
+
+    /** both are asked for in the manifest, as Google's guide says; without them the chip is not found on Android 12 and later */
+    @Test
+    fun `the manifest names the graphics chip's libraries`() {
+        val m = java.io.File("src/main/AndroidManifest.xml").readText()
+        for (l in listOf("libOpenCL.so", "libvndksupport.so")) assertTrue(Regex("uses-native-library android:name=\"$l\" android:required=\"false\"").containsMatchIn(m))
+    }
+
     @Test
     fun `the player is told that gamefa's own is better`() {
         assertTrue("پایین‌تر" in PhoneTrCard.QUALITY && "هوش مصنوعی" in PhoneTrCard.QUALITY)
@@ -161,6 +189,6 @@ class PhoneTrTest {
     @Test
     fun `what the strong model writes is kept with it and gone with it`() {
         val g = java.io.File("src/main/kotlin/app/vitranslator/phone/run/Gemma.kt").readText()
-        assertTrue("cacheDir = cache.path" in g && "File(dir(ctx), \"cache\")" in g && "ctx.cacheDir" !in g && "dir(app).deleteRecursively()" in g)
+        assertTrue("cacheDir = cache.path" in g && "File(dir(ctx), if (chip) \"cache-gpu\" else \"cache\")" in g && "ctx.cacheDir" !in g && "dir(app).deleteRecursively()" in g)
     }
 }
