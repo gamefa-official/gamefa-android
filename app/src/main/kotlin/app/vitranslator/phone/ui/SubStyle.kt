@@ -22,6 +22,8 @@ object SubStyle {
     // owner 2026-11-22: well-known Iranian fonts, B Yekan first (the default); IRANSans when its files come
     val FONTS = listOf(
         Triple("byekan", "بی یکان", "BYekan.ttf"), Triple("bnazanin", "بی نازنین", "BNazanin.ttf"), Triple("noto", "نوتو", "NotoSansArabic.ttf"),
+        // 2027-01-01: two thicker ones, as games write (in the app already, for the TV)
+        Triple("lalezar", "لاله‌زار (مثل تیتر بازی)", "Lalezar-Regular.ttf"), Triple("changa", "چانگا", "Changa.ttf"),
     )
     val COLORS = listOf(Triple("white", "سفید", Color.WHITE), Triple("cream", "کرم", 0xFFFFF3C4.toInt()), Triple("yellow", "زرد", 0xFFFFD25A.toInt()), Triple("blue", "آبی", 0xFF8FD3FF.toInt()))
     // 0.4.49 (owner 2026-11-22: "each character's name in its own colour, as in the game: Jason yellow, Brian pink,

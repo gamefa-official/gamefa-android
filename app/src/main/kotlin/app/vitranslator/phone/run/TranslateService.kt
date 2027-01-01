@@ -49,7 +49,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * says so, with Stop.
  */
 class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
-    enum class Source { PS5, XBOX, CARD }
+    enum class Source { PS5, XBOX, CARD, PHONE }
 
     private val main = Handler(Looper.getMainLooper())
     private var dub: Dub? = null
@@ -112,6 +112,10 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
     private var card: app.vitranslator.phone.card.CardStream? = null
     private var cardAudio: app.vitranslator.phone.card.CardAudio? = null
     private var source: Source? = null
+    /** 0.6.91: this phone's own screen, and the subtitle over it */
+    private var screen: ScreenSource? = null
+    private var float: FloatSub? = null
+    private var screenAsk: Pair<Int, Intent>? = null
     /** the Remote Play stream's options (the core's Streaming settings), read as translating starts */
     @Volatile
     private var streamOptions = app.vitranslator.phone.read.StreamOptions()
@@ -143,7 +147,18 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
             }
         }
         val s = Source.valueOf(intent?.getStringExtra(EXTRA_SOURCE) ?: Source.PS5.name)
-        foreground(false, camera = s == Source.CARD)
+        if (s == Source.PHONE) {
+            @Suppress("DEPRECATION")
+            val data = intent?.getParcelableExtra<Intent>(EXTRA_DATA)
+            // (Android's yes is for one time only: started again by the system, there is none)
+            if (data == null) {
+                foreground(false, camera = false)
+                if (source == null) stopSelf()
+                return START_NOT_STICKY
+            }
+            screenAsk = Pair(intent.getIntExtra(EXTRA_CODE, 0), data)
+        }
+        foreground(s == Source.PHONE, camera = s == Source.CARD)
         if (source == null) begin(s)
         return START_NOT_STICKY
     }
@@ -240,6 +255,7 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
                 when (s) {
                     Source.PS5 -> startPs()
                     Source.CARD -> startCard(prefs)
+                    Source.PHONE -> startScreen()
                     // (Microsoft's web player gives the frames itself, XboxActivity; else the app's own stream)
                     Source.XBOX -> if (prefs.xboxWebPlayer) Live.set(Live.State.READING, null) else startXbox(prefs)
                 }
@@ -263,6 +279,34 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         st.start(res, reconnect.options(streamOptions))
         // (a stream that failed at once has already been handled: it may be gone)
         if (stream === st) App.streamStats = st.stats
+    }
+
+    /** 0.6.91: this phone's own screen (Android's yes came with the start) */
+    private fun startScreen() {
+        val reader = App.reader ?: return
+        val ask = screenAsk ?: return
+        screenAsk = null
+        val f = FloatSub(this).also { it.start() }
+        float = f
+        val s = ScreenSource(this, reader, f) {
+            main.post {
+                if (source != Source.PHONE) return@post
+                Live.set(Live.State.ENDED, SCREEN_ENDED)
+                stopSelf()
+            }
+        }
+        screen = s
+        val ok = try {
+            s.start(ask.first, ask.second)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "screen", e)
+            false
+        }
+        if (ok) Live.set(Live.State.READING, null)
+        else {
+            Live.set(Live.State.FAILED, SCREEN_REFUSED)
+            stopSelf()
+        }
     }
 
     private fun startCard(prefs: Prefs) {
@@ -578,6 +622,11 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
         main.removeCallbacks(reconnectXbox)
         reconnect.reset()
         stopProjection()
+        screenLog = screen?.state ?: screenLog
+        screen?.stop()
+        screen = null
+        float?.stop()
+        float = null
         stream?.stop()
         stream = null
         stopWatchingHome()
@@ -648,6 +697,18 @@ class TranslateService : Service(), PsStream.Listener, XboxStream.Listener {
 
         fun start(c: Context, source: Source) {
             c.startForegroundService(Intent(c, TranslateService::class.java).putExtra(EXTRA_SOURCE, source.name))
+        }
+
+        /** 0.6.91: how the phone's own screen was read, for the support report */
+        @Volatile
+        private var screenLog = "-"
+        val screenState: String get() = instance?.screen?.state ?: screenLog
+        const val SCREEN_ENDED = "screen capture ended"
+        const val SCREEN_REFUSED = "screen capture refused"
+
+        /** The phone's own screen: [data] is what Android's question gave back. */
+        fun startPhone(c: Context, code: Int, data: Intent) {
+            c.startForegroundService(Intent(c, TranslateService::class.java).putExtra(EXTRA_SOURCE, Source.PHONE.name).putExtra(EXTRA_CODE, code).putExtra(EXTRA_DATA, data))
         }
 
         fun project(c: Context, code: Int, data: Intent, rect: Rect) {

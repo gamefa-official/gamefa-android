@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import app.vitranslator.phone.Prefs
 import app.vitranslator.phone.R
+import app.vitranslator.phone.ps.Consoles
 import app.vitranslator.phone.ps.Ps5
 import app.vitranslator.phone.ps.Psn
 import app.vitranslator.phone.ps.chiaki.Chiaki
@@ -71,18 +72,22 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
     }
 
     /** PS5 or PS4: each with its own link; the search starts again for the one chosen */
-    private fun kind(four: Boolean) {
+    private fun kind(four: Boolean) = changed { Ps5.choose(h.act, four) }
+
+    /** another console than before: nothing of the one before stays on the screen */
+    private fun changed(what: () -> Unit) {
         // (a stream that drops connects again to the console kept: not another one under it)
         if (app.vitranslator.phone.run.Live.state in listOf(app.vitranslator.phone.run.Live.State.STARTING, app.vitranslator.phone.run.Live.State.CONNECTING, app.vitranslator.phone.run.Live.State.READING)) {
             android.widget.Toast.makeText(h.act, "اول ترجمه را متوقف کنید، بعد کنسول را عوض کنید.", android.widget.Toast.LENGTH_LONG).show()
             return redraw()
         }
-        Ps5.choose(h.act, four)
+        what()
         stop()
         searched = false
         searching = false
         hosts = emptyList()
         editingAddress = false
+        editingAccount = false
         linking = false
         regist?.let { r -> h.io { r.dispose() } }
         regist = null
@@ -103,6 +108,7 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         into.addView(step(1, "حساب PSN", accountOk && !editingAccount, true, signInStep(accountOk)))
         into.addView(step(2, "پیدا کردن PS5", addressOk && !editingAddress, accountOk && !editingAccount, findStep(addressOk)))
         into.addView(step(3, "کد PS5 (Pair Device)", false, addressOk && accountOk && !editingAddress && !editingAccount, pinStep()))
+        others(into, false)
     }
 
     // ---- the frame of a step: its number (or ✓), its title, then what it asks
@@ -443,6 +449,36 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
         }
     }
 
+    // ---- the others (2027-01-01)
+
+    /** the consoles and accounts linked before; [linked]: one is in use, another can be added */
+    private fun others(into: LinearLayout, linked: Boolean) {
+        val kept = Consoles.list(h.act)
+        if (kept.isEmpty() && !linked) return
+        val card = k.card(14, k.text("کنسول یا حساب دیگر", k.base + 0.5f, k.text, k.bold))
+        card.tag = KINDS // (each has its own word: PS5 or PS4)
+        kept.forEachIndexed { i, c ->
+            card.addView(k.row(
+                k.grow(k.column(
+                    k.text(c.name, k.base, k.text, k.bold),
+                    k.muted(listOf(if (c.four) "PS4" else "PS5", c.account.ifEmpty { c.host }).filter { it.isNotEmpty() }.joinToString(" · "), small = true).apply {
+                        textDirection = View.TEXT_DIRECTION_LTR
+                        textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                    },
+                )),
+                k.button("استفاده") { changed { Consoles.use(h.act, i) } },
+                k.link("حذف") { k.ask("«${c.name}» از این فهرست پاک شود؟ برای استفادهٔ دوباره باید از نو Pair کنید.", "حذف") { Consoles.drop(h.act, i); redraw() } },
+                gap = 10,
+            ).apply { layoutParams = lp(10) })
+        }
+        if (linked) {
+            card.addView(k.muted("برای یک PS5 یا PS4 دیگر، یا یک حساب دیگر روی همین کنسول. اتصال فعلی پاک نمی‌شود و هر وقت بخواهید با یک لمس برمی‌گردد.", small = true).apply { setPadding(0, k.dp(8), 0, 0) })
+            card.addView(k.button("اضافه کردن کنسول یا حساب") { changed { Consoles.another(h.act) } }.apply { layoutParams = lp(10) })
+        }
+        card.layoutParams = lp(12)
+        into.addView(card)
+    }
+
     // ---- linked
 
     private fun linked(into: LinearLayout, c: app.vitranslator.phone.ps.PsConsole) {
@@ -478,10 +514,12 @@ class Ps5Link(private val h: Host, private val redraw: () -> Unit) {
             into.addView(k.field(T("Stream quality"), k.select(listOf("720" to "720p", "1080" to "1080p (فقط PS4 Pro)"), Ps5.resolution(h.act, 720).toString()) {
                 h.act.getSharedPreferences("ps5", Activity.MODE_PRIVATE).edit().putInt("resolution_ps4", it.toInt()).apply()
             }, "PS4 معمولی و Slim فقط 720p می‌فرستند. 1080p برای PS4 Pro است و نوشته‌های ریز را بهتر می‌خواند."))
+            others(into, true)
             return
         }
         into.addView(k.field(T("Stream quality"), k.select(listOf("1080" to "1080p", "720" to "720p"), if (h.cfg.num("ps5_resolution").toInt() == 720) "720" else "1080") { h.cfg.put("ps5_resolution", it.toInt()) },
             T("1080p reads small text best; 720p for a slower home network.")))
+        others(into, true)
     }
 
     private fun stop() {

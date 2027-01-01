@@ -21,6 +21,8 @@
     <!-- the capture card's sound (a USB sound device, which Android reads as a microphone), played on the phone -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- 0.6.91: the Persian subtitle over a game on this phone itself; asked only when «این گوشی» is chosen -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- updates from the app's releases: Android's installer asks to confirm each one -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 

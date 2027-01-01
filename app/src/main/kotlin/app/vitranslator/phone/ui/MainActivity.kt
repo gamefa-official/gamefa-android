@@ -731,6 +731,10 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
             SiteFile.picked(resultCode, data)
             return
         }
+        if (requestCode == PhoneScreen.ASK) {
+            PhoneScreen.picked(this, resultCode, data)
+            return
+        }
         if (requestCode == SubShop.ASK) {
             SubShop.picked(this, resultCode, data)
             return

@@ -43,7 +43,9 @@ class SourcePanel(h: Host) : Panel(h) {
             addView(consoleTile("xbox", R.drawable.ic_source, "Xbox", prefs.console == "xbox"), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = k.dp(10) })
             addView(consoleTile("card", R.drawable.ic_camera, T("Capture card"), prefs.console == "card"), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = k.dp(10) })
         })
+        if (PhoneScreen.offered(h.act)) add(PhoneScreen.tile(h, prefs.console == "phone") { refresh() }.apply { layoutParams = lp(10) })
         val about = when (prefs.console) {
+            "phone" -> PhoneScreen.ABOUT
             "ps5" -> app.vitranslator.phone.ps.Ps5.say(T("PS Remote Play: the phone streams the PS5's picture to read it (no sound). Works with the phone's screen off."))
             "xbox" -> if (prefs.xboxWebPlayer) T("Microsoft's Remote Play player, in the app. Keep the phone's screen on while playing.") else T("Xbox Remote Play: the phone streams the Xbox's picture to read it (no sound). Works with the phone's screen off.")
             "card" -> T("Any console: its HDMI goes into a USB capture card plugged into the phone. Works with the phone's screen off.")
@@ -53,6 +55,11 @@ class SourcePanel(h: Host) : Panel(h) {
         if (prefs.console == "ps5") ps5Setup()
         if (prefs.console == "xbox") xboxSetup()
         if (prefs.console == "card") cardSetup() else stopWatchingCard()
+        if (prefs.console == "phone") PhoneScreen.setup(h, { add(it) }) { refresh() }
+        if (prefs.console == "ps5" || prefs.console == "xbox") {
+            if (GamefaDns.shown(h.act)) fold("dns", R.drawable.ic_globe, "DNS گیمفا") { GamefaDns.build(h, prefs.console)?.let { add(it) } }
+            GamefaDns.fresh(h) { refresh() }
+        }
         fold("timing", R.drawable.ic_refresh, T("Timing")) { timing() }
         if (prefs.console == "ps5" || (prefs.console == "xbox" && !prefs.xboxWebPlayer)) fold("streaming", R.drawable.ic_source, T("Streaming")) { streaming(prefs) }
     }

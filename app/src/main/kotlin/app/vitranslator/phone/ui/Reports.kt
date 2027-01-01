@@ -235,6 +235,7 @@ object Reports {
             s.append("Phone key: ").append(app.vitranslator.phone.run.DevKey.problem.ifEmpty { "ok/none" }).append('\n')
             // 0.6.26 (owner 2026-12-19: a Samsung A70's offline pack): the registration and every whole-pack try in detail
             s.append("Subscription: ").append(app.vitranslator.phone.run.Sub.line(ctx)).append('\n')
+            s.append("DNS: ").append(GamefaDns.line()).append('\n')
             s.append("Server: ").append(app.vitranslator.phone.Gtr.choice).append(" now=").append(app.vitranslator.phone.Gtr.url).append(" ms=").append(app.vitranslator.phone.Gtr.ms.toString()).append('\n')
             s.append("Phone key detail: ").append(app.vitranslator.phone.run.DevKey.detail.ifEmpty { "-" }).append('\n')
             app.vitranslator.phone.run.Offline.let { o ->
@@ -242,6 +243,7 @@ object Reports {
                     .append(if (o.lowRoom) ", low room" else "").append(o.fullLog.ifEmpty { ctx.getSharedPreferences("gamefa", 0).getString("full_log", "").orEmpty().ifEmpty { " | not tried yet" } }).append('\n')
             }
             s.append("Console: ").append(app.vitranslator.phone.Prefs(ctx).console).append(if (app.vitranslator.phone.Prefs(ctx).xboxWebPlayer) " (xbox web)" else " (xbox own)").append('\n')
+            s.append("Phone screen: ").append(app.vitranslator.phone.run.TranslateService.screenState).append(", over other apps ").append(if (app.vitranslator.phone.run.ScreenSource.canFloat(ctx)) "allowed" else "NOT allowed").append(", place ").append(app.vitranslator.phone.run.FloatSub.get(ctx)).append('\n')
             // 0.6.52 (#1545): how far the Microsoft sign-in came
             s.append("Xbox sign-in: ").append(if (app.vitranslator.phone.xbox.XboxAuth.signedIn(ctx)) "yes" else "no").append(", ").append(app.vitranslator.phone.xbox.XboxAuth.log.ifEmpty { "not tried since the start" }).append('\n')
             s.append("Beta updates: ").append(About.betaLine(ctx)).append('\n')

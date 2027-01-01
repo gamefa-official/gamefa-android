@@ -49,6 +49,8 @@ pub fn perf_status() -> serde_json::Value {
     serde_json::json!({
         "minutes": (now - p.started).as_secs() / 60,
         "read": stat(PerfKind::Read), "translate": stat(PerfKind::Translate), "ready": stat(PerfKind::Ready),
+        // (a Hisense TV that shows the game from this phone, tv_video.rs)
+        "tv_picture": crate::tv_video::shared().told(),
         "first_sight": crate::translate::FIRST_SIGHT.load(std::sync::atomic::Ordering::Relaxed),
     })
 }

@@ -11,6 +11,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const READY_FOR: Duration = Duration::from_secs(2);
 /// A voice nobody fetched within this long is not said on the TV any more (its line is over).
 const FRESH: Duration = Duration::from_millis(1500);
+/// After the last line the phone wanted to say on a TV, its page keeps its speakers open this long.
+const WANTED_FOR: Duration = Duration::from_secs(3600);
 /// How long the TV's question waits for a voice.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(4);
 
@@ -20,6 +22,8 @@ pub const KEEP_AHEAD: usize = 16;
 #[derive(Default)]
 pub struct TvVoice {
     asked: Mutex<Option<Instant>>,
+    /// when this phone last wanted a TV to speak
+    wanted: Mutex<Option<Instant>>,
     now: Mutex<Option<Said>>,
     ahead: Mutex<Ahead>,
 }
@@ -62,6 +66,18 @@ impl TvVoice {
     /// A TV asks (again and again while its question waits).
     pub fn ask(&self) {
         *self.asked.lock().unwrap() = Some(Instant::now());
+    }
+
+    /// This phone has a voice for a TV's speakers (its player chose them): is there a TV for it?
+    pub fn want(&self) -> bool {
+        *self.wanted.lock().unwrap() = Some(Instant::now());
+        self.ready()
+    }
+
+    /// Does the phone's player want the dub from the TV? For a TV whose page speaks (`voice` in tv.json, web/tv-voice.js): it
+    /// opens its speakers only then.
+    pub fn wanted(&self) -> bool {
+        self.wanted.lock().unwrap().is_some_and(|t| t.elapsed() < WANTED_FOR)
     }
 
     /// Is a connected TV waiting for voices now?

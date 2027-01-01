@@ -238,6 +238,8 @@ class PlayPanel(h: Host) : Panel(h) {
     private val games = k.column()
     /** 0.6.59: the chosen game's own menu, under the start button: GTA VI's switches only with GTA VI (GameOwn) */
     private val own = k.column()
+    /** F310: the player's own copy reads somewhere else than where this game writes its subtitles */
+    private val place = k.column()
     private var drawOwn: () -> Unit = {}
     private val glance = k.column()
     private val log = k.column()
@@ -257,6 +259,7 @@ class PlayPanel(h: Host) : Panel(h) {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) }
         }
         add(k.card(14, games, start, startNote, fixBtn))
+        add(place)
         // 0.6.71 (F254): «کجا بودم؟», «گیر کردم» and the words
         if (!Remote.TV) add(GameHelp.buttons(h).apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(12) } })
         add(own)
@@ -314,8 +317,12 @@ class PlayPanel(h: Host) : Panel(h) {
             if (!dubOn(h.act)) return
             // 0.6.51 (owner 2026-12-23): the voice from the TV's own speakers, off until chosen
             val tvCard = k.card(12)
-            tvCard.addView(k.switch("دوبله از بلندگوی تلویزیون", app.vitranslator.phone.run.Dub.tvOut(h.act)) { app.vitranslator.phone.run.Dub.setTvOut(h.act, it) })
-            tvCard.addView(k.muted("فقط برای تلویزیون و تی‌وی‌باکس اندرویدی: برنامهٔ Gamefa TV نسخهٔ 1.0.17 یا بالاتر روی تلویزیون وصل باشد. خاموش: صدا از گوشی. اگر تلویزیون جواب ندهد، صدا خودش از گوشی می‌آید.", small = true))
+            tvCard.addView(k.switch("دوبله از بلندگوی تلویزیون", app.vitranslator.phone.run.Dub.tvOut(h.act)) { app.vitranslator.phone.run.Dub.setTvOut(h.act, it); drawMore() })
+            tvCard.addView(k.muted("برنامهٔ گیمفا روی تلویزیون (اندرویدی، سامسونگ یا ال‌جی) وصل باشد. جملهٔ اول شاید از گوشی بیاید. خاموش: صدا از گوشی. اگر تلویزیون جواب ندهد یا نتواند صدا را پخش کند، صدا خودش از گوشی می‌آید.", small = true))
+            if (app.vitranslator.phone.run.Dub.tvOut(h.act)) {
+                tvCard.addView(k.switch("فقط از تلویزیون", app.vitranslator.phone.run.Dub.tvOnly(h.act)) { app.vitranslator.phone.run.Dub.setTvOnly(h.act, it) })
+                tvCard.addView(k.muted("اگر تلویزیون یک لحظه جواب ندهد، گوشی چیزی نمی‌گوید و آن جمله فقط زیرنویس می‌آید. اگر تلویزیون بیشتر از یک دقیقه و نیم جواب ندهد، صدا باز از گوشی می‌آید.", small = true))
+            }
             dubMore.addView(tvCard.apply { layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(8) } })
             val paceCard = k.card(12)
             paceCard.addView(k.text("سرعت صدای دوبله", k.base, k.text, k.bold))
@@ -587,6 +594,13 @@ class PlayPanel(h: Host) : Panel(h) {
         val now = GamePick.now(cfg)
         app.vitranslator.phone.run.Offline.useGame(h.act, now)
         drawOwn()
+        OwnPlace.told(h).let { t ->
+            if (place.tag != t) {
+                place.tag = t
+                place.removeAllViews()
+                OwnPlace.note(h) { h.rerender() }?.let { place.addView(it) }
+            }
+        }
         // (refresh() comes with every change of state: the same choice is not built again under the player's finger)
         val wrong = app.vitranslator.phone.run.WrongGame.shown(now)?.takeIf { w -> list.any { it.first == w.game } }
         if (games.tag == Triple(now, list, wrong)) return
@@ -651,8 +665,10 @@ class PlayPanel(h: Host) : Panel(h) {
             // 0.6.5: the dub is on but the game's lines have no speakers' names
             Live.state == Live.State.READING && app.vitranslator.phone.run.Dub.on && app.vitranslator.phone.run.Dub.noNames ->
                 "وصل است ✓ ولی دوبله صدا ندارد، چون زیرنویس بازی نام گوینده ندارد. در بازی: Settings › Subtitles › «Speaker Names» را روشن کنید."
+            Live.state == Live.State.READING && console == "phone" -> "گیمفا صفحهٔ گوشی را می‌خواند ✓ حالا بازی را باز کنید و گوشی را افقی بگیرید."
             Live.state == Live.State.READING && console == "xbox" -> "وصل است ✓ " + (if (phoneOnly(h.act) || GameOwn.nameless(GamePick.now(cfg))) "زیرنویس بازی" else "زیرنویس و Speaker Names بازی") + " را روشن کنید و وارد یک گفتگو در بازی شوید. صفحهٔ گوشی روشن بماند."
             Live.state == Live.State.READING -> Ps5.say("وصل است ✓ زیرنویس بازی را روشن کنید و وارد یک گفتگو در بازی شوید. (اگر دستهٔ PS5 قطع شد، یعنی برنامه با حساب بازی‌تان وصل شده: راهنما › «حساب PSN دوم»)")
+            console == "phone" -> "بعد از «شروع ترجمه» به بازی بروید؛ زیرنویس فارسی روی خود بازی می‌آید."
             console == "xbox" -> T("Xbox: Microsoft's Remote Play player opens; keep the phone's screen on while playing.")
             console == "ps5" -> Ps5.say(T("Keep VI Translator open while playing (with a PS5 the screen can be off)."))
             else -> T("Choose your console in Source first.")
@@ -809,6 +825,8 @@ class PlayPanel(h: Host) : Panel(h) {
         val source = when (console) {
             "ps5" -> if (ps != null) "${Ps5.word} · ${ps.nickname.ifEmpty { ps.host }}" else Ps5.say(T("PlayStation 5 (not linked yet)"))
             "xbox" -> "Xbox"
+            "phone" -> "این گوشی"
+            "card" -> T("Capture card")
             else -> T("Not chosen yet")
         }
         val sourceNote = when {
@@ -951,6 +969,8 @@ class PlayPanel(h: Host) : Panel(h) {
                     h.act.requestPermissions(ask.toTypedArray(), MainActivity.ASK_CAMERA)
                 }
             }
+            // 0.6.91: this phone's own screen: the two things Android asks, then the service
+            "phone" -> PhoneScreen.start(h.act, k)
             else -> h.go("source")
         }
     }
@@ -1368,6 +1388,7 @@ class PlayPanel(h: Host) : Panel(h) {
         var shownAreas: Set<String>? = null
         var hintDrawn = ""
         var hintMost = 0
+        var hintSize = 0f
         var docWords = ""
         val poll = object : Runnable {
             override fun run() {
@@ -1541,11 +1562,14 @@ class PlayPanel(h: Host) : Panel(h) {
                             }
                             val room = lower.height - k.dp(16) - foot
                             val most = minOf((root.height * 0.48f).toInt(), if (lower.height > 0) maxOf(k.dp(60), room) else Int.MAX_VALUE)
-                            if (most > 0 && (words != hintDrawn || most != hintMost)) {
+                            // (F320, support #2117: the subtitle at its largest and these still small: they grow with it)
+                            val largest = maxOf(17f, SubStyle.size(h.act) * 0.6f)
+                            if (most > 0 && (words != hintDrawn || most != hintMost || largest != hintSize)) {
                                 hintDrawn = words
                                 hintMost = most
+                                hintSize = largest
                                 val wide = (if (center.width > 0) center.width else root.width) - k.dp(40)
-                                var sp = 17f
+                                var sp = largest
                                 while (sp > 10f) {
                                     hintBox.textSize = sp
                                     hintBox.measure(

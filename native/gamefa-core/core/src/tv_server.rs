@@ -26,6 +26,8 @@ use crate::net::{Request, Slot, host_is_address, param, read_request, respond};
 const ASSETS: &[(&str, &str, &[u8])] = &[
     ("tv.html", "text/html", include_bytes!("../web/tv.html")),
     ("common.js", "text/javascript", include_bytes!("../web/common.js")),
+    // (Gamefa F323: the dub from a Samsung, LG or VIDAA TV's own speakers, said by the page)
+    ("tv-voice.js", "text/javascript", include_bytes!("../web/tv-voice.js")),
     ("fonts.css", "text/css", include_bytes!("../web/fonts.css")),
     // the TV page for old TV browsers (tools/legacy-tv-page)
     ("legacy/tv.html", "text/html", include_bytes!("../web/legacy/tv.html")),
@@ -37,6 +39,9 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("i18n.js", "text/javascript", include_bytes!("../web/i18n.js")),
     // (Gamefa 2026-12-25: an LG TV's own browser, nothing installed)
     ("lg.html", "text/html; charset=utf-8", include_bytes!("../web/lg.html")),
+    // (Gamefa 2027-01-01: a Hisense TV's own browser; the phone gives it the game's picture, tv_video.rs)
+    ("vidaa.html", "text/html; charset=utf-8", include_bytes!("../web/vidaa.html")),
+    ("door.html", "text/html; charset=utf-8", include_bytes!("../web/door.html")),
     ("i18n/ar.js", "text/javascript", include_bytes!("../web/i18n/ar.js")),
     ("i18n/bn.js", "text/javascript", include_bytes!("../web/i18n/bn.js")),
     ("i18n/cs.js", "text/javascript", include_bytes!("../web/i18n/cs.js")),
@@ -102,10 +107,10 @@ pub fn serve_bundled(s: TcpStream, path: &str) {
 /// The TV routes. `serve` answers with one of the page's files by name ("tv.html"). The stream back
 /// when the request is for something else (the caller answers it).
 pub fn route(req: &Request, s: TcpStream, cfg: &Mutex<Config>, live: &Live, serve: &dyn Fn(TcpStream, &str)) -> Option<TcpStream> {
-    let (path, query) = (req.path.as_str(), req.query.as_str());
+    let (path, query) = (page_named(req), req.query.as_str());
     match path {
         // the TV app's page: the overlays over the whole picture, for a connected TV only (its key in t=)
-        "/tv" | "/tv.json" | "/tv/forget" | "/tv/voice" | "/tv/voice/ahead" if !live.tvs.allowed(param(query, "t")) => respond(s, "403 Forbidden", "text/plain", b"not connected"),
+        "/tv" | "/tv.json" | "/tv/forget" | "/tv/voice" | "/tv/voice/ahead" | "/tv/video" | "/tv/video.json" | "/tv/sound" if !live.tvs.allowed(param(query, "t")) => respond(s, "403 Forbidden", "text/plain", b"not connected"),
         "/tv" => {
             live.tvs.touch(param(query, "t"));
             serve(s, if old_browser(&req.user_agent) { "legacy/tv.html" } else { "tv.html" })
@@ -114,8 +119,18 @@ pub fn route(req: &Request, s: TcpStream, cfg: &Mutex<Config>, live: &Live, serv
         // connected with the code it shows. The bare address, typed on the TV, is enough there.
         "/lg" => serve(s, "lg.html"),
         "/" if req.method == "GET" && lg_browser(&req.user_agent) => serve(s, "lg.html"),
+        // A Hisense TV's (VIDAA): no page there may show an HDMI input, so this one shows the picture the phone gets from the console.
+        // (/play: in any other browser, a laptop or a tablet)
+        "/vidaa" | "/play" => serve(s, "vidaa.html"),
+        "/" if req.method == "GET" && vidaa_browser(&req.user_agent) => serve(s, "vidaa.html"),
+        "/tv/video.json" => {
+            live.tvs.touch(param(query, "t"));
+            respond(s, "200 OK", "application/json", &serde_json::to_vec(&crate::tv_video::shared().about()).unwrap_or_default())
+        }
+        "/tv/video" => crate::tv_video::shared().send_video(s),
+        "/tv/sound" => crate::tv_video::shared().send_sound(s),
         // (the old browsers' page's scripts: the same code as common.js, nothing private)
-        "/legacy/common.js" | "/legacy/polyfills.js" => serve(s, path.trim_start_matches('/')),
+        "/legacy/common.js" | "/legacy/polyfills.js" | "/tv-voice.js" => serve(s, path.trim_start_matches('/')),
         "/tv.json" => {
             live.tvs.touch(param(query, "t"));
             tv_state(cfg, live, s, param(query, "t"), param(query, "h"))
@@ -163,12 +178,36 @@ pub fn old_browser(user_agent: &str) -> bool {
     }
 }
 
+/// The page a browser asks for, as it may be typed with a TV's remote: "/LG", "/lg/", "/play " are those pages too (F327).
+fn page_named(req: &Request) -> &str {
+    let typed = req.path.replace("%20", "").trim_end_matches(['/', '.']).to_ascii_lowercase();
+    match typed.as_str() {
+        _ if req.method != "GET" => req.path.as_str(),
+        "/lg" => "/lg",
+        "/vidaa" => "/vidaa",
+        "/play" => "/play",
+        _ => req.path.as_str(),
+    }
+}
+
+/// F327 (#2145): a browser at the bare address, or at one that is nothing here, with the live page off: not a white "not found"
+/// but the ways there are, to be chosen on the TV. Only for what a person opens (a page, no file and no question of a program).
+pub fn door(req: &Request) -> bool {
+    req.method == "GET" && !req.path.starts_with("/tv") && !req.path.starts_with("/vit-tv") && !req.path.trim_start_matches('/').contains(['/', '.'])
+}
+
 /// Is it an LG TV's browser ("Web0S" in its user agent, with a zero)? (F307, #2003: a 2026 LG was given the plain page: any spelling of
 /// the system's name, and the browser's own name, are enough; for one that says nothing the plain page has a button to this one.)
 fn lg_browser(user_agent: &str) -> bool {
     let ua = user_agent.to_ascii_lowercase();
     ["web0s", "webos", "lg browser", "netcast", "lge;", "lge ", "linux/smarttv"].iter().any(|x| ua.contains(x))
         && !["android", "tizen", "vidaa", "hisense"].iter().any(|x| ua.contains(x))
+}
+
+/// Is it a Hisense (or Toshiba, or other) TV with VIDAA?
+fn vidaa_browser(user_agent: &str) -> bool {
+    let ua = user_agent.to_ascii_lowercase();
+    ["vidaa", "hisense"].iter().any(|x| ua.contains(x)) && !ua.contains("android")
 }
 
 /// The Chromium version in a user agent: "Chrome/53.0…", or a Samsung (Tizen) TV's, which gives it
@@ -197,6 +236,8 @@ pub fn tv_state(cfg: &Mutex<Config>, live: &Live, mut s: TcpStream, token: &str,
     loop {
         let mut state = crate::live::overlay_state(cfg, live);
         crate::live::phone_once(live, &mut state, std::time::Instant::now());
+        // (Gamefa F323: this phone's player wants the dub from the TV's own speakers: a TV page that can, says it: tv-voice.js)
+        state["voice"] = serde_json::json!(live.tvs.voice.wanted());
         let off = if live.tvs.is_local(token) { !cfg.lock().unwrap().device_overlays } else { !live.tvs.showing(token) };
         if off {
             state["overlays"] = serde_json::Value::Bool(false);
@@ -311,6 +352,7 @@ fn handle(cfg: &Mutex<Config>, live: &Live, page: Option<&LivePage>, s: TcpStrea
     match req.path.as_str() {
         "/common.js" | "/fonts.css" => serve_bundled(s, req.path.trim_start_matches('/')),
         p if p.starts_with("/fonts/") && !p.contains("..") => serve_bundled(s, p.trim_start_matches('/')),
+        _ if door(&req) => serve_bundled(s, "door.html"),
         _ => respond(s, "404 Not Found", "text/plain", b"not found"),
     }
 }
@@ -401,8 +443,17 @@ mod tests {
         for ua in ["Mozilla/5.0 (Linux; Android 14; LGE Build) Chrome/130", "Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) Chrome/108", "Mozilla/5.0 (Linux/SmartTV; VIDAA/7.0(Hisense;SmartTV)) Chrome/88", "Mozilla/5.0 (Windows NT 10.0) Chrome/130"] {
             assert!(!lg_browser(ua), "{ua}");
         }
-        // any other browser there: as before (nothing while the live page is off)
-        assert!(get(server.port, "/").0.starts_with("HTTP/1.1 404"));
+        // any other browser there (F327): the ways to choose from, never a white "not found"; a page typed with a remote's keys too
+        let ways = asset("door.html").unwrap().1;
+        for p in ["/", "/1", "/index", "/gamefa"] {
+            assert_eq!(get(server.port, p).1, ways, "{p}");
+        }
+        for p in ["/LG", "/lg/", "/Lg%20"] {
+            assert_eq!(get(server.port, p).1, page, "{p}");
+        }
+        for p in ["/favicon.ico", "/live.json", "/vit-tv", "/fonts/none.ttf", "/../etc/passwd"] {
+            assert!(get(server.port, p).0.starts_with("HTTP/1.1 404"), "{p}");
+        }
     }
 
     #[test]

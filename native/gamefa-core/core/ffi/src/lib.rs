@@ -841,7 +841,7 @@ impl Engine {
 
     /// Is a connected TV waiting to say the dub from its own speakers (a TV app that can)?
     pub fn tv_voice_ready(&self) -> bool {
-        self.live.tvs.voice.ready()
+        self.live.tvs.voice.want()
     }
 
     /// Say this voice (a sound file of this device) on the TV: its number, 0 when no TV waits for one.

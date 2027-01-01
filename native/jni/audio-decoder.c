@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 #include "audio-decoder.h"
+#include "tv-pass.h"
 
 #include <jni.h>
 
@@ -20,6 +21,8 @@
 static void *android_chiaki_audio_decoder_output_thread_func(void *user);
 static void android_chiaki_audio_decoder_header(ChiakiAudioHeader *header, void *user);
 static void android_chiaki_audio_decoder_frame(uint8_t *buf, size_t buf_size, void *user);
+static void sink_header(ChiakiAudioHeader *header, void *user);
+static void sink_frame(uint8_t *buf, size_t buf_size, void *user);
 
 ChiakiErrorCode android_chiaki_audio_decoder_init(AndroidChiakiAudioDecoder *decoder, ChiakiLog *log)
 {
@@ -64,8 +67,21 @@ void android_chiaki_audio_decoder_fini(AndroidChiakiAudioDecoder *decoder)
 void android_chiaki_audio_decoder_get_sink(AndroidChiakiAudioDecoder *decoder, ChiakiAudioSink *sink)
 {
 	sink->user = decoder;
-	sink->header_cb = android_chiaki_audio_decoder_header;
-	sink->frame_cb = android_chiaki_audio_decoder_frame;
+	sink->header_cb = sink_header;
+	sink->frame_cb = sink_frame;
+}
+
+// Gamefa: a TV's browser that shows the game from here (VIDAA) plays its sound as well; the phone is silent meanwhile
+static void sink_header(ChiakiAudioHeader *header, void *user)
+{
+	tv_pass_sound_is(header->channels, header->rate, header->frame_size);
+	android_chiaki_audio_decoder_header(header, user);
+}
+
+static void sink_frame(uint8_t *buf, size_t buf_size, void *user)
+{
+	if(!tv_pass_sound(buf, buf_size))
+		android_chiaki_audio_decoder_frame(buf, buf_size, user);
 }
 
 static void *android_chiaki_audio_decoder_output_thread_func(void *user)

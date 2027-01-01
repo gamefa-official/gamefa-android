@@ -84,6 +84,9 @@ object Sub {
 
     fun allowed(ctx: Context): Boolean = get(ctx).active(now())
 
+    /** a subscription that runs; not the free hours, nor the time everything is free */
+    fun paid(ctx: Context): Boolean = get(ctx).let { it.trial == 0L && it.until > now() }
+
     /** what to tell a member who may not translate now, and what the button to the subscription's page says */
     fun message(ctx: Context): Pair<String, String> = get(ctx).let { s ->
         when {

@@ -31,6 +31,7 @@ add_library(chiaki-jni SHARED
         jni/chiaki-jni.c
         jni/log.c
         jni/video-decoder.c
+        jni/tv-pass.c
         jni/audio-decoder.c
         jni/audio-output.c)
 target_link_libraries(chiaki-jni chiaki-lib log mediandk android aaudio)

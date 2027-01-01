@@ -21,6 +21,7 @@
 #include <arpa/inet.h>
 
 #include "video-decoder.h"
+#include "tv-pass.h"
 #include "log.h"
 #include "chiaki-jni.h"
 
@@ -319,6 +320,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 		goto beach;
 	}
 	session->video_decoder.software = decoder_kind == 1;
+	tv_pass_begin(session, connect_info.video_profile.width, connect_info.video_profile.height, chiaki_codec_is_h265(session->video_decoder.target_codec));
 	session->video_decoder.low_latency = low_latency;
 	session->video_decoder.fast_recovery = fast_recovery;
 
@@ -412,6 +414,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionFree)(JNIEnv *env, jobject obj, jlong ptr)
 		return;
 	CHIAKI_LOGI(session->log, "Shutting down JNI Session");
 	chiaki_session_fini(&session->session);
+	tv_pass_end(session);
 	android_chiaki_video_decoder_fini(&session->video_decoder);
 	android_chiaki_audio_decoder_fini(&session->audio_decoder);
 	android_chiaki_audio_output_free(session->audio_output);

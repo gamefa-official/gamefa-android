@@ -36,6 +36,8 @@ android {
         applicationId = "com.gamefa.translator"
         // gamefa: the translation server (gtr, Amsterdam); each member's own key comes from the login
         buildConfigField("String", "GTR_URL", "\"https://app.diginoy.com\"")
+        // gamefa (owner 2027-01-01): the app of Google's own store (the flavour gplay)
+        buildConfigField("boolean", "GOOGLE", "false")
         // Android 8.0: PixelCopy of a window (the Xbox player) and the decoder writing to an ImageReader
         minSdk = 26
         targetSdk = 36

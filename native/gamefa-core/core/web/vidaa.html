@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>گیمفا</title>
+    <link rel="stylesheet" href="/fonts.css" />
+    <!-- Gamefa in a Hisense TV's (VIDAA) own web browser, nothing installed (owner 2027-01-01). VIDAA lets no page and no app
+         show the HDMI input, so the game's picture comes from the phone, which gets it from the console anyway (Remote Play):
+         /tv/video and /tv/sound, as the console sent them (tv_video.rs), played with Media Source Extensions; the
+         translations (the TV page, /tv) are over it. Connected with a code, as lg.html is. Plain ES5: old engines too. -->
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; color: #f5f5f7; overflow: hidden; font-family: "NotoSansArabic", "Tajawal", sans-serif; }
+      #stage, #stage video { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; }
+      #stage video { object-fit: contain; }
+      #over { position: fixed; top: 0; left: 0; width: 100%; height: 100%; border: 0; background: transparent; pointer-events: none; }
+      #panel { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(13, 13, 16, 0.94); overflow: auto; text-align: center; }
+      #in { max-width: 62vw; margin: 0 auto; padding: 6vh 0 4vh; }
+      h1 { font-size: 5vh; margin: 0 0 1.5vh; }
+      p { font-size: 2.9vh; line-height: 1.75; margin: 1.2vh 0; color: #c9ccd6; }
+      p.small { font-size: 2.3vh; color: #9a9fae; }
+      #code { font-size: 13vh; font-weight: 700; letter-spacing: 1.2vh; direction: ltr; margin: 1vh 0; color: #fff; }
+      .row { margin: 2.4vh 0; }
+      button { font: inherit; font-size: 3vh; font-weight: 700; color: #fff; background: #2b2d36; border: 0.4vh solid transparent; border-radius: 1.6vh; padding: 1.8vh 3.4vh; margin: 0.8vh; cursor: pointer; }
+      button.main { background: #e5322d; }
+      button:focus, button:hover { outline: none; border-color: #fff; }
+      #note { position: fixed; top: 3vh; left: 50%; transform: translateX(-50%); -webkit-transform: translateX(-50%); background: rgba(13, 13, 16, 0.86); padding: 1.2vh 3vh; border-radius: 1.4vh; font-size: 2.4vh; }
+      .off { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <iframe id="over" src="about:blank" tabindex="-1" allowtransparency="true" scrolling="no"></iframe>
+    <div id="note" class="off"></div>
+    <div id="panel">
+      <div id="in">
+        <h1>گیمفا روی تلویزیون</h1>
+        <div id="wait">
+          <p>در برنامهٔ گیمفای گوشی «وصل کردن تلویزیون» را بزنید، «<span id="me">مرورگر</span>» را انتخاب کنید و این کد را بنویسید:</p>
+          <div id="code">------</div>
+          <p class="small" id="waitSay">این صفحه را باز نگه دارید.</p>
+        </div>
+        <div id="pick" class="off">
+          <p id="pickSay">در گوشی «شروع ترجمه» را بزنید؛ بعد این‌جا «نمایش بازی» را انتخاب کنید.</p>
+          <div class="row"><button id="go" class="main">نمایش بازی</button></div>
+          <p class="small">تصویر و صدای بازی از گوشی می‌آید و کمی عقب‌تر از کنسول است. برای بازی‌های داستانی مناسب است؛ برای بازی‌های آنلاین و سریع، بازی را از HDMI ببینید و زیرنویس را روی گوشی بخوانید.</p>
+          <p class="small">دکمهٔ وسط کنترل (OK) این صفحه را دوباره می‌آورد.</p>
+          <div class="row"><button id="sound">صدای بازی: روشن</button><button id="forget">قطع اتصال</button></div>
+        </div>
+        <p class="small" id="old"></p>
+      </div>
+    </div>
+    <script>
+      (function () {
+        "use strict";
+        var $ = function (id) { return document.getElementById(id); };
+        function load(k) { try { return localStorage.getItem("gfv_" + k) || ""; } catch (e) { return ""; } }
+        function save(k, v) { try { if (v) localStorage.setItem("gfv_" + k, v); else localStorage.removeItem("gfv_" + k); } catch (e) {} }
+        function show(id, on) { $(id).className = $(id).className.replace(/\s*\boff\b/g, "") + (on ? "" : " off"); }
+        function random(n) { var b = new Uint8Array(n); crypto.getRandomValues(b); return b; }
+
+        var id = load("id");
+        if (!id) {
+          var b = random(16), h = "";
+          for (var i = 0; i < 16; i++) h += (b[i] + 256).toString(16).slice(1);
+          id = "vidaa-" + h;
+          save("id", id);
+        }
+
+        // (any other browser too: a laptop, a tablet, at /play)
+        var NAME = /vidaa|hisense/i.test(navigator.userAgent || "") ? "Hisense (مرورگر)" : "مرورگر";
+        $("me").textContent = NAME;
+        // ---- connecting: this page's code, offered to the phone it came from
+        var code = "", token = load("token"), offering = 0;
+        function newCode() {
+          var r = random(4);
+          code = ("00000" + (((r[0] << 24) >>> 0) + (r[1] << 16) + (r[2] << 8) + r[3]) % 1000000).slice(-6);
+          $("code").textContent = code.slice(0, 3) + " " + code.slice(3);
+        }
+        function ask(method, url, body, done, within) {
+          var x = new XMLHttpRequest(), over = false;
+          function end(status, text) { if (!over) { over = true; done(status, text, x); } }
+          x.open(method, url, true);
+          x.timeout = within || 8000;
+          if (method === "POST") { x.setRequestHeader("Content-Type", "application/json"); x.setRequestHeader("X-VIT", "1"); }
+          x.onload = function () { end(x.status, x.responseText); };
+          x.onerror = x.ontimeout = x.onabort = function () { end(0, ""); };
+          x.send(body || null);
+        }
+        function offer() {
+          clearTimeout(offering);
+          if (token) return;
+          ask("POST", "/vit-tv/offer", JSON.stringify({ app: "gamefa-vidaa", id: id, name: NAME, code: code }), function (s, t) {
+            if (token) return;
+            if (s === 200) {
+              try { token = JSON.parse(t).token || ""; } catch (e) { token = ""; }
+              if (token) { save("token", token); paired(); return; }
+            }
+            // (too many wrong codes were typed: a new one)
+            if (s === 429) newCode();
+            $("waitSay").textContent = s === 0 ? "برنامهٔ گیمفا جواب نمی‌دهد: آن را باز نگه دارید و ببینید گوشی و تلویزیون روی یک وای‌فای باشند." : s === 403 ? "کد نوشته‌شده درست نبود؛ همین کد را دوباره بنویسید." : "این صفحه را باز نگه دارید.";
+            offering = setTimeout(offer, 2000);
+          });
+        }
+        function of(path) { return path + (path.indexOf("?") < 0 ? "?" : "&") + "t=" + encodeURIComponent(token); }
+        function paired() {
+          show("wait", false);
+          show("pick", true);
+          $("over").src = of("/tv");
+          watch();
+          panel(true);
+        }
+        function forget(tell) {
+          if (tell && token) ask("GET", of("/tv/forget"), null, function () {});
+          stop();
+          token = "";
+          save("token", "");
+          $("over").src = "about:blank";
+          note("");
+          show("wait", true);
+          show("pick", false);
+          panel(true);
+          newCode();
+          offer();
+        }
+
+        // ---- the phone: still there, and does it still know this TV?
+        var gone = 0, watching = 0;
+        function watch() {
+          clearTimeout(watching);
+          if (!token) return;
+          ask("GET", of("/tv.json?h="), null, function (s) {
+            if (!token) return;
+            if (s === 403) return forget(false);
+            gone = s === 200 ? 0 : gone + 1;
+            tell();
+            watching = setTimeout(watch, gone ? 3000 : 10000);
+          });
+        }
+        var noteText = "", why = "";
+        function note(t) { if (t === noteText) return; noteText = t; $("note").textContent = t; show("note", !!t); }
+        // (what is wrong is over the picture, and in the panel when that is up)
+        function tell() { note(gone > 1 ? "برنامهٔ گیمفا جواب نمی‌دهد؛ آن را باز نگه دارید." : wanted && !shown ? why : ""); }
+
+        // ---- the game: the phone's picture and sound, always at the newest moment
+        var wanted = false, game = null, again = 0, loud = load("sound") !== "off", noSound = false;
+        var NO_MEDIA = "مرورگر این تلویزیون نمی‌تواند تصویر بازی را پخش کند. زیرنویس و دوبله را روی گوشی داشته باشید و بازی را از HDMI ببینید.";
+        function can(type) { try { return !!window.MediaSource && MediaSource.isTypeSupported(type); } catch (e) { return false; } }
+        function type(codec) {
+          // (a TV that says no to the exact level may still play it: 1080p of the consoles is level 4.2)
+          var all = [codec, "avc1.640028", "avc1.4d4028"];
+          for (var i = 0; i < all.length; i++) if (can('video/mp4; codecs="' + all[i] + '"')) return 'video/mp4; codecs="' + all[i] + '"';
+          return "";
+        }
+        function stop() {
+          clearTimeout(again);
+          var g = game;
+          game = null;
+          if (!g) return;
+          clearInterval(g.timer);
+          g.lines.forEach(function (l) { if (l.reader) try { l.reader.cancel()["catch"](function () {}); } catch (e) {} });
+          try { g.v.pause(); g.v.removeAttribute("src"); g.v.load(); } catch (e) {}
+          if (g.v.parentNode) g.v.parentNode.removeChild(g.v);
+          try { URL.revokeObjectURL(g.url); } catch (e) {}
+        }
+        function retry(text, ms) {
+          stop();
+          why = text;
+          $("pickSay").textContent = text;
+          tell();
+          if (wanted) again = setTimeout(start, ms || 1500);
+        }
+        function start() {
+          stop();
+          if (!wanted || !token) return;
+          if (!window.MediaSource || !window.fetch || !window.ReadableStream) { wanted = false; $("pickSay").textContent = NO_MEDIA; return panel(true); }
+          ask("GET", of("/tv/video.json"), null, function (s, t) {
+            if (!wanted || game) return;
+            var a = null;
+            try { a = JSON.parse(t); } catch (e) {}
+            if (s === 403) return forget(false);
+            if (s === 404) return retry("برنامهٔ گیمفای گوشی را به‌روز کنید تا تصویر بازی روی این تلویزیون بیاید.", 10000);
+            if (s !== 200 || !a) return retry("گوشی جواب نمی‌دهد؛ برنامهٔ گیمفا را باز نگه دارید.", 2500);
+            if (a.codec === "h265") return retry("تصویر PS5 با کدکی می‌آید که این تلویزیون نمی‌خواند (H.265). از «پشتیبانی» برنامه به ما پیام بدهید.", 4000);
+            if (!a.on || !a.codec) return retry("هنوز تصویری از کنسول نیست: در گوشی «شروع ترجمه» را بزنید (PS5 یا PS4).");
+            var video = type(a.codec);
+            if (!video) { wanted = false; $("pickSay").textContent = NO_MEDIA; return panel(true); }
+            open(video, a.sound && loud && !noSound && can('audio/mp4; codecs="opus"') ? 'audio/mp4; codecs="opus"' : "");
+          });
+        }
+        function open(video, sound) {
+          var v = document.createElement("video"), ms = new MediaSource(), url = URL.createObjectURL(ms);
+          var g = { v: v, url: url, lines: [], timer: 0, hold: 0.18, seen: 0, stuck: 0, at: -1, begun: Date.now(), playing: false, jumps: 0, lag: 0, sound: !!sound };
+          game = g;
+          v.autoplay = true;
+          v.setAttribute("autoplay", "");
+          v.setAttribute("playsinline", "");
+          v.tabIndex = -1;
+          v.muted = !sound;
+          ms.addEventListener("sourceopen", function () {
+            if (game !== g || g.lines.length) return;
+            try {
+              g.lines.push(line(g, ms.addSourceBuffer(video), "/tv/video"));
+              if (sound) g.lines.push(line(g, ms.addSourceBuffer(sound), "/tv/sound"));
+            } catch (e) { return bad(g, "addSourceBuffer"); }
+            g.lines.forEach(function (l) { pull(g, l); });
+          });
+          v.addEventListener("error", function () { bad(g, "video " + (v.error && v.error.code)); });
+          v.src = url;
+          $("stage").appendChild(v);
+          g.timer = setInterval(function () { keep(g); }, 150);
+        }
+        var bads = 0;
+        function bad(g, what) {
+          if (game !== g) return;
+          bads++;
+          // (a TV that cannot take the sound this way: the picture alone, the sound from the phone)
+          if (g.sound && !g.playing && bads > 1) noSound = true;
+          retry(bads > 6 ? NO_MEDIA : "در حال باز کردن تصویر بازی …", bads > 6 ? 15000 : 1200);
+        }
+        function line(g, buffer, path) {
+          var l = { b: buffer, path: path, wait: [], reader: null };
+          buffer.addEventListener("updateend", function () { feed(g, l); });
+          buffer.addEventListener("error", function () { bad(g, "buffer"); });
+          return l;
+        }
+        function pull(g, l) {
+          fetch(of(l.path), { cache: "no-store" }).then(function (r) {
+            if (game !== g) { try { r.body.cancel(); } catch (e) {} return; }
+            if (!r.ok || !r.body) throw new Error("http " + r.status);
+            l.reader = r.body.getReader();
+            (function next() {
+              l.reader.read().then(function (x) {
+                if (game !== g) return;
+                if (x.done) return retry("تصویر از گوشی قطع شد؛ دوباره وصل می‌شود …", 800);
+                l.wait.push(x.value);
+                feed(g, l);
+                next();
+              })["catch"](function () { if (game === g) retry("تصویر از گوشی قطع شد؛ دوباره وصل می‌شود …", 1200); });
+            })();
+          })["catch"](function () { if (game === g) retry("هنوز تصویری از کنسول نیامده؛ دوباره امتحان می‌شود …", 1500); });
+        }
+        function feed(g, l) {
+          if (game !== g || l.b.updating) return;
+          try {
+            var t = g.v.currentTime, b = l.b.buffered;
+            if (b.length && t - b.start(0) > 12) return l.b.remove(0, t - 6);
+            if (!l.wait.length) return;
+            var n = 0, i, all;
+            for (i = 0; i < l.wait.length; i++) n += l.wait[i].length;
+            all = new Uint8Array(n);
+            for (n = i = 0; i < l.wait.length; i++) { all.set(l.wait[i], n); n += l.wait[i].length; }
+            l.wait = [];
+            l.b.appendBuffer(all);
+          } catch (e) { bad(g, String(e)); }
+        }
+        // the newest moment both the picture and the sound have
+        function newest(g) {
+          var end = Infinity;
+          for (var i = 0; i < g.lines.length; i++) {
+            var b = g.lines[i].b.buffered;
+            if (!b.length) return 0;
+            end = Math.min(end, b.end(b.length - 1));
+          }
+          return end === Infinity ? 0 : end;
+        }
+        // Never far behind: a little late is caught up by playing a little faster, much is jumped over. A TV or a Wi-Fi that keeps
+        // stopping gets more in hand (up to 0.7 s).
+        function keep(g) {
+          if (game !== g) return;
+          var v = g.v, end, t = Date.now();
+          try { end = newest(g); } catch (e) { return; }
+          if (!end) {
+            if (t - g.begun > 9000) { if (g.sound && g.lines[1] && !g.lines[1].b.buffered.length) noSound = true; bad(g, "nothing"); }
+            return;
+          }
+          if (v.paused) { var p = v.play(); if (p && p["catch"]) p["catch"](function (e) { if (e && e.name === "NotAllowedError" && !v.muted) { v.muted = true; asleep = true; } }); }
+          var now = v.currentTime, lag = end - now;
+          g.lag = lag;
+          if (now !== g.at) {
+            g.at = now;
+            g.stuck = t;
+            if (!g.playing && now > 0 && v.videoWidth) playing(g);
+          } else if (g.stuck && t - g.stuck > 450 && lag > 0.1) {
+            g.hold = Math.min(0.7, g.hold + 0.08);
+            return jump(g, end);
+          }
+          if (now < 0.01 || lag > 1.4 + g.hold || lag < -0.5) return jump(g, end);
+          var rate = lag > g.hold + 0.45 ? 1.15 : lag > g.hold + 0.12 ? 1.05 : lag < g.hold * 0.4 ? 0.96 : 1;
+          if (v.playbackRate !== rate) v.playbackRate = rate;
+          duck(g);
+        }
+        function jump(g, end) {
+          g.jumps++;
+          g.stuck = Date.now();
+          try { g.v.currentTime = Math.max(0.01, end - g.hold); } catch (e) {}
+        }
+        var asleep = false;
+        function playing(g) {
+          g.playing = true;
+          bads = 0;
+          why = "";
+          $("pickSay").textContent = "تصویر بازی باز است.";
+          tell();
+          panel(false);
+        }
+        // while the TV says the dub (tv-voice.js in the page over the picture), the game is quieter
+        function duck(g) {
+          var f = null;
+          try { f = $("over").contentWindow.gfVoice; } catch (e) {}
+          var to = f && f.state().saying ? 0.35 : 1;
+          if (g.v.volume !== to) g.v.volume = to;
+        }
+
+        // ---- the screen
+        var shown = true;
+        function panel(on) { shown = on; show("panel", on); tell(); if (on) setTimeout(function () { if (token) $("go").focus(); }, 0); }
+        function full() {
+          var e = document.documentElement, f = e.requestFullscreen || e.webkitRequestFullscreen;
+          try { var p = f && f.call(e); if (p && p["catch"]) p["catch"](function () {}); } catch (x) {}
+        }
+        function words() { $("sound").textContent = "صدای بازی: " + (loud ? "روشن" : "خاموش"); }
+        $("go").onclick = function () {
+          full();
+          if (asleep) { asleep = false; stop(); }
+          if (game && game.playing) return panel(false);
+          wanted = true;
+          $("pickSay").textContent = "در حال باز کردن تصویر بازی …";
+          if (!game) start();
+        };
+        $("sound").onclick = function () { loud = !loud; noSound = false; save("sound", loud ? "" : "off"); words(); if (game) { stop(); start(); } };
+        $("forget").onclick = function () { wanted = false; forget(true); };
+        $("stage").onclick = function () { panel(true); };
+        document.addEventListener("keydown", function (e) {
+          var k = e.keyCode;
+          if (!shown) { if (k === 13) { panel(true); e.preventDefault(); } return; }
+          if (k >= 37 && k <= 40) {
+            var all = [].slice.call(document.querySelectorAll("#panel button")).filter(function (b) { return b.offsetParent; });
+            var i = all.indexOf(document.activeElement), step = k === 40 || k === 37 ? 1 : -1;
+            var to = all[Math.max(0, Math.min(all.length - 1, i + step))];
+            if (to) to.focus();
+            e.preventDefault();
+          }
+        });
+        words();
+        window.gfVidaa = { state: function () {
+          var g = game, v = g && g.v;
+          return { code: code, token: token, shown: shown, note: noteText, say: $("pickSay").textContent, wanted: wanted, playing: !!(g && g.playing), sound: !!(g && g.sound), muted: !!(v && v.muted),
+            time: v ? v.currentTime : 0, lag: g ? g.lag : 0, hold: g ? g.hold : 0, jumps: g ? g.jumps : 0, width: v ? v.videoWidth : 0, volume: v ? v.volume : 0 };
+        } };
+        newCode();
+        if (token) paired(); else offer();
+      })();
+    </script>
+  </body>
+</html>

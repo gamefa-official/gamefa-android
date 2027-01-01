@@ -113,8 +113,9 @@ object Ps5 {
         return if (v >= 8_000_000) Target.PS4_10 else if (v >= 7_000_000) Target.PS4_9 else Target.PS4_8
     }
 
-    fun saved(ctx: Context): PsConsole? =
-        ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).getString(own("console"), null)?.let { PsConsole.fromJson(it) }
+    fun saved(ctx: Context): PsConsole? = saved(ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE))
+
+    fun saved(p: android.content.SharedPreferences): PsConsole? = p.getString(own("console"), null)?.let { PsConsole.fromJson(it) }
 
     fun save(ctx: Context, c: PsConsole?) {
         ctx.getSharedPreferences("ps5", Context.MODE_PRIVATE).edit().apply {

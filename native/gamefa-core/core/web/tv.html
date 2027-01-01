@@ -17,6 +17,7 @@
     <div id="areas"></div>
     <div id="screen"></div>
     <script src="common.js"></script>
+    <script src="/tv-voice.js"></script>
     <script>
       // The same drawing as obs.html; the state comes from tv.json, which waits for a change
       // (each answer says its version, sent back as h=), so a new line shows at once.
@@ -121,6 +122,8 @@
             // (Japanese kanji drawn with Japanese shapes, not Chinese ones)
             document.documentElement.lang = state.lang || "ar";
             draw();
+            // (Gamefa F323: a Samsung, LG or VIDAA TV says the dub itself, when the phone's player chose the TV's speakers)
+            if (window.gfVoice) window.gfVoice.want(!!state.voice);
             if (restarted) location.reload();
           } else if (r.status !== 204) {
             // (sharing switched off, this TV removed in the app, or an older app without this page)

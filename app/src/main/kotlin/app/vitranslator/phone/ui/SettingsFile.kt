@@ -25,7 +25,7 @@ object SettingsFile {
         "sub_size" to T.S, "sub_font" to T.S, "sub_color" to T.S, "name_size" to T.S, "name_color" to T.S, "show_names" to T.B, "show_before" to T.B,
         "areas_in_place" to T.B, "sub_stay" to T.S, "subs_bare" to T.B,
         "tv_size" to T.S, "tv_font" to T.S, "tv_color" to T.S, "tv_place" to T.S, "tv_bg" to T.S, "tv_shift" to T.S, "tv_look_set" to T.B,
-        "show_mode" to T.S, "dub_speed" to T.S, "dub_extra" to T.B, "dub_tv" to T.B, "more_on" to T.B,
+        "show_mode" to T.S, "dub_speed" to T.S, "dub_extra" to T.B, "dub_tv" to T.B, "dub_tv_only" to T.B, "float_place" to T.S, "more_on" to T.B,
         "game_audio" to T.B, "xbox_audio" to T.B, "clip30" to T.B, "phone_tr" to T.B, "pack_auto" to T.B, "cache_mb" to T.I,
     )
 

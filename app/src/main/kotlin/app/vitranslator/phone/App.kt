@@ -9,6 +9,7 @@ import app.vitranslator.phone.read.Reader
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(Front)
         app.vitranslator.phone.ps.Ps5.load(this)
         // 0.6.6: Android 8 and 9: TLS 1.3, before anything asks the internet
         Tls.start()
@@ -140,7 +141,31 @@ class App : Application() {
         return (0 until a.length()).any { a.optJSONObject(it)?.let { p -> p.optString("id") == id && p.optString("game") == "gta6" } == true }
     }
 
+    /** Is one of our own pages in front? (0.6.91: the phone's own screen is read only while another app is) */
+    private object Front : ActivityLifecycleCallbacks {
+        private var n = 0
+        override fun onActivityStarted(a: android.app.Activity) {
+            n++
+            inFront = true
+        }
+
+        override fun onActivityStopped(a: android.app.Activity) {
+            n = (n - 1).coerceAtLeast(0)
+            inFront = n > 0
+        }
+
+        override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+        override fun onActivityResumed(a: android.app.Activity) {}
+        override fun onActivityPaused(a: android.app.Activity) {}
+        override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+        override fun onActivityDestroyed(a: android.app.Activity) {}
+    }
+
     companion object {
+        @Volatile
+        var inFront = false
+            private set
+
         /** The translation core (the real one when this build has it, else the stand-in). */
         lateinit var core: Core
             private set

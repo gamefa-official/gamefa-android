@@ -475,7 +475,7 @@ class Dub(private val ctx: Context) {
                             tvTookAt = android.os.SystemClock.elapsedRealtime()
                         } else {
                             tvMissed++
-                            if (player === it) try {
+                            if (player === it && phoneSays(tvOnly(ctx), android.os.SystemClock.elapsedRealtime() - tvTookAt)) try {
                                 it.seekTo(0)
                                 it.setVolume(1f, 1f)
                             } catch (e: IllegalStateException) {
@@ -572,6 +572,16 @@ class Dub(private val ctx: Context) {
          */
         internal fun tvWait(sinceTook: Long, length: Long): Long =
             if (sinceTook < 90_000) minOf(1500L, length - 250).coerceAtLeast(TV_TAKES_MS) else TV_TAKES_MS
+
+        /**
+         * 0.6.91 (support #2136, #1848: "the voice suddenly jumps from the TV to the phone"): with «only the TV» a line the TV missed for a
+         * moment stays a subtitle; a TV that took none for a minute and a half is not there, and the phone goes on, or no voice came at all.
+         */
+        internal fun phoneSays(onlyTv: Boolean, sinceTook: Long): Boolean = !onlyTv || sinceTook >= 90_000
+
+        fun tvOnly(ctx: Context): Boolean = ctx.getSharedPreferences("gamefa", 0).getBoolean("dub_tv_only", false)
+
+        fun setTvOnly(ctx: Context, on: Boolean) = ctx.getSharedPreferences("gamefa", 0).edit().putBoolean("dub_tv_only", on).apply()
 
         /** 0.6.51: the dub from the TV's speakers (off until chosen) */
         fun tvOut(ctx: Context): Boolean = ctx.getSharedPreferences("gamefa", 0).getBoolean("dub_tv", false)

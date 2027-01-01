@@ -115,6 +115,13 @@ object Setup {
 
     private fun steps(detail: String?, console: String): String {
         val d = (detail ?: "").lowercase()
+        if (console == "phone") return listOf(
+            "«شروع ترجمه» را بزنید و در پنجرهٔ اندروید «کل صفحه» را انتخاب کنید (نه «یک برنامه»).",
+            "اگر زیرنویس روی بازی نمی‌آید: «بازی» › «منبع» › «این گوشی» › «اجازهٔ نمایش روی بازی» را بزنید و گیمفا را روشن کنید.",
+            "گوشی را افقی نگه دارید و زیرنویس انگلیسی بازی را روشن کنید.",
+            "بازی درست انتخاب شده باشد («بازی شما»).",
+            "برنامه‌ای که جلوی عکس گرفتن از صفحه را می‌گیرد (صفحهٔ سیاه) قابل خواندن نیست.",
+        ).let { numbered(it) }
         if (console == "xbox") return listOf(
             "ایکس‌باکس روشن یا در حالت Sleep باشد و در آن Settings › Devices & connections › Remote features روشن باشد.",
             "در گوشی با همان حساب مایکروسافتی وارد شده باشید که روی ایکس‌باکس است.",
@@ -188,6 +195,9 @@ object Setup {
         val d = (detail ?: "").lowercase()
         return when {
             d.isEmpty() -> "اتصال قطع شد. دوباره «شروع ترجمه» را بزنید."
+            // 0.6.91: this phone's own screen
+            app.vitranslator.phone.run.TranslateService.SCREEN_ENDED in d -> "اندروید دیدن صفحهٔ گوشی را تمام کرد (با «توقف» در اعلان‌ها، قفل شدن گوشی، یا برنامهٔ دیگری که صفحه را ضبط می‌کند). دوباره «شروع ترجمه» را بزنید."
+            app.vitranslator.phone.run.TranslateService.SCREEN_REFUSED in d -> "اندروید اجازهٔ دیدن صفحهٔ گوشی را نداد. دوباره «شروع ترجمه» را بزنید و در پنجرهٔ اندروید «کل صفحه» و بعد «شروع» را انتخاب کنید."
             // 0.4.87 (F030/F032 and 7 more reports: "Unknown Session Request Error", the PS5's code 0x80108b12)
             "80108b12" in d -> "PS5 اتصال را رد کرد: " + "Remote Play برای حسابی که با آن Pair Device زده‌اید روشن نیست. در PS5: Settings › System › Remote Play › Enable Remote Play را روشن کنید و کلید کنار «حساب دوم» (همان حسابی که آیدی‌اش را در برنامه نوشته‌اید) را هم روشن کنید. هر حساب روی PS5 کلید جدای خودش را دارد."
             "80108b10" in d ->

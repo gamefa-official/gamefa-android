@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 #include "video-decoder.h"
+#include "tv-pass.h"
 
 #include <jni.h>
 
@@ -351,6 +352,13 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 	{
 		STAT_ADD(decoder, frames_lost, frames_lost);
 		request_keyframe(decoder, frame_recovered ? "frames lost, reference replaced" : "frames lost");
+	}
+	// Gamefa: a TV's browser that shows the game from here (VIDAA): what comes goes on to it too; it can begin only with a whole picture
+	if(tv_pass_picture(buf, buf_size) && decoder->session)
+	{
+		decoder->idr_last_ms = chiaki_time_now_monotonic_ms();
+		if(chiaki_session_request_idr(decoder->session) == CHIAKI_ERR_SUCCESS)
+			STAT_ADD(decoder, idr_requests, 1);
 	}
 	chiaki_mutex_lock(&decoder->codec_mutex);
 	keep_header(decoder, buf, buf_size);
