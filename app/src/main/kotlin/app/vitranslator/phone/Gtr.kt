@@ -11,7 +11,8 @@ import java.net.URL
  * which goes first; the other one takes over by itself when it does not answer. «خودکار» measures both.
  * 0.6.51 (owner 2026-12-23: "one more address; if app.diginoy.com or app.gamefa.com has a problem the app goes to it by itself;
  * app.diginoy.com and app2.diginoy.com first, then app2.gamefa.net, the last app.gamefa.com"): [NET] is server 2 under a name
- * of another domain, for the day diginoy.com does not work. Every look begins at the top, so it comes back by itself.
+ * of another domain, for the day diginoy.com does not work. [INFO] (0.6.88, owner 2027-01-01): once more server 2, under a domain whose DNS
+ * is with another company than all the others'. Every look begins at the top, so it comes back by itself.
  */
 object Gtr {
     const val MAIN = BuildConfig.GTR_URL
@@ -19,11 +20,12 @@ object Gtr {
     const val BACKUP = "https://app.gamefa.com"
     const val TURKEY = "https://app2.diginoy.com"
     const val NET = "https://app2.gamefa.net"
+    const val INFO = "https://app.gamefa.info"
     val CHOICES = listOf("auto" to "خودکار", "ir" to "ایران", "tr" to "ترکیه")
-    private val ALL = listOf(MAIN, TURKEY, NET, BACKUP)
+    private val ALL = listOf(MAIN, TURKEY, NET, INFO, BACKUP)
 
     /** only when neither server answers under its own name, in this order */
-    private val SPARE = listOf(NET, BACKUP)
+    private val SPARE = listOf(NET, INFO, BACKUP)
 
     /** «خودکار», «ایران» or «ترکیه» (0.6.42, owner 2026-12-22: in the main app too) */
     @Volatile
@@ -59,7 +61,7 @@ object Gtr {
 
     /** the server used now, for the player and for support */
     fun nowText(): String {
-        val t = now == TURKEY || now == NET
+        val t = now == TURKEY || now == NET || now == INFO
         val m = ms[now] ?: 0
         return (if (t) "ترکیه" else "ایران") + if (m > 0) " ($m میلی‌ثانیه)" else ""
     }

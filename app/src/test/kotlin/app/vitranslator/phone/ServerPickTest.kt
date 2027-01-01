@@ -6,8 +6,8 @@ import org.junit.Test
 
 /** 0.6.37 (owner 2026-12-22): which of the two servers is used */
 class ServerPickTest {
-    private fun pick(c: String, now: String, ir: Int, cdn: Int, tr: Int, net: Int = -1) =
-        Gtr.pick(c, now) { mapOf(Gtr.MAIN to ir, Gtr.BACKUP to cdn, Gtr.TURKEY to tr, Gtr.NET to net).getValue(it) }
+    private fun pick(c: String, now: String, ir: Int, cdn: Int, tr: Int, net: Int = -1, info: Int = -1) =
+        Gtr.pick(c, now) { mapOf(Gtr.MAIN to ir, Gtr.BACKUP to cdn, Gtr.TURKEY to tr, Gtr.NET to net, Gtr.INFO to info).getValue(it) }
 
     /** 0.6.51 (owner 2026-12-23): app.diginoy.com and app2.diginoy.com, then app2.gamefa.net, the last app.gamefa.com */
     @Test
@@ -15,6 +15,10 @@ class ServerPickTest {
         for (c in listOf("ir", "tr", "auto")) {
             assertEquals(Gtr.NET, pick(c, Gtr.MAIN, -1, 20, -1, 80))
             assertEquals(Gtr.BACKUP, pick(c, Gtr.MAIN, -1, 20, -1, -1))
+            // (0.6.88, owner 2027-01-01) app.gamefa.info between them
+            assertEquals(Gtr.INFO, pick(c, Gtr.MAIN, -1, 20, -1, -1, 80))
+            assertEquals(Gtr.NET, pick(c, Gtr.INFO, -1, 20, -1, 90, 80))
+            assertEquals(Gtr.MAIN, pick(c, Gtr.INFO, 90, 20, -1, -1, 80))
             // back by itself, as soon as one of the first two answers
             assertEquals(Gtr.MAIN, pick(c, Gtr.NET, 90, 20, -1, 20))
             assertEquals(Gtr.TURKEY, pick(c, Gtr.NET, -1, 20, 90, 20))

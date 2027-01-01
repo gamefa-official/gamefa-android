@@ -39,7 +39,9 @@ object Way {
     // ---- 0.6.66 (#1619, #1711: a Gplus TV): the input played inside the app, and the TV's own HDMI screen comes over it at once
 
     /** (pure) the app left the screen by itself within seconds of opening the input: neither Home nor «leave» */
-    fun taken(way: String, finishing: Boolean, home: Boolean, sinceTuneMs: Long) = way == HDMI_INSIDE && !finishing && !home && sinceTuneMs in 0..20_000
+    // (F312, #2085's film, Gplus GTV-65PU751S: Android calls a screen opened by another app «the user leaves» too, so the TV's own screen
+    // was taken for the Home key and nothing was ever said: in the first seconds nobody presses Home)
+    fun taken(way: String, finishing: Boolean, home: Boolean, sinceTuneMs: Long) = way == HDMI_INSIDE && !finishing && sinceTuneMs in 0..(if (home) 6_000 else 20_000)
 
     fun tookOver(ctx: Context) = sp(ctx).getBoolean("tv_taken", false)
 

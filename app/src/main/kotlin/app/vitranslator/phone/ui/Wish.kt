@@ -39,7 +39,7 @@ object Wish {
         private var state: State? = null
         private val note = k.text("", k.base - 1f, k.text, k.bold).apply { gravity = Gravity.CENTER; setPadding(0, k.dp(8), 0, 0) }
         private val list = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
-        private val field = k.input("", "مثلاً: Days Gone یا دیز گان") { typed = it }.apply {
+        private val field = k.input("", "مثلاً: Uncharted یا آنچارتد") { typed = it }.apply {
             filters = arrayOf(android.text.InputFilter.LengthFilter(60))
             imeOptions = EditorInfo.IME_ACTION_SEND
             setOnEditorActionListener { _, _, _ -> add(); true }

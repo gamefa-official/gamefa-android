@@ -115,6 +115,9 @@ class PhoneTrTest {
     @Test
     fun `open in the free hours and with a subscription, shut after them, without the internet too`() {
         fun s(j: String) = Sub.of(200, JSONObject(j), now)!!
+        // 0.6.88: the member's subscription number, shown under the account; an older server does not tell it
+        assertEquals(219872L, s("""{"ok":true,"required":true,"number":219872}""").number)
+        assertEquals(0L, s("""{"ok":true,"required":true}""").number)
         assertTrue(s("""{"ok":true,"required":true,"until":${now + 86400}}""").active(now))
         val free = s("""{"ok":true,"required":true,"until":${now + 3600},"newcomer":{"until":${now + 3600},"start":${now - 60}}}""")
         assertTrue(free.active(now) && !free.active(now + 3601))

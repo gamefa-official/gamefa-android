@@ -490,7 +490,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
             pic,
             k.grow(k.column(
                 k.text(k.person(name.ifEmpty { "حساب گیمفا" }, prefs.getBoolean("gold", false), k.base + 2f), k.base + 2f, k.text, k.bold),
-                k.muted("حساب کاربری شما در گیمفا", small = true),
+                k.muted(app.vitranslator.phone.run.Sub.number(act).let { if (it.isEmpty()) "حساب کاربری شما در گیمفا" else "شمارهٔ اشتراک: \u2066$it\u2069" }, small = true),
             )),
             gap = 12,
         ).apply { setPadding(k.dp(4), k.dp(6), k.dp(4), k.dp(14)) })
@@ -660,6 +660,7 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
 
     /** 0.5.3 (K4): the activity is going: its WebViews stopped and destroyed (not left to the process's end). */
     fun destroyed() {
+        main.removeCallbacks(repliesAgain)
         for (w in listOfNotNull(web, map?.web)) {
             try {
                 w.stopLoading()
@@ -673,6 +674,8 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
     }
 
     fun resumed() {
+        main.removeCallbacks(repliesAgain)
+        main.postDelayed(repliesAgain, REPLIES_EVERY)
         me()
         checkForced()
         checkUpdate()
@@ -687,21 +690,39 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
 
     private var repliesAt = 0L
 
+    /** support #1980 ("I have to send a message to see the answer to the last one"): asked again while the app stays open too, not
+     * only when it is come back to; one answer on the screen at a time */
+    private var replyShown = false
+    private val repliesAgain = object : Runnable {
+        override fun run() {
+            if (act.isFinishing || act.isDestroyed) return
+            // (never over the subtitles of a running game)
+            if (act.hasWindowFocus() && app.vitranslator.phone.run.Live.state !in PLAYING && System.currentTimeMillis() - repliesAt >= REPLIES_EVERY) {
+                repliesAt = 0L
+                checkReplies()
+            }
+            main.removeCallbacks(this)
+            main.postDelayed(this, REPLIES_EVERY)
+        }
+    }
+
     private fun checkReplies() {
         val now = System.currentTimeMillis()
-        if (now - repliesAt < 5 * 60_000L) return
+        if (replyShown || now - repliesAt < 5 * 60_000L) return
         repliesAt = now
         val token = Gamefa.token(act)
         if (token.isEmpty()) return
         Api.get(app.vitranslator.phone.Gtr.url + "/replies?key=" + token) { j ->
             val list = j?.optJSONArray("replies") ?: return@get
-            if (list.length() == 0 || act.isFinishing) return@get
+            if (list.length() == 0 || act.isFinishing || replyShown) return@get
+            replyShown = true
             val r = list.getJSONObject(0)
             val asked = r.optString("question").trim()
             android.app.AlertDialog.Builder(act)
                 .setTitle("📩 جواب پشتیبانی گیمفا")
                 .setMessage((if (asked.isNotEmpty()) "پیام شما: «$asked»\n\n" else "") + r.optString("text"))
                 .setPositiveButton("باشه") { _, _ ->
+                    replyShown = false
                     replySeen(token, r.optInt("id"))
                     // (the next answer, if there is one)
                     if (list.length() > 1) {
@@ -1016,6 +1037,10 @@ class Shell(private val act: Activity, private val k: Kit, private val translato
 
         /** owner 2026-11-23: the server asked for a new version at most this often */
         const val UPDATE_EVERY_MS = 12 * 60 * 60_000L
+
+        /** support's answers, while the app is open in front */
+        const val REPLIES_EVERY = 2 * 60_000L
+        private val PLAYING = app.vitranslator.phone.run.Live.State.values().filter { it.name in listOf("STARTING", "CONNECTING", "READING") }
 
         /** a > b for versions like 0.3.1 */
         fun newer(a: String, b: String): Boolean {

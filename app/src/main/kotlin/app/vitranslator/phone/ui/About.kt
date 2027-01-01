@@ -184,6 +184,8 @@ class About(private val act: Activity, private val k: Kit) {
 
         card(
             "حساب" to Gamefa.name(act).ifEmpty { "حساب گیمفا" },
+            // 0.6.88 (owner 2026-12-29: "in the information, under the account, the subscription number")
+            "شمارهٔ اشتراک" to app.vitranslator.phone.run.Sub.number(act).ifEmpty { "…" },
             "سایت" to "gamefa.com",
             "ترجمه" to "هر جمله یک بار با هوش مصنوعی ترجمه و برای همه ذخیره می‌شود",
             "روی گوشی" to "${app.vitranslator.phone.run.Offline.size} جملهٔ ترجمه‌شده (بدون اینترنت و فوری)",
@@ -344,6 +346,27 @@ class About(private val act: Activity, private val k: Kit) {
                     .setNegativeButton("بستن", null)
                     .show()
             }
+        })
+        // 0.6.89 (F318): the settings in a file, and back from it (a new phone, or after the app was removed)
+        moreCol.addView(TextView(act).apply {
+            text = "پشتیبان تنظیمات ›"
+            textSize = 14f
+            setTextColor(k.text)
+            gravity = Gravity.CENTER
+            background = k.round(k.panel, 14, k.line, 1)
+            setPadding(k.dp(16), k.dp(10), k.dp(16), k.dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = k.dp(10) }
+            setOnClickListener {
+                android.app.AlertDialog.Builder(act)
+                    .setTitle("پشتیبان تنظیمات")
+                    .setItems(arrayOf("ذخیره در فایل", "برگرداندن از فایل")) { _, i -> if (i == 0) SettingsFile.save(act) else SettingsFile.restore(act) }
+                    .setNegativeButton("بستن", null)
+                    .show()
+            }
+        })
+        moreCol.addView(k.muted("ظاهر زیرنویس، دوبله، تصویر و پروفایل‌هایی که ساخته‌اید در یک فایل می‌ماند. حساب گیمفا و اتصال PS5 و ایکس‌باکس در فایل نیست؛ روی گوشی تازه دوباره وصل شوید.", small = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, k.dp(6), 0, 0)
         })
         // 0.5.3 (owner 2026-12-05): how much the app may keep (site pages, dub voices), 100 MB to 1 GB
         moreCol.addView(TextView(act).apply {

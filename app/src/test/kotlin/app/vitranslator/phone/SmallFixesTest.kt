@@ -95,6 +95,27 @@ class SmallFixesTest {
         assertFalse(r.options(chosen).fastRecovery)
     }
 
+    /** F309: a Wi-Fi that drops the picture again and again is given a lighter one; once is nothing, and long ago is forgotten */
+    @Test
+    fun aWeakWiFiGetsALighterPicture() {
+        val r = Reconnect()
+        val chosen = app.vitranslator.phone.read.StreamOptions(xboxResolution = 1080)
+        fun drop(at: Long) { r.streaming(at - 70_000L); assertTrue(r.shouldRetry(dropped = true, wasStreaming = true, now = at)) }
+        drop(100_000L)
+        assertEquals(0, r.options(chosen).bitrateKbps)
+        assertEquals(1080, r.options(chosen).xboxResolution)
+        drop(200_000L)
+        assertEquals(5_000, r.options(chosen).bitrateKbps)
+        assertEquals(720, r.options(chosen).xboxResolution)
+        assertEquals("the player's own, lighter still", 2_000, r.options(chosen.copy(bitrateKbps = 2_000)).bitrateKbps)
+        drop(300_000L); drop(400_000L)
+        assertEquals(3_000, r.options(chosen).bitrateKbps)
+        drop(400_000L + Reconnect.DROPS_FOR_MS + 1)
+        assertEquals("a quarter of an hour later", 0, r.options(chosen).bitrateKbps)
+        drop(1_500_000L + Reconnect.DROPS_FOR_MS); r.reset()
+        assertEquals(chosen, r.options(chosen))
+    }
+
     /** #1571: the support report says which ways an Xbox connection had, never an address */
     @Test
     fun anXboxsWaysAreCountedWithoutAddresses() {

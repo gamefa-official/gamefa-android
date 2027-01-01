@@ -19,6 +19,8 @@ object Sub {
         val open: Boolean = false, val days: Long = 14, val checked: Long = 0,
         /** the server has answered for this member since the login */
         val said: Boolean = false,
+        /** the member's subscription number (gtr 0.84.0), shown under the account; 0: not told yet */
+        val number: Long = 0,
     ) {
         /** nothing heard from the server for too long (or the phone's clock put back): the internet is needed once */
         fun stale(now: Long) = now - checked > (if (free) FREE_DAYS else days.coerceIn(1, 60)) * 86400 || checked - now > 86400
@@ -32,7 +34,7 @@ object Sub {
     /** The server's answer; null when it said nothing about the subscription (no answer, the network's own error page). */
     fun of(code: Int, j: JSONObject?, now: Long): State? = when {
         code == 200 && j?.optBoolean("ok") == true -> State(
-            !j.optBoolean("required"), j.optLong("until"), j.optLong("trial"), j.optBoolean("waiting"), true, j.optLong("offline_days", 14), now, true,
+            !j.optBoolean("required"), j.optLong("until"), j.optLong("trial"), j.optBoolean("waiting"), true, j.optLong("offline_days", 14), now, true, j.optLong("number"),
         )
         // (not open to this member yet: the translation is free for all)
         code == 404 && j != null -> State(checked = now, said = true)
@@ -60,7 +62,7 @@ object Sub {
         val s = prefs(ctx).getString("gsub", null)?.let { t ->
             runCatching {
                 val j = JSONObject(t)
-                State(j.getBoolean("free"), j.getLong("until"), j.getLong("trial"), j.getBoolean("waiting"), j.getBoolean("open"), j.getLong("days"), j.getLong("checked"), j.optBoolean("said"))
+                State(j.getBoolean("free"), j.getLong("until"), j.getLong("trial"), j.getBoolean("waiting"), j.getBoolean("open"), j.getLong("days"), j.getLong("checked"), j.optBoolean("said"), j.optLong("number"))
             }.getOrNull()
         }
         // (never answered: counted from now)
@@ -70,7 +72,7 @@ object Sub {
     private fun keep(ctx: Context, s: State) {
         state = s
         prefs(ctx).edit().putString("gsub", JSONObject().put("free", s.free).put("until", s.until).put("trial", s.trial).put("waiting", s.waiting)
-            .put("open", s.open).put("days", s.days).put("checked", s.checked).put("said", s.said).toString()).apply()
+            .put("open", s.open).put("days", s.days).put("checked", s.checked).put("said", s.said).put("number", s.number).toString()).apply()
     }
 
     fun forget(ctx: Context) {
@@ -104,7 +106,10 @@ object Sub {
         }
     }
 
-    fun url(key: String) = Gtr.url + "/sub?tg=1&t=0" + (if (key.isEmpty()) "" else "&key=$key")
+    /** the subscription number, or "" while the server has not told it */
+    fun number(ctx: Context): String = get(ctx).number.let { if (it > 0) it.toString() else "" }
+
+    fun url(key: String) = Gtr.url + "/sub?tg=1&num=1&t=0" + (if (key.isEmpty()) "" else "&key=$key")
 
     /** Asks the server now (not on the main thread). */
     fun ask(ctx: Context, wait: Int = 15000) {

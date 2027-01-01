@@ -1,5 +1,6 @@
 package app.vitranslator.phone.ui
 
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.view.View
 import android.widget.LinearLayout
@@ -19,6 +20,24 @@ internal object GamePick {
         cfg.builtins().filter { it.optString("game") in GAMES && it.optString("game") != Offline.OTHER }.map { it.optString("game") to it.optString("name") }
 
     fun name(cfg: Cfg, game: String): String = if (game == Offline.OTHER) OTHER_NAME else list(cfg).firstOrNull { it.first == game }?.second ?: cfg.gameName(game)
+
+    /** 0.6.88 (130 games in the list): the games played last, newest first, kept as they are chosen; before that, the ones that were left
+     *  once (each keeps the profile it was left with) */
+    private const val LAST = "games_last"
+
+    fun last(prefs: SharedPreferences): List<String> = prefs.getString(LAST, null)?.split(",")?.filter { it.isNotEmpty() }
+        ?: prefs.all.keys.filter { it.startsWith("prof_") }.map { it.removePrefix("prof_") }.sorted().take(5)
+
+    /** the list with the games played last at its head; as it was for who has played one game only */
+    fun lastFirst(list: List<Pair<String, String>>, last: List<String>): List<Pair<String, String>> {
+        val top = last.mapNotNull { id -> list.firstOrNull { it.first == id } }.distinct().take(5)
+        if (top.size < 2) return list
+        return listOf((Kit.GROUP + "last") to "آخرین بازی‌های شما") + top + listOf((Kit.GROUP + "all") to "همهٔ بازی‌ها") + list.filter { it !in top }
+    }
+
+    /** the list as it opens: the game in use and the ones played last first */
+    fun menu(cfg: Cfg, ctx: android.content.Context): List<Pair<String, String>> =
+        lastFirst(list(cfg), listOf(now(cfg)) + last(ctx.getSharedPreferences("gamefa", 0)))
 
     fun now(cfg: Cfg): String = cfg.activeProfile()?.optString("game")?.ifEmpty { "gta6" } ?: "gta6"
 
@@ -56,7 +75,7 @@ internal object GamePick {
         val k = h.k
         val list = list(h.cfg)
         val now = now(h.cfg)
-        return k.select(list, now, "بازی شما", note = NOTE, unit = "بازی", oneLine = true) { if (choose(h, it)) changed() }.apply {
+        return k.select(menu(h.cfg, h.act), now, "بازی شما", note = NOTE, unit = "بازی", oneLine = true) { if (choose(h, it)) changed() }.apply {
             typeface = k.bold
             textSize = k.base + 1f
             minHeight = k.dp(54)
@@ -71,11 +90,14 @@ internal object GamePick {
     /** A game's own copy (a changed profile) is used again when the player comes back to that game. */
     fun choose(h: Host, id: String): Boolean {
         val prefs = h.act.getSharedPreferences("gamefa", 0)
+        val before = last(prefs)
         h.cfg.activeProfile()?.let { prefs.edit().putString("prof_" + it.optString("game").ifEmpty { "gta6" }, it.optString("id")).apply() }
+        val now = now(h.cfg)
         val last = prefs.getString("prof_$id", null)
         val own = h.cfg.profiles().any { it.optString("id") == last && it.optString("game") == id }
         val first = h.cfg.builtins().firstOrNull { it.optString("game") == id }?.optString("id") ?: return false
         h.cfg.useProfile(if (own) last!! else first)
+        prefs.edit().putString(LAST, (listOf(id, now) + before).distinct().take(6).joinToString(",")).apply()
         Offline.useGame(h.act, id)
         return true
     }

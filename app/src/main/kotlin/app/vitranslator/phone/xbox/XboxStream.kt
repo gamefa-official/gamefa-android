@@ -243,7 +243,9 @@ class XboxStream(
         val e = EglBase.create()
         egl = e
         // (no sound: the speaker and the microphone stay muted; the console's sound isn't wanted)
-        val a = JavaAudioDeviceModule.builder(ctx).setUseHardwareAcousticEchoCanceler(false).setUseHardwareNoiseSuppressor(false).createAudioDeviceModule()
+        // (F306, #2018: WebRTC opens its muted player as a phone call's, and a Xiaomi then sent the dub too to the earpiece: a game's sound instead)
+        val a = JavaAudioDeviceModule.builder(ctx).setUseHardwareAcousticEchoCanceler(false).setUseHardwareNoiseSuppressor(false)
+            .setAudioAttributes(GAME_SOUND).createAudioDeviceModule()
         a.setSpeakerMute(true)
         a.setMicrophoneMute(true)
         adm = a
@@ -592,6 +594,12 @@ class XboxStream(
     }
 
     companion object {
+        /** What the (muted) player of the console's sound says it is: never a call's (F306). */
+        val GAME_SOUND: android.media.AudioAttributes by lazy {
+            android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_GAME).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build()
+        }
+
         private const val TAG = "XboxStream"
 
         /** #1571 ("the Xbox sent no picture"): how far the last connections came, for the support report (never an address) */

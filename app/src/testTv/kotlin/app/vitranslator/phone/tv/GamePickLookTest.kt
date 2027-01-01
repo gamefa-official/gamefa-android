@@ -101,7 +101,10 @@ class GamePickLookTest {
                 assertEquals(GamePick.OTHER_NAME, said.filter { it.startsWith("بازی‌های دیگر") }.joinToString())
                 assertTrue(said.toString(), (if (now == "other") "انتخاب از فهرست بازی‌ها" else names[now]!!) in said)
                 val box = h.k.pickBox("بازی شما", list, now, null, GamePick.NOTE, "بازی", true) {}
+                val looked = OneLine.looked
                 draw(a, box, h.k, "games-list-$now-$scale")
+                // (F315: 130 names are measured together, not by each of the 130 rows: a few times for the whole list, the chosen one is bold)
+                assertTrue("measured ${OneLine.looked - looked} times", OneLine.looked - looked <= 24)
                 val rows = all(box).filterIsInstance<OneLine>()
                 assertEquals(list.size, rows.size)
                 assertTrue("one size of letters in the list", rows.minOf { it.textSize } > rows.maxOf { it.textSize } * 0.88f) // (the chosen one is bold: wider)
@@ -121,6 +124,39 @@ class GamePickLookTest {
 
     @Test
     fun `large letters, as on the owner's phone`() = check(1.45f)
+
+    /** 0.6.88: the games played last at the head of the list, each once; nothing changes for who plays one game */
+    @Test
+    fun theGamesPlayedLastComeFirst() {
+        val list = listOf("gta6" to "GTA VI", "rdr2" to "RDR 2", "tlou2" to "TLOU 2", "re9" to "RE 9")
+        assertEquals(list, GamePick.lastFirst(list, listOf("gta6")))
+        assertEquals(list, GamePick.lastFirst(list, listOf("gta6", "gone", "other")))
+        val m = GamePick.lastFirst(list, listOf("re9", "gta6", "re9", "gone"))
+        assertEquals(listOf("re9", "gta6", "rdr2", "tlou2"), m.filterNot { it.first.startsWith(Kit.GROUP) }.map { it.first })
+        assertEquals(listOf(0, 3), m.indices.filter { m[it].first.startsWith(Kit.GROUP) })
+        val p = RuntimeEnvironment.getApplication().getSharedPreferences("last-games-test", 0)
+        p.edit().clear().putString("prof_rdr2", "rdr2").putString("prof_gta6", "custom-1").putString("x", "1").commit()
+        assertEquals(listOf("gta6", "rdr2"), GamePick.last(p))
+        p.edit().putString("games_last", "re9,gta6").commit()
+        assertEquals(listOf("re9", "gta6"), GamePick.last(p))
+    }
+
+    /** F306 (#2018): the Xbox player's sound is a game's, never a phone call's (the dub went to the earpiece with it) */
+    @Test
+    fun theXboxsSoundIsNoPhoneCall() {
+        val a = app.vitranslator.phone.xbox.XboxStream.GAME_SOUND
+        assertEquals(android.media.AudioAttributes.USAGE_GAME, a.usage)
+        assertEquals(android.media.AudioAttributes.CONTENT_TYPE_MUSIC, a.contentType)
+    }
+
+    /** F316: an answer that comes when the screen is gone closes nothing */
+    @Test
+    fun `a window for a screen that is gone is dropped`() {
+        var after = false
+        app.vitranslator.phone.ui.shownStill { throw android.view.WindowManager.BadTokenException("token is not valid; is your activity running?") }
+        app.vitranslator.phone.ui.shownStill { after = true }
+        assertTrue(after)
+    }
 
     /** F266 (support #1765): the update's banner says what is new; pressed, it is there to read */
     @Test

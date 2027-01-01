@@ -395,10 +395,11 @@ class Kit(val ctx: Context, val dark: Boolean) {
         val list = column().apply { setPadding(0, dp(4), 0, dp(4)) }
         val rows = ArrayList<View>()
         val labels = ArrayList<String>()
+        val heads = ArrayList<View>()
         val names = options.filter { !it.first.startsWith(GROUP) }.map { it.second }
         for ((v, label) in options) {
             if (v.startsWith(GROUP)) {
-                list.addView(label(label).apply { setPadding(dp(18), dp(14), dp(18), dp(4)) })
+                list.addView(label(label).apply { setPadding(dp(18), dp(14), dp(18), dp(4)) }.also { heads += it })
                 continue
             }
             val on = v == current
@@ -460,6 +461,7 @@ class Kit(val ctx: Context, val dark: Boolean) {
             box.addView(input("", "جست‌وجو در نام $unit" + "ها (انگلیسی)") { q ->
                 val at0 = foundNames(labels, q)
                 rows.forEachIndexed { i, r -> r.visibility = if (i in at0) View.VISIBLE else View.GONE }
+                heads.forEach { it.visibility = if (q.isBlank()) View.VISIBLE else View.GONE }
                 none.visibility = if (at0.isEmpty()) View.VISIBLE else View.GONE
                 sv.scrollTo(0, 0)
                 sv.post { below() }
@@ -830,8 +832,7 @@ class OneLine(ctx: android.content.Context) : TextView(ctx) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
             val room = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
-            val p = android.text.TextPaint(paint).apply { textSize = full }
-            val need = (among + text.toString()).maxOf { p.measureText(it) }
+            val need = need()
             val size = full * (if (need <= room || need <= 0f) 1f else (room / need * 0.98f).coerceIn(LEAST, 1f))
             if (kotlin.math.abs(size - textSize) > 0.1f) {
                 fitting = true
@@ -842,8 +843,41 @@ class OneLine(ctx: android.content.Context) : TextView(ctx) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
+    /** F315 (crashes 2763, 2818, 2026-12-30): with 130 games each of the 130 names measured all the others, several times a layout: the phone
+     * stood still for five seconds as the list opened. The longest name of a list is measured once for all its rows. */
+    private fun need(): Float {
+        val mine = text.toString()
+        val p = android.text.TextPaint(paint).apply { textSize = full }
+        if (among.isEmpty()) return p.measureText(mine)
+        if (lastOf !== among || lastSize != full || lastFace != typeface) {
+            lastOf = among
+            lastSize = full
+            lastFace = typeface
+            last = among.maxOf { p.measureText(it) }
+            looked++
+        }
+        return last
+    }
+
     companion object {
         const val LEAST = 0.6f
+
+        /** the last list measured (the main thread's only): its names, letters, and the longest one's width */
+        private var lastOf: List<String>? = null
+        private var lastSize = 0f
+        private var lastFace: Typeface? = null
+        private var last = 0f
+        internal var looked = 0
+    }
+}
+
+/** F316 (crash 2819, 2026-12-31): a snapshot's answer came after the app's screen was closed, and the window to show it in closed the whole
+ * program. Work that comes back late does all it does; only a window that has no screen left to stand on is dropped. */
+internal fun shownStill(block: () -> Unit) {
+    try {
+        block()
+    } catch (e: android.view.WindowManager.BadTokenException) {
+        android.util.Log.w("Kit", "a window for a screen that is gone", e)
     }
 }
 

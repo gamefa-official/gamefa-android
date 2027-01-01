@@ -226,7 +226,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
     private fun safe(v: View) = v.apply { setPadding(k.dp(44), k.dp(24), k.dp(44), k.dp(20)) }
 
     private fun homeKey(): String = listOf(Live.state, Live.detail, GamePick.now(cfg), Ps5.saved(this)?.let { it.nickname + it.host }, Way.now(this), Way.tookOver(this), Way.input(this)?.id,
-        showMode(this), gameAudioOn(this), soft(), Gamefa.name(this), WrongGame.shown(GamePick.now(cfg))?.game, Settings.canDrawOverlays(this), Overlay.refused, TvUpdate.state, TvUpdate.percent, app.vitranslator.phone.Updater.isBeta(this)).joinToString("|")
+        showMode(this), gameAudioOn(this), soft(), Gamefa.name(this), app.vitranslator.phone.run.Sub.number(this), WrongGame.shown(GamePick.now(cfg))?.game, Settings.canDrawOverlays(this), Overlay.refused, TvUpdate.state, TvUpdate.percent, app.vitranslator.phone.Updater.isBeta(this)).joinToString("|")
 
     private fun home(): View {
         val name = Gamefa.name(this)
@@ -238,7 +238,8 @@ class TvActivity : Activity(), Host, Live.Watcher {
             k.text("گیمفا", k.base + 6f, k.text, k.heavy),
             k.muted("نسخهٔ تلویزیون " + BuildConfig.VERSION_NAME + app.vitranslator.phone.Updater.betaWord(this), small = true),
             k.grow(View(this)),
-            k.muted(if (name.isEmpty()) "" else "وارد شده: $name", small = true),
+            // (owner 2026-12-29: the subscription number beside the account)
+            k.muted(if (name.isEmpty()) "" else "وارد شده: $name" + app.vitranslator.phone.run.Sub.number(this).let { if (it.isEmpty()) "" else " · شمارهٔ اشتراک: \u2066$it\u2069" }, small = true),
             gap = 12,
         )
         val body = LinearLayout(this).apply {
@@ -328,7 +329,7 @@ class TvActivity : Activity(), Host, Live.Watcher {
         val col = k.column()
         if (TvUpdate.found != null) col.addView(updateLine())
         col.addView(line("game", R.drawable.ic_play, "بازی شما", games.firstOrNull { it.first == game }?.second ?: game) {
-            k.pick("بازی شما", games, game, note = GamePick.NOTE, unit = "بازی", oneLine = true) { playGame(it) }
+            k.pick("بازی شما", GamePick.menu(cfg, this), game, note = GamePick.NOTE, unit = "بازی", oneLine = true) { playGame(it) }
         })
         // 0.6.59 (owner 2026-12-25: "each game its own menu, opened when it is chosen"): what this game has
         col.addView(line("own", R.drawable.ic_info, "تنظیمات این بازی", "دیدن") { tellOwn(game) })

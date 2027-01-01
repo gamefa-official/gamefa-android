@@ -22,6 +22,8 @@ class SubShopTest {
             listOf("مدت" to "۶ ماهه", "مبلغ" to "۵۰۰٬۰۰۰ تومان", "تاریخ واریز" to "${now - 7200}", "شروع اشتراک" to "$now", "پایان اشتراک" to "${now + 180 * 86400}", "باقی‌مانده" to "۱۸۰ روز"),
             SubShop.mine(j, now) { it.toString() },
         )
+        // (gtr 0.84.0: with its number, last)
+        assertEquals("شمارهٔ اشتراک" to "219872", SubShop.mine(j.put("number", 219872), now) { it.toString() }.last())
         // (given by the owner, with no payment)
         assertEquals(listOf("پایان اشتراک", "باقی‌مانده"), SubShop.mine(org.json.JSONObject("""{"until":${now + 60},"mine":{"plan":"","price":0,"paid_at":0,"start":0}}"""), now) { "" }.map { it.first })
     }

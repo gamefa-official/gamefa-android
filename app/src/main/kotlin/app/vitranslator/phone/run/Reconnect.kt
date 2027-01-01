@@ -27,8 +27,13 @@ class Reconnect {
         streamingSince = null
         if (!dropped || !(wasStreaming || used > 0) || used >= TRIES) return false
         used++
+        drops.addLast(now)
+        while (now - drops.first() > DROPS_FOR_MS) drops.removeFirst()
         return true
     }
+
+    /** the drops of the last quarter of an hour (F309) */
+    private val drops = ArrayDeque<Long>()
 
     /** (Gamefa 0.6.11, support #420/#397: the Wi-Fi gone for longer than 10 s, three tries 3 s apart gave up)
      * the wait before the next try: longer each time, a minute in all. */
@@ -38,15 +43,31 @@ class Reconnect {
     fun reset() {
         used = 0
         streamingSince = null
+        drops.clear()
     }
 
     /**
      * 0.6.84 (support #1906: on a Wi-Fi that loses packets one lost piece kept the picture standing, "missing frames from 56
      * to 71, 56 to 72, ..."): a stream that dropped once asks for a new whole picture as soon as a piece is lost. A stream
      * that has not dropped keeps what the player chose.
+     *
+     * 0.6.88 (F309, #1998, #2001, #2063, #2066, #2087: cut and connected again every minute or two, all of them on a 2.4 GHz Wi-Fi at
+     * -56 to -75 dBm): the same heavy picture came back over the same weak Wi-Fi each time. From the second drop within a quarter of an
+     * hour a lighter one is asked for, from the fourth a lighter one still; the words are read from it as well.
      */
-    fun options(chosen: app.vitranslator.phone.read.StreamOptions): app.vitranslator.phone.read.StreamOptions =
-        if (used > 0) chosen.copy(fastRecovery = true) else chosen
+    fun options(chosen: app.vitranslator.phone.read.StreamOptions): app.vitranslator.phone.read.StreamOptions {
+        val c = if (used > 0) chosen.copy(fastRecovery = true) else chosen
+        val most = mostKbps()
+        if (most == 0) return c
+        return c.copy(bitrateKbps = if (c.bitrateKbps in 1..most) c.bitrateKbps else most, xboxResolution = 720)
+    }
+
+    /** the heaviest picture for a Wi-Fi that dropped it that often (0: no limit) */
+    fun mostKbps(): Int = when (drops.size) {
+        0, 1 -> 0
+        2, 3 -> 5_000
+        else -> 3_000
+    }
 
     companion object {
         /** reconnections in a row before giving up */
@@ -54,6 +75,8 @@ class Reconnect {
 
         /** streaming this long counts as stable again (the count starts over) */
         const val STABLE_AFTER_MS = 60_000L
+
+        const val DROPS_FOR_MS = 15 * 60_000L
 
         /** the wait before connecting again (the first; see [delayMs]) */
         const val DELAY_MS = 3_000L

@@ -529,7 +529,7 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
     }
 
     override fun ui(block: () -> Unit) {
-        main.post(block)
+        main.post { shownStill(block) }
     }
 
     override fun pickLanguage() {
@@ -733,6 +733,10 @@ class MainActivity : Activity(), Live.Watcher, CoreListener, Host {
         }
         if (requestCode == SubShop.ASK) {
             SubShop.picked(this, resultCode, data)
+            return
+        }
+        if (requestCode == SettingsFile.SAVE || requestCode == SettingsFile.OPEN) {
+            SettingsFile.picked(this, cfg, requestCode, resultCode, data) { recreate() }
             return
         }
         panel?.result(requestCode, resultCode, data)

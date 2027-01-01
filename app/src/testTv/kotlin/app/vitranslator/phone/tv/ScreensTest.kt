@@ -180,6 +180,16 @@ class ScreensTest {
         return d
     }
 
+    /** owner 2026-12-29: the member's subscription number beside the account, once the server has told it */
+    @Test
+    fun the_subscription_number_stands_beside_the_account() {
+        link()
+        assertFalse("شمارهٔ اشتراک" in page(open(), "home-no-number"))
+        app.vitranslator.phone.run.Sub.heard(ctx, 200, JSONObject("""{"ok":true,"required":true,"until":${System.currentTimeMillis() / 1000 + 9000000},"number":219872}"""))
+        assertTrue("وارد شده: Ali · شمارهٔ اشتراک: \u2066219872\u2069" in page(open(), "home-number"))
+        app.vitranslator.phone.run.Sub.forget(ctx)
+    }
+
     /** only in the app for everyone (-PtvPublic): the test app has no updates of its own */
     @Test
     fun beta_updates_are_off_until_switched_on() {
@@ -425,7 +435,8 @@ class ScreensTest {
     @Test
     fun the_tv_took_the_screen() {
         assertTrue(Way.taken(Way.HDMI_INSIDE, finishing = false, home = false, sinceTuneMs = 900))
-        assertFalse("Home was pressed", Way.taken(Way.HDMI_INSIDE, false, true, 900))
+        assertTrue("F312: the TV's own screen, told as «the user leaves»", Way.taken(Way.HDMI_INSIDE, false, true, 2_500))
+        assertFalse("Home was pressed", Way.taken(Way.HDMI_INSIDE, false, true, 9_000))
         assertFalse("left by the player", Way.taken(Way.HDMI_INSIDE, true, false, 900))
         assertFalse("played for a while", Way.taken(Way.HDMI_INSIDE, false, false, 60_000))
         assertFalse("nothing was opened", Way.taken(Way.HDMI_INSIDE, false, false, -1))

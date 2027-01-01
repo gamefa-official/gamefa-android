@@ -159,6 +159,7 @@ object SubShop {
             m.optLong("start").takeIf { it > 0 }?.let { "شروع اشتراک" to on(it) },
             "پایان اشتراک" to on(until),
             "باقی‌مانده" to fa(maxOf(1, (until - now + 86399) / 86400)) + " روز",
+            j.optLong("number").takeIf { it > 0 }?.let { "شمارهٔ اشتراک" to it.toString() },
         )
     }
 
